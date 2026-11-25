@@ -13,6 +13,7 @@ from steward.data.models.feature_request import (
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from steward.data.repository import Repository
+from steward.helpers.reminder_time import MINSK, parse_reminder_time
 from steward.helpers.webapp import get_webapp_deep_link
 from steward.api.metrics_explorer import (
     handle_metrics_catalog,
@@ -1486,12 +1487,9 @@ async def handle_timezone_cities(request: web.Request):
     return web.json_response(TIMEZONE_CITIES)
 
 
-TZ_MINSK = datetime.timezone(timedelta(hours=3))
-
-
 def _serialize_reminder(r: ReminderDelayedAction, chats_map: dict) -> dict:
     gen = r.generator
-    next_fire = gen.next_fire.astimezone(TZ_MINSK)
+    next_fire = gen.next_fire.astimezone(MINSK)
     chat_name = chats_map.get(r.chat_id, {}).get("name", str(r.chat_id))
     result = {
         "id": r.id,
@@ -1513,7 +1511,7 @@ def _serialize_reminder(r: ReminderDelayedAction, chats_map: dict) -> dict:
 
 def _serialize_completed(r: CompletedReminder, chats_map: dict) -> dict:
     chat_name = chats_map.get(r.chat_id, {}).get("name", str(r.chat_id))
-    completed = r.completed_at.astimezone(TZ_MINSK)
+    completed = r.completed_at.astimezone(MINSK)
     return {
         "id": r.id,
         "chat_id": r.chat_id,
@@ -1549,9 +1547,6 @@ async def handle_reminders(request: web.Request):
     })
 
 
-INTERVAL_RE = re.compile(r'^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$')
-
-
 async def handle_reminder_create(request: web.Request):
     repository: Repository = request.app["repository"]
     body = await request.json()
@@ -1571,55 +1566,26 @@ async def handle_reminder_create(request: web.Request):
         return web.json_response({"error": "time is required"}, status=400)
 
     now = datetime.datetime.now(datetime.timezone.utc)
-    next_fire = None
-    interval_seconds = None
+    try:
+        next_fire, interval_seconds, rest = parse_reminder_time(time_str, now)
+        if rest:
+            raise ValueError("В поле времени укажи только дату, время или интервал.")
+    except ValueError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
 
-    match = INTERVAL_RE.match(time_str)
-    if match and any(match.groups()):
-        d, h, m, s = (int(x or 0) for x in match.groups())
-        delta = timedelta(days=d, hours=h, minutes=m, seconds=s)
-        if delta.total_seconds() > 0:
-            next_fire = now + delta
-            interval_seconds = int(delta.total_seconds())
-
-    if not next_fire:
-        time_match = re.match(r'^(\d{1,2}):(\d{2})$', time_str)
-        if time_match:
-            h, m = int(time_match.group(1)), int(time_match.group(2))
-            tz = TZ_MINSK
-            local_now = datetime.datetime.now(tz)
-            dt = local_now.replace(hour=h, minute=m, second=0, microsecond=0)
-            if dt <= local_now:
-                dt += timedelta(days=1)
-            next_fire = dt.astimezone(datetime.timezone.utc)
-            interval_seconds = 86400
-
-    if not next_fire:
-        dt_match = re.match(r'^(\d{1,2})\.(\d{1,2})(?:\.(\d{2,4}))?\s+(\d{1,2}):(\d{2})$', time_str)
-        if dt_match:
-            day, month, year, h, m = dt_match.groups()
-            tz = TZ_MINSK
-            year = int(year) if year else datetime.datetime.now(tz).year
-            if year < 100:
-                year += 2000
-            try:
-                dt = datetime.datetime(year, int(month), int(day), int(h), int(m), tzinfo=tz)
-                next_fire = dt.astimezone(datetime.timezone.utc)
-            except ValueError:
-                return web.json_response({"error": "invalid date"}, status=400)
-
-    if not next_fire:
-        return web.json_response({"error": "Не удалось распознать время. Примеры: 10m, 2h30m, 15:30, 25.12 10:00"}, status=400)
-
+    has_repeat = repeat is not None or bool(days)
+    if has_repeat and not interval_seconds:
+        return web.json_response({"error": "Для повтора укажи интервал или время суток."}, status=400)
+    if days and (not isinstance(days, list) or any(type(day) is not int or not 0 <= day <= 6 for day in days)):
+        return web.json_response({"error": "Проверь дни недели."}, status=400)
     repeat_remaining = None
-    has_repeat = False
-    if repeat is not None:
-        has_repeat = True
-        if repeat != "*":
-            repeat_remaining = int(repeat)
-
-    if days and isinstance(days, list):
-        has_repeat = True
+    if repeat is not None and repeat != "*":
+        try:
+            repeat_remaining = int(str(repeat))
+            if repeat_remaining <= 0:
+                raise ValueError
+        except ValueError:
+            return web.json_response({"error": "Укажи положительное число повторов."}, status=400)
 
     generator = ReminderGenerator(
         next_fire=next_fire,

@@ -197,12 +197,12 @@ function CreateReminderDialog({ open, onOpenChange, chats, onCreated }) {
                 type="text"
                 value={time}
                 onChange={e => setTime(e.target.value)}
-                placeholder="10m, 2h30m, 15:30, 25.12 10:00"
+                placeholder="завтра в 9"
                 className="w-full bg-spotify-gray rounded-lg px-3 py-2.5 text-white text-sm outline-none
                   focus:ring-1 focus:ring-gold/50"
               />
               <p className="text-spotify-text/50 text-[10px] mt-1">
-                Интервал (10m, 2h), время (15:30), или дата (25.12 10:00)
+                Время по Минску. Например, «через полчаса» или «20.06.2027 12:00».
               </p>
             </div>
 

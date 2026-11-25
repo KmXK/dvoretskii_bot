@@ -140,6 +140,7 @@ def _make_message_mock(
     message.from_user.first_name = "Test"
     message.from_user.is_bot = False
     message.message_id = 1
+    message.reply_to_message = None
     message.forward_origin = None
 
     if is_command:

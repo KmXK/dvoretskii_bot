@@ -2,11 +2,13 @@ import logging
 import re
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
 from time import time
 
 from telegram import MessageEntity
 
 from steward.bot.context import ChatBotContext
+from steward.features.remind import describe_reminder, parse_reminder_request
 from steward.framework import (
     Feature,
     FeatureContext,
@@ -16,9 +18,10 @@ from steward.framework import (
     on_message,
 )
 from steward.handlers.handler import Handler
-from steward.helpers.ai import Model, get_prompt, make_chat_query
+from steward.helpers.ai import Model, OpenRouterModel, get_prompt, make_chat_query, make_openrouter_query
 from steward.helpers.command_validation import ValidationArgumentsError
 from steward.helpers.limiter import Duration, check_limit
+from steward.helpers.reminder_time import MINSK
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +90,10 @@ class AiRouterHandler(Feature):
         if not matched or not user_request:
             return False
 
+        if re.match(r"напомни(?:те)?\b", user_request, re.I):
+            if await self._suggest_reminder(ctx, chat_ctx, user_request):
+                return True
+
         reply_text = ""
         reply_context = ""
         if ctx.message.reply_to_message:
@@ -149,11 +156,57 @@ class AiRouterHandler(Feature):
             return await self._fallback_to_ai(chat_ctx, user_request)
         return await self._present_commands(ctx, chat_ctx, commands)
 
+    async def _suggest_reminder(self, ctx: FeatureContext, chat_ctx: ChatBotContext, request: str) -> bool:
+        if "remind" not in self._get_allowed_command_names(ctx.user_id, ctx.chat_id):
+            await ctx.reply("Напоминания выключены в этом чате.")
+            return True
+        now = datetime.now(MINSK)
+        prompt = (
+            f"Сейчас в Минске {now:%Y-%m-%d %H:%M}, день недели ISO {now.isoweekday()} (пн=1). "
+            "Преобразуй просьбу о напоминании в одну строку /remind <когда> <текст>. "
+            "Для даты укажи ДД.ММ.ГГГГ ЧЧ:ММ, для интервала — 10m, 2h и т.п. "
+            "Для повторов используй, например, /remind 9:00 x* пн-пт зарядка. "
+            "Сохрани слова пользователя и цитаты в тексте. Отличай дату события от срока напоминания. "
+            "Если просьба ссылается на сообщение, можно оставить текст пустым. "
+            "Если нет срока, для календарной даты не указано время или просят несколько напоминаний, верни ?. "
+            "Если просят также выполнить другую команду или просто ответить на вопрос, верни ROUTER. "
+            "Отвечай только командой, знаком вопроса или ROUTER."
+        )
+        source = ctx.message.reply_to_message
+        if source and re.fullmatch(r"напомни(?:те)?(?: мне)?[.!]?", request, re.I):
+            source_text = source.text or source.caption
+            if source_text:
+                request += f"\nСообщение, о котором просят напомнить:\n{source_text}"
+        try:
+            response = await make_openrouter_query(
+                ctx.user_id, OpenRouterModel.FAST, [("user", request)], prompt,
+                max_tokens=1200, timeout_seconds=15,
+            )
+        except Exception:
+            logger.warning("Reminder interpretation failed", exc_info=True)
+            await ctx.reply("Сейчас не удалось разобрать фразу. Можно написать /remind завтра в 9 взять паспорт.")
+            return True
+        command = response.strip()
+        if command == "ROUTER":
+            return False
+        name, _, args = command.partition(" ")
+        try:
+            if name != "/remind" or len(command) > 4096 or len(command.splitlines()) != 1:
+                raise ValueError
+            generator, text = parse_reminder_request(args, now, ctx.message.reply_to_message)
+        except ValueError:
+            await ctx.reply("Уточни, когда и о чём напомнить. Например, «Дворецкий, напомни завтра в 9 взять паспорт».")
+            return True
+        return await self._present_commands(
+            ctx, chat_ctx, [command], reminder_preview=describe_reminder(generator, text),
+        )
+
     async def _present_commands(
         self,
         ctx: FeatureContext,
         chat_ctx: ChatBotContext,
         commands: list[str],
+        reminder_preview: str | None = None,
     ) -> bool:
         user_id = ctx.user_id
         chat = ctx.update.effective_chat
@@ -179,10 +232,13 @@ class AiRouterHandler(Feature):
         )
         cb = self.cb("airoute:confirm")
         keyboard = Keyboard.row(
-            cb.button("✅ Выполнить", action="ok", initiator=user_id, key=key),
+            cb.button("✅ Напомнить" if reminder_preview else "✅ Выполнить", action="ok", initiator=user_id, key=key),
             cb.button("❌ Отмена", action="no", initiator=user_id, key=key),
         )
-        await ctx.reply(f"🤖 {commands_text}", keyboard=keyboard)
+        if reminder_preview:
+            await ctx.reply(f"🔔 Если подтвердить сейчас, напомню {reminder_preview}", keyboard=keyboard, markdown=False)
+        else:
+            await ctx.reply(f"🤖 {commands_text}", keyboard=keyboard)
         return True
 
     @on_callback(

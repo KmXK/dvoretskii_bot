@@ -5,6 +5,8 @@ from steward.delayed_action.base import DelayedAction
 from steward.delayed_action.context import DelayedActionContext
 from steward.delayed_action.generators.base import Generator
 from steward.helpers.class_mark import class_mark
+from steward.helpers.reminder_time import MINSK
+from steward.helpers.tg_update_helpers import split_long_message
 
 
 @dataclass
@@ -23,7 +25,7 @@ class ReminderGenerator(Generator):
     def skip_to_allowed_day(self):
         if not self.days:
             return
-        while self.next_fire.weekday() not in self.days:
+        while self.next_fire.astimezone(MINSK).weekday() not in self.days:
             self.next_fire += datetime.timedelta(days=1)
 
 
@@ -37,9 +39,15 @@ class ReminderDelayedAction(DelayedAction):
     created_at: datetime.datetime
     generator: ReminderGenerator
     fired_count: int = 0
+    source_message_id: int | None = None
 
     async def execute(self, context: DelayedActionContext):
-        await context.bot.send_message(self.chat_id, f"🔔 {self.text}")
+        for part in split_long_message(f"🔔 {self.text}"):
+            await context.bot.send_message(
+                self.chat_id, part,
+                reply_to_message_id=self.source_message_id,
+                allow_sending_without_reply=True,
+            )
         self.fired_count += 1
 
         gen = self.generator
