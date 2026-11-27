@@ -5,7 +5,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from steward.delayed_action.base import DelayedAction
 from steward.delayed_action.context import DelayedActionContext
-from steward.delayed_action.generators.base import Generator
+from steward.delayed_action.generators.base import Generator, next_periodic_fire
 from steward.helpers.class_mark import class_mark
 from steward.helpers.reminder_time import MINSK
 from steward.helpers.tg_update_helpers import split_long_message
@@ -22,6 +22,11 @@ class ReminderGenerator(Generator):
     def get_next(self, now: datetime.datetime):
         if self.next_fire.tzinfo is None:
             self.next_fire = self.next_fire.replace(tzinfo=datetime.timezone.utc)
+        if self.interval_seconds:
+            next_fire = next_periodic_fire(self.next_fire, now, datetime.timedelta(seconds=self.interval_seconds))
+            if next_fire != self.next_fire:
+                self.next_fire = next_fire
+                self.skip_to_allowed_day()
         return self.next_fire
 
     def skip_to_allowed_day(self):

@@ -9,6 +9,7 @@ from telethon import TelegramClient
 from steward.data.repository import Repository
 from steward.delayed_action.base import DelayedAction
 from steward.delayed_action.context import DelayedActionContext
+from steward.delayed_action.generators.base import LATE_TOLERANCE
 from steward.metrics.base import MetricsEngine
 
 logger = logging.getLogger(__name__)
@@ -46,28 +47,16 @@ class DelayedActionHandler:
                 f"Nearest actions count: {len(actions)}. Time to execute: {nearest_time.isoformat()}"
             )
 
-            done, _ = await asyncio.wait(
-                [
-                    asyncio.create_task(
-                        asyncio.sleep(
-                            (nearest_time - datetime.now(timezone.utc)).total_seconds()
-                        )
-                    ),
-                    self._update_future,
-                ],
-                return_when=asyncio.FIRST_COMPLETED,
-            )
+            timeout = max(0, (nearest_time - datetime.now(timezone.utc)).total_seconds())
+            if timeout:
+                done, _ = await asyncio.wait([self._update_future], timeout=timeout)
+                if done:
+                    self._update_future = asyncio.get_running_loop().create_future()
+                    continue
 
-            logger.info("Waiting ended")
-
-            if self._update_future in done:
-                logger.info("Waiting ended due to update")
-                self._update_future = asyncio.Future()
-                continue
-
-            lag = (datetime.now(timezone.utc) - nearest_time).total_seconds()
-            if lag >= 300:
-                logger.warning(f"Skipped action due to long waiting: {lag:.3f}s late")
+            lag = datetime.now(timezone.utc) - nearest_time
+            if lag >= LATE_TOLERANCE:
+                logger.warning("Rechecking delayed actions after waiting %s past deadline", lag)
                 continue
 
             # waited -> execute actions
@@ -83,7 +72,7 @@ class DelayedActionHandler:
 
         has_deleted = False
 
-        for action in self._repository.db.delayed_actions:
+        for action in list(self._repository.db.delayed_actions):
             nearest_time = action.generator.get_next(now)
             if isawaitable(nearest_time):
                 nearest_time = await nearest_time
@@ -97,6 +86,7 @@ class DelayedActionHandler:
             if nearest_time.tzinfo is None:
                 nearest_time = nearest_time.replace(tzinfo=timezone.utc)
 
+            nearest_time = max(nearest_time, now)
             if min_waiting_time == nearest_time:
                 nearest_delayed_actions.append(action)
             elif min_waiting_time > nearest_time:

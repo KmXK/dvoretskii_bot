@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from steward.delayed_action.base import DelayedAction
 from steward.delayed_action.context import DelayedActionContext
-from steward.delayed_action.generators.base import Generator
+from steward.delayed_action.generators.base import Generator, next_periodic_fire
 from steward.helpers.class_mark import class_mark
 
 logger = logging.getLogger(__name__)
@@ -19,6 +19,7 @@ class BillPaymentReminderGenerator(Generator):
     fire_at: datetime.datetime
 
     def get_next(self, now: datetime.datetime):
+        self.fire_at = next_periodic_fire(self.fire_at, now, datetime.timedelta(hours=REMINDER_INTERVAL_HOURS))
         return self.fire_at
 
 
