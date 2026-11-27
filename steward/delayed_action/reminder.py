@@ -1,5 +1,7 @@
 import datetime
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from steward.delayed_action.base import DelayedAction
 from steward.delayed_action.context import DelayedActionContext
@@ -40,14 +42,23 @@ class ReminderDelayedAction(DelayedAction):
     generator: ReminderGenerator
     fired_count: int = 0
     source_message_id: int | None = None
+    confirmation_message_id: int | None = None
+    delivery_message_id: int | None = None
 
     async def execute(self, context: DelayedActionContext):
-        for part in split_long_message(f"🔔 {self.text}"):
-            await context.bot.send_message(
+        parts = split_long_message(f"🔔 {self.text}")
+        markup = InlineKeyboardMarkup([[
+            InlineKeyboardButton("Через 10 минут", callback_data=f"remind:snooze|10|{self.id}"),
+            InlineKeyboardButton("Завтра в это же время", callback_data=f"remind:snooze|day|{self.id}"),
+        ]])
+        for index, part in enumerate(parts):
+            sent = await context.bot.send_message(
                 self.chat_id, part,
                 reply_to_message_id=self.source_message_id,
                 allow_sending_without_reply=True,
+                reply_markup=markup if index == len(parts) - 1 else None,
             )
+        self.delivery_message_id = sent.message_id
         self.fired_count += 1
 
         gen = self.generator
@@ -67,6 +78,8 @@ class ReminderDelayedAction(DelayedAction):
                 created_at=self.created_at,
                 completed_at=datetime.datetime.now(datetime.timezone.utc),
                 fired_count=self.fired_count,
+                delivery_message_id=self.delivery_message_id,
+                source_message_id=self.source_message_id,
             ))
             await context.repository.save()
 
@@ -81,3 +94,5 @@ class CompletedReminder:
     created_at: datetime.datetime
     completed_at: datetime.datetime
     fired_count: int = 1
+    delivery_message_id: int | None = None
+    source_message_id: int | None = None

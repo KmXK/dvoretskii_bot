@@ -88,6 +88,10 @@ def _on_day(day: re.Match, at: datetime, now: datetime) -> datetime:
         raise ValueError(_INVALID_DATE) from None
 
 
+class MissingReminderClock(ValueError):
+    pass
+
+
 def parse_reminder_time(value: str, now: datetime) -> tuple[datetime, int | None, str]:
     value = value.strip()
     now = now.astimezone(MINSK)
@@ -103,7 +107,9 @@ def parse_reminder_time(value: str, now: datetime) -> tuple[datetime, int | None
         rest = value[day.end():].lstrip() if day else value
         clock = _CLOCK.match(rest)
         if not clock:
-            raise ValueError("Укажи время, например «завтра в 9:00»." if day else _TIME_HINT)
+            if day:
+                raise MissingReminderClock("Укажи время, например «завтра в 9:00».")
+            raise ValueError(_TIME_HINT)
         rest = rest[clock.end():].lstrip()
         if not day and (day := _DAY.match(rest)):
             rest = rest[day.end():].lstrip()

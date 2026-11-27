@@ -1,6 +1,6 @@
 """Tests for RemindFeature/RemindersFeature: add, remove, list."""
 import datetime
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import ANY, AsyncMock, MagicMock
 
 import pytest
 
@@ -143,6 +143,7 @@ def test_schedule_prefix(when, expected):
 async def test_bad_schedule_is_not_saved(when, monkeypatch):
     monkeypatch.setattr("steward.features.remind.datetime", MagicMock(now=lambda tz: NOW.astimezone(tz)))
     repo = make_repository()
+    monkeypatch.setattr("steward.helpers.reminder_ai.ask_json", AsyncMock(return_value={"question": "Во сколько?"}))
     reply, ok = await invoke(RemindFeature, f"/remind {when} встреча", repo)
     assert ok and reply and "✅" not in reply
     assert not repo.db.delayed_actions
@@ -176,7 +177,7 @@ async def test_reply_reminder_creation_and_delivery(command, source_text, captio
     ctx.bot.send_message = AsyncMock()
     await reminder.execute(ctx)
     ctx.bot.send_message.assert_awaited_once_with(
-        CHAT_ID, "🔔 " + expected, reply_to_message_id=22, allow_sending_without_reply=True,
+        CHAT_ID, "🔔 " + expected, reply_to_message_id=22, allow_sending_without_reply=True, reply_markup=ANY,
     )
     assert not ctx.repository.db.delayed_actions
     assert ctx.repository.db.completed_reminders[0].text == expected
@@ -210,39 +211,42 @@ async def test_ai_suggestion_requires_author_confirmation(monkeypatch):
     remind.repository = ctx.repository
     router = ai_router.AiRouterHandler([remind])
     router.repository = ctx.repository
-    monkeypatch.setattr(router, "_get_allowed_command_names", lambda *args: {"remind"})
-    monkeypatch.setattr(ai_router, "_pending", {})
-    model = AsyncMock(return_value="/remind 30m про <книгу>")
-    monkeypatch.setattr(ai_router, "make_openrouter_query", model)
+    monkeypatch.setattr(router, "_handler_visible", lambda *args: True)
+    model = AsyncMock(return_value='{"schedule":"30m","text":"про <книгу>"}')
+    monkeypatch.setattr("steward.helpers.reminder_ai.make_openrouter_query", model)
+    sent = ctx.message.reply_text.return_value
+    sent.message_id = 42
     assert await router.chat(ctx)
     model.assert_awaited_once()
     assert not ctx.repository.db.delayed_actions
     preview = ctx.message.reply_text.call_args.kwargs
     assert "<книгу>" in preview["text"] and "(Минск)" in preview["text"]
     assert preview["parse_mode"] is None
-    key, = ai_router._pending
+    key, = remind.drafts
     callback = from_chat_context(ctx)
-    callback.delete_or_clear_keyboard = AsyncMock()
-    await router.on_confirm(callback, "ok", callback.user_id, key)
+    callback.callback_query = MagicMock(message=sent)
+    callback.edit = AsyncMock()
+    await remind.draft_action(callback, key, "save")
     reminder, = ctx.repository.db.delayed_actions
     assert reminder.text == "про <книгу>"
-    assert not ai_router._pending
+    assert not remind.drafts
 
 
 @pytest.mark.parametrize("response", ["?", "/remind remove 1", "/ban 12", "/remind 10m а\n/ban 12", TimeoutError()])
 async def test_ai_failure_and_invalid_suggestion(response, monkeypatch):
-    from steward.features._special import ai_router
+    from steward.features._special.ai_router import AiRouterHandler
     from tests.conftest import make_text_context
 
     ctx = make_text_context("Дворецкий, напомни про встречу")
     ctx.bot.username = "testbot"
-    router = ai_router.AiRouterHandler([])
-    monkeypatch.setattr(router, "_get_allowed_command_names", lambda *args: {"remind"})
-    monkeypatch.setattr(ai_router, "_pending", {})
+    feature = RemindFeature()
+    router = AiRouterHandler([feature])
+    monkeypatch.setattr(router, "_handler_visible", lambda *args: True)
     model = AsyncMock(side_effect=response) if isinstance(response, Exception) else AsyncMock(return_value=response)
-    monkeypatch.setattr(ai_router, "make_openrouter_query", model)
+    monkeypatch.setattr("steward.helpers.reminder_ai.make_openrouter_query", model)
     assert await router.chat(ctx)
-    assert not ctx.repository.db.delayed_actions and not ai_router._pending
+    assert not ctx.repository.db.delayed_actions
+    assert all(d.mode == "question" for d in feature.drafts.values())
     assert "завтра в 9" in ctx.message.reply_text.call_args.kwargs["text"]
 
 

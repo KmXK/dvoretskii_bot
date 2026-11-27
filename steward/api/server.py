@@ -13,6 +13,7 @@ from steward.data.models.feature_request import (
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from steward.data.repository import Repository
+from steward.helpers.reminder_request import next_reminder_id
 from steward.helpers.reminder_time import MINSK, parse_reminder_time
 from steward.helpers.webapp import get_webapp_deep_link
 from steward.api.metrics_explorer import (
@@ -1595,10 +1596,7 @@ async def handle_reminder_create(request: web.Request):
     )
     generator.skip_to_allowed_day()
 
-    next_id = max(
-        (a.id for a in repository.db.delayed_actions if isinstance(a, ReminderDelayedAction)),
-        default=0,
-    ) + 1
+    next_id = next_reminder_id(repository.db.delayed_actions, repository.db.completed_reminders)
     reminder = ReminderDelayedAction(
         id=int(next_id),
         chat_id=chat_id,

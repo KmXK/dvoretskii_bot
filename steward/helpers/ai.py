@@ -258,7 +258,7 @@ def _ensure_openrouter_client():
 
 def _openrouter_payload(
     model,
-    messages: list[tuple[str, str]],
+    messages: list[tuple[str, str | list[dict]]],
     system_prompt: str,
     max_tokens: int | None = None,
 ) -> dict:
@@ -282,7 +282,7 @@ def _check_openrouter_limits(user_id) -> None:
 async def make_openrouter_query(
     user_id,
     model,
-    messages: list[tuple[str, str]],
+    messages: list[tuple[str, str | list[dict]]],
     system_prompt: str = "",
     max_tokens: int | None = None,
     timeout_seconds: float | None = None,
