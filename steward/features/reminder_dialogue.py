@@ -192,11 +192,14 @@ class ReminderDialogue(Feature):
             draft.context = self._excerpt(source)
         if attachment:
             try:
-                poster = await reminder_ai.read_poster(ctx, attachment)
+                poster, events = await reminder_ai.read_poster(ctx, attachment)
             except Exception:
                 logger.warning("Poster recognition failed", exc_info=True)
                 return await self._question(ctx, draft, "Какие событие, дата и время указаны на афише?", [], request)
             draft.context += f"\nАфиша: {poster}"
+            if len(events) > 1:
+                question = "На афише несколько дат. О чём напомнить?\n" + "\n".join(events)
+                return await self._question(ctx, draft, question, events, request)
         return await self._interpret(ctx, draft, request)
 
     async def _question(self, ctx, draft, question, choices, request=""):

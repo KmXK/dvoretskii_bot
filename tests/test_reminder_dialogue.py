@@ -75,10 +75,9 @@ async def test_poster_clarify_choice_and_compute_offset(monkeypatch):
     poster = message("Концерт", 1, repo).message
     poster.photo = [SimpleNamespace(file_id="poster")]
     ctx.message.reply_to_message = poster
-    ocr = AsyncMock(return_value="Продажи 15 июня, концерт 20 июня 2037 в 19:30.")
+    ocr = AsyncMock(return_value=("Летний концерт", ["15.06 · Продажи", "20.06.2037 19:30 · Концерт"]))
     monkeypatch.setattr(reminder_ai, "read_poster", ocr)
     model = AsyncMock(side_effect=[
-        {"question": "Напомнить о начале продаж или концерте?", "choices": ["Продажи", "Концерт"]},
         {"event_at": "20.06.2037 19:30", "lead_minutes": 2880, "text": "Концерт"},
     ])
     monkeypatch.setattr(reminder_ai, "ask_json", model)
@@ -86,10 +85,10 @@ async def test_poster_clarify_choice_and_compute_offset(monkeypatch):
     key, = feature.drafts
     wrong = message("x", 6, repo, user=211)
     await feature.draft_action(click(wrong, 105), key, "1")
-    assert model.await_count == 1
+    model.assert_not_awaited()
     await feature.draft_action(click(ctx, 105), key, "1")
     ocr.assert_awaited_once()
-    assert "Концерт" == model.await_args.args[2]["dialogue"][-1]
+    assert "20.06.2037 19:30 · Концерт" == model.await_args.args[2]["dialogue"][-1]
     key, = feature.drafts
     draft = feature.drafts[key]
     assert draft.generator.next_fire.astimezone(MINSK) == datetime(2037, 6, 18, 19, 30, tzinfo=MINSK)
@@ -205,3 +204,24 @@ async def test_old_record_loads_and_legacy_receipt_can_be_corrected(monkeypatch)
     assert await feature.chat(reply)
     key, = feature.drafts
     assert feature.drafts[key].target is repo.db.delayed_actions[0]
+
+
+async def test_poster_dates_from_vision_keep_their_labels(monkeypatch):
+    ctx = from_chat_context(message("афиша", 2, make_repository()))
+    photo = SimpleNamespace(file_id="photo")
+
+    async def fetch(bot, file_id, path, *, max_bytes):
+        assert file_id == "photo"
+        path.write_bytes(b"test")
+
+    monkeypatch.setattr(reminder_ai, "fetch_tg_file_to", fetch)
+    model = AsyncMock(return_value=json.dumps({
+        "title": "Летний концерт",
+        "events": [{"when": "10 июня", "label": "Продажи"},
+                   {"when": "20 июня 19:30", "label": "Концерт"}],
+    }))
+    monkeypatch.setattr(reminder_ai, "make_openrouter_query", model)
+    text, choices = await reminder_ai.read_poster(ctx, (photo, "image/png"))
+    assert "Летний концерт" in text and choices == ["10 июня · Продажи", "20 июня 19:30 · Концерт"]
+    image = model.await_args.args[2][0][1][0]["image_url"]["url"]
+    assert image.startswith("data:image/png;base64,")
