@@ -41,6 +41,7 @@ from steward.features.remind import RemindersFeature, RemindFeature
 from steward.features.reward import RewardFeature
 from steward.features.rule import RuleFeature
 from steward.features.rule_answer import RuleAnswerFeature
+from steward.features.screenshot import ScreenshotFeature
 from steward.features.silence import SilenceEnforcerFeature, SilenceFeature
 from steward.features.stands import StandsFeature
 from steward.features.stats import StatsFeature
@@ -98,6 +99,7 @@ COMMANDS << [
     IdFeature,
     PrettyTimeFeature,
     MessageInfoFeature,
+    ScreenshotFeature,
     NewTextFeature,
     NewsVideoFeature,
     SubscribeFeature,
@@ -160,7 +162,7 @@ CAPABILITIES_GROUPED: dict[str, list[list[type]]] = {
     "trackers":   [[ArmyFeature], [BillsFeature], [BirthdayFeature], [TodoFeature], [IncidentFeature],
                    [RemindFeature, RemindersFeature], [MeFeature], [RewardFeature], [StandsFeature],
                    [SubscribeFeature], [FeatureRequestFeature]],
-    "chat_meta":  [[IdFeature], [MessageInfoFeature], [PrettyTimeFeature], [TimezoneFeature], [HolidaysFeature],
+    "chat_meta":  [[IdFeature], [MessageInfoFeature], [ScreenshotFeature], [PrettyTimeFeature], [TimezoneFeature], [HolidaysFeature],
                    [ExchangeRateFeature], [LinkFeature], [TunnelFeature], [LayoutFeature], [NewTextFeature], [LangFeature]],
     "stats":      [[StatsFeature], [CurseFeature, CurseMetricFeature]],
     "downloads":  [[DownloadFeature], [GoogleDriveFeature]],

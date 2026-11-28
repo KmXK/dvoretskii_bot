@@ -8,7 +8,8 @@ RUN rm -f /etc/apt/apt.conf.d/docker-clean
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     apt-get update && \
-    apt-get install -y --no-install-recommends ffmpeg curl fonts-dejavu-core
+    apt-get install -y --no-install-recommends ffmpeg curl fonts-dejavu-core fonts-noto-color-emoji \
+        libpangoft2-1.0-0 libharfbuzz-subset0
 
 WORKDIR /app
 
