@@ -62,7 +62,7 @@ from steward.features.download.image_description import (
     describe_image_files,
 )
 from steward.features.download.video_cache import CachedMedia
-from steward.features.download.slideshow import build_photo_slideshow
+from steward.helpers.photo_slideshow import build_photo_slideshow
 from steward.features.download.yt import (
     _TIKTOK_AUTO_LIMIT,
     _IMAGE_POST_CAPTION_LIMIT,

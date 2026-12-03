@@ -9,7 +9,7 @@ from telegram.error import TimedOut
 
 from steward.bot import inline_download
 from steward.features.download import callbacks
-from steward.features.download.slideshow import try_send_photo_slideshow
+from steward.helpers.photo_slideshow import try_send_photo_slideshow
 from steward.features.download.video_cache import CachedMedia
 from tests.conftest import CHAT_ID, MockRequest, make_bot, make_repository
 

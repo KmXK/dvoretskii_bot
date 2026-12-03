@@ -41,5 +41,6 @@ modal
 # Music metadata and embedded JPEG cover art
 mutagen>=1.47,<2
 Pillow
+numpy
 weasyprint>=69,<71
 pypdfium2>=5,<6

@@ -37,6 +37,7 @@ from steward.features.pasha import PashaFeature
 from steward.features.pretty_time import PrettyTimeFeature
 from steward.features.react import ReactFeature
 from steward.features.reaction_counter import ReactionCounterFeature
+from steward.features.recap import RecapFeature
 from steward.features.remind import RemindersFeature, RemindFeature
 from steward.features.reward import RewardFeature
 from steward.features.rule import RuleFeature
@@ -131,6 +132,7 @@ COMMANDS << [
     DownloadFeature,
     GoogleDriveFeature,
     StatsFeature,
+    RecapFeature,
     ReactFeature,
     RuleFeature,
 ]
@@ -164,7 +166,7 @@ CAPABILITIES_GROUPED: dict[str, list[list[type]]] = {
                    [SubscribeFeature], [FeatureRequestFeature]],
     "chat_meta":  [[IdFeature], [MessageInfoFeature], [ScreenshotFeature], [PrettyTimeFeature], [TimezoneFeature], [HolidaysFeature],
                    [ExchangeRateFeature], [LinkFeature], [TunnelFeature], [LayoutFeature], [NewTextFeature], [LangFeature]],
-    "stats":      [[StatsFeature], [CurseFeature, CurseMetricFeature]],
+    "stats":      [[StatsFeature], [RecapFeature], [CurseFeature, CurseMetricFeature]],
     "downloads":  [[DownloadFeature], [GoogleDriveFeature]],
     "moderation": [[BanFeature, BanEnforcerFeature], [SilenceFeature, SilenceEnforcerFeature]],
 }

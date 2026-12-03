@@ -1,6 +1,6 @@
 import logging
 
-from telegram import InputFile, InputMediaPhoto, Message
+from telegram import InlineKeyboardMarkup, InputFile, InputMediaPhoto, Message
 from telegram.error import BadRequest, EndPointNotFound
 
 logger = logging.getLogger(__name__)
@@ -31,6 +31,8 @@ async def try_send_photo_slideshow(
     message: Message,
     medias: list,
     caption: str | None = None,
+    *,
+    keyboard: InlineKeyboardMarkup | None = None,
 ) -> bool:
     if len(medias) < 2 or any(not isinstance(media, InputMediaPhoto) for media in medias):
         return False
@@ -56,6 +58,8 @@ async def try_send_photo_slideshow(
         ),
         **attachments,
     }
+    if keyboard is not None:
+        params["reply_markup"] = keyboard.to_dict()
     try:
         await message.get_bot().do_api_request("sendRichMessage", api_kwargs=params)
     except (BadRequest, EndPointNotFound) as error:
