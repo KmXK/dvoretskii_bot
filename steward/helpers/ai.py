@@ -7,7 +7,7 @@ from typing import AsyncIterator
 
 import httpx
 from aiohttp import ClientSession
-from openai import OpenAI
+from openai import DefaultHttpxClient, OpenAI, Timeout
 
 from steward.helpers.limiter import Duration, check_limit
 
@@ -250,8 +250,8 @@ def _ensure_openrouter_client():
         openrouter_client = OpenAI(
             api_key=environ.get("OPENROUTER_KEY"),
             base_url="https://openrouter.ai/api/v1",
-            timeout=httpx.Timeout(120.0, connect=30.0),
-            http_client=httpx.Client(proxy=proxy) if proxy else None,
+            timeout=Timeout(120.0, connect=30.0),
+            http_client=DefaultHttpxClient(proxy=proxy) if proxy else None,
         )
     return openrouter_client
 
@@ -400,8 +400,8 @@ def _ensure_nvidia_client():
         nvidia_client = OpenAI(
             api_key=api_key,
             base_url=_NVIDIA_BASE_URL,
-            timeout=httpx.Timeout(120.0, connect=30.0),
-            http_client=httpx.Client(trust_env=False),
+            timeout=Timeout(120.0, connect=30.0),
+            http_client=DefaultHttpxClient(trust_env=False),
         )
     return nvidia_client
 

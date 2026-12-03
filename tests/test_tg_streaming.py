@@ -113,3 +113,29 @@ async def test_stream_reply_ignores_upgrade_failure():
 
     edits = [c.args[0] for c in sent.edit_text.await_args_list]
     assert edits[-1] == "still works"
+
+
+async def test_stream_init_failure_replaces_placeholder_and_stops_upgrade():
+    target, sent = _fake_target()
+    upgrade_started = asyncio.Event()
+    upgrade_stopped = asyncio.Event()
+
+    async def pending_upgrade():
+        upgrade_started.set()
+        try:
+            await asyncio.Future()
+        finally:
+            upgrade_stopped.set()
+
+    async def broken_stream():
+        await upgrade_started.wait()
+        raise RuntimeError("stream init failed")
+
+    with pytest.raises(RuntimeError, match="stream init failed"):
+        await asyncio.wait_for(
+            stream_reply(target, broken_stream(), placeholder_upgrade=pending_upgrade()),
+            timeout=2,
+        )
+
+    assert upgrade_stopped.is_set()
+    sent.edit_text.assert_awaited_once_with("⚠️ Что-то пошло не так, попробуй ещё раз")

@@ -135,19 +135,6 @@ async def stream_reply(
             _upgrade_placeholder(bot_message, placeholder_upgrade, stop_animation)
         )
 
-    if inspect.isawaitable(chunks):
-        try:
-            chunks = await chunks
-        except Exception:
-            stop_animation.set()
-            try:
-                await animation_task
-            except Exception:
-                pass
-            if upgrade_task is not None:
-                upgrade_task.cancel()
-            raise
-
     buffer: list[str] = []
     last_edit_at = 0.0
     last_text = ""
@@ -156,14 +143,14 @@ async def stream_reply(
     async def _stop_animation():
         if not stop_animation.is_set():
             stop_animation.set()
-            pending = [t for t in (animation_task, upgrade_task) if t is not None]
-            for t in pending:
-                try:
-                    await t
-                except Exception as e:
-                    logger.debug("background task ended with: %s", e)
+            await asyncio.gather(animation_task, return_exceptions=True)
+            if upgrade_task is not None:
+                upgrade_task.cancel()
+                await asyncio.gather(upgrade_task, return_exceptions=True)
 
     try:
+        if inspect.isawaitable(chunks):
+            chunks = await chunks
         async for chunk in chunks:
             if not chunk:
                 continue
@@ -191,6 +178,7 @@ async def stream_reply(
     except Exception as stream_err:
         logger.warning("stream_reply: stream raised: %s", stream_err)
         if not got_anything:
+            await _stop_animation()
             try:
                 await bot_message.edit_text("⚠️ Что-то пошло не так, попробуй ещё раз")
             except Exception:
