@@ -1,7 +1,5 @@
 """Printed objects for the collection and ranking stories on a 900 × 1200 poster."""
 from collections.abc import Callable
-from functools import lru_cache
-from pathlib import Path
 
 import re
 
@@ -34,33 +32,40 @@ def _paper_object(image, item, center, tilt):
     image.paste(item, (x, y), mask)
 
 
-@lru_cache(maxsize=12)
-def _cover_art(source: str) -> Image.Image:
-    if source in {"YouTube", "TikTok", "Instagram", "Pinterest"}:
-        folder = Path(__file__).resolve().parents[3] / "assets/recap/covers"
-        with Image.open(folder / f"{source.lower()}.jpg") as cover:
-            return cover.convert("RGBA")
-    n = 560
-    y, x = np.mgrid[0:n, 0:n].astype(np.float32) / n
-    noise = np.random.default_rng(26).normal(0, 3.2, (n, n, 1))
-    radius = np.hypot((x + .15) * 1.24, y - .12)
-    groove = np.cos(radius*32 + (0 if source == "Яндекс Музыка" else 7*np.sin(y*3)))
-    paper = np.array([219,174,205]) if source == "Threads" else np.array([243,185,59])
-    ink = np.array([40,33,45]) + (.5 + .5*groove[..., None])**1.8 * (paper - [40,33,45])
-    return Image.fromarray(np.uint8((ink+noise).clip(0,255))).convert("RGBA")
+def draw_columns(draw, chart, accent, font, *, top, bottom):
+    if not chart:
+        return
+    peak = max(1, max(value for _, value in chart))
+    step = 760 / len(chart)
+    for index, (label, value) in enumerate(chart):
+        left = round(70 + index * step)
+        right = round(70 + (index + 1) * step - 10)
+        height = round((bottom - top) * value / peak)
+        draw.rounded_rectangle((left, bottom - max(4, height), right, bottom), radius=3,
+                               fill=accent if value == peak else "#ac9dc9")
+        _fit(draw, ((left+right)//2, bottom+16), label, 23, right-left+6, font, CREAM, weight=520, anchor="mt")
 
 
-def draw_collection(image: Image.Image, story: Story, accent: str, font: Callable) -> None:
+def draw_collection(image: Image.Image, story: Story, accent: str, font: Callable, prints=()) -> None:
     draw = ImageDraw.Draw(image)
-    _fit(draw, (450, 163), story.title, 52, 784, font, accent, weight=850, anchor="mt")
+    _fit(draw, (450, 138), story.title, 52, 784, font, accent, weight=850, anchor="mt")
     rows = story.rows
-    placements = [((450, 448), 353)] if len(rows) == 1 else [
-        ((450, 493), 345), ((258, 380), 297), ((651, 401), 281)]
-    for index in reversed(range(len(rows))):
-        source, _ = rows[index]
-        center, width = placements[index]
-        panel = _cover_art(source)
-        _paper_object(image,panel.resize((width,width),Image.Resampling.LANCZOS),center,0)
+    if prints:
+        count = min(3, len(prints))
+        centers = {1: [450], 2: [326, 586], 3: [450, 244, 656]}[count]
+        for i in reversed(range(count)):
+            photo = prints[i]
+            side = 316 if i == 0 else 266
+            panel = Image.new("RGBA", (side+14, side+61), CREAM)
+            panel.paste(photo.image.resize((side, side), Image.Resampling.LANCZOS), (7, 7))
+            _fit(ImageDraw.Draw(panel), (13, side+16), f"{photo.source} · {photo.day:%d.%m}",
+                 23, side-12, font, "#242126", weight=530)
+            _paper_object(image, panel, (centers[i], 493 if i == 0 else 454), (0, 7, -7)[i])
+        _fit(draw,(450,215),"Последние скачивания",32,780,font,CREAM,weight=530,anchor="mt")
+    else:
+        _fit(draw,(450,252),"Скачивания по месяцам",34,780,font,CREAM,weight=530,anchor="mt")
+        draw.rounded_rectangle((48, 331, 852, 641), radius=20, fill="#29252f")
+        draw_columns(draw, story.chart, accent, font, top=368, bottom=577)
     _fit(draw,(450,700),story.fact.value,93,790,font,accent,weight=900,anchor="mt")
     _fit(draw,(450,803),story.fact.label,30,786,font,"#f4ecdf",weight=530,anchor="mt")
     for row,(source,count) in enumerate(rows):
@@ -70,10 +75,19 @@ def draw_collection(image: Image.Image, story: Story, accent: str, font: Callabl
              accent if row == 0 else "#e2d9ce",weight=780 if row == 0 else 550,anchor="mt")
 
 
-def draw_source(image: Image.Image, story: Story, accent: str, font: Callable) -> None:
+def draw_source(image: Image.Image, story: Story, accent: str, font: Callable, prints=()) -> None:
     draw = ImageDraw.Draw(image)
-    art = _cover_art(story.fact.value).resize((510, 510), Image.Resampling.LANCZOS)
-    _paper_object(image, art, (450, 472), 0)
+    photo = next((p for p in prints if p.source == story.fact.value), None)
+    if photo is not None:
+        _paper_object(image, photo.image.convert("RGBA"), (450, 435), 0)
+        _fit(draw, (450, 705), f"Последнее скачивание с превью · {photo.day:%d.%m}",
+             30, 790, font, CREAM, weight=530, anchor="mt")
+    elif story.chart:
+        count, total = (value for _, value in story.chart)
+        box = (255, 263, 645, 653)
+        draw.ellipse(box, outline="#4e4551", width=33)
+        draw.arc(box, -90, -90 + 360*count/total, fill=accent, width=33)
+        _fit(draw, (450, 409), f"{count/total:.0%}", 86, 330, font, CREAM, weight=850, anchor="mt")
     _fit(draw, (450, 798), story.title, 38, 790, font, accent, weight=540, anchor="mt")
     _fit(draw, (450, 871), story.fact.value, 87, 790, font, accent, weight=900, anchor="mt")
     _fit(draw, (450, 998), story.detail, 35, 790, font, CREAM, weight=520, anchor="mt")

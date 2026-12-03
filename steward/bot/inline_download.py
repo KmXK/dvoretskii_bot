@@ -19,6 +19,7 @@ import asyncio
 import logging
 import tempfile
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from functools import partial
 from os import environ
 from pathlib import Path
@@ -49,6 +50,8 @@ from telegram import (
 from telegram.error import BadRequest
 from telegram.ext import ExtBot
 
+from steward.data.models.download_preview import DownloadPreview
+from steward.helpers.download_previews import remember_preview, thumbnail_id
 from steward.data.repository import Repository
 from steward.features.download import video_cache
 from steward.features.download.callbacks import (
@@ -165,6 +168,7 @@ async def _upload_video(
         file_id=msg.video.file_id,
         caption=caption,
         kind="video",
+        thumbnail_id=thumbnail_id(msg),
         duration=float(duration) if duration else None,
     )]
 
@@ -205,7 +209,7 @@ async def _upload_images(url: str, bot: ExtBot) -> list[CachedMedia]:
                     raise RuntimeError("служебная загрузка вернула не видео")
                 media = CachedMedia(
                     file_id=msg.video.file_id,
-                    kind="video",
+                    kind="video", thumbnail_id=thumbnail_id(msg),
                     caption=caption,
                 )
             else:
@@ -213,7 +217,7 @@ async def _upload_images(url: str, bot: ExtBot) -> list[CachedMedia]:
                     raise RuntimeError("служебная загрузка вернула не фото")
                 media = CachedMedia(
                     file_id=msg.photo[-1].file_id,
-                    kind="photo",
+                    kind="photo", thumbnail_id=thumbnail_id(msg),
                     caption=caption,
                 )
 
@@ -233,7 +237,7 @@ async def _upload_images(url: str, bot: ExtBot) -> list[CachedMedia]:
             if msg.audio is None:
                 raise RuntimeError("служебная загрузка вернула не аудио")
             await _delete_quietly(bot, msg)
-            return CachedMedia(file_id=msg.audio.file_id, kind="audio")
+            return CachedMedia(file_id=msg.audio.file_id, kind="audio", thumbnail_id=thumbnail_id(msg))
 
         tasks = [upload_media(p) for p in images[:_MEDIA_LIMIT]]
         tasks += [upload_audio(p) for p in audios[:1]]
@@ -301,7 +305,7 @@ async def _upload_resolved_medias(
                 file_id=file_id,
                 kind="video" if is_video else "photo",
                 caption=caption,
-                duration=duration,
+                duration=duration, thumbnail_id=thumbnail_id(msg),
             )
 
         return list(await asyncio.gather(*[
@@ -362,7 +366,7 @@ async def _upload_yandex_audio(url: str, bot: ExtBot) -> list[CachedMedia]:
         raise RuntimeError("служебная загрузка вернула не аудио")
 
     await _delete_quietly(bot, msg)
-    return [CachedMedia(file_id=msg.audio.file_id, kind="audio")]
+    return [CachedMedia(file_id=msg.audio.file_id, kind="audio", thumbnail_id=thumbnail_id(msg))]
 
 
 # Зеркало build_dispatch из yt.py: на ключ — цепочка загрузчиков,
@@ -441,10 +445,25 @@ class _PendingCtx:
     task: asyncio.Task[list[CachedMedia]]
     chat_type: str | None = None
     delivery_task: asyncio.Task[None] | None = None
+    owner: int | None = None
+    repository: Repository | None = None
 
 
 _chosen_ctx: dict[str, _ChosenCtx] = {}
 _pending_ctx: dict[str, _PendingCtx] = {}
+
+
+# Telegram reports the selected result ID even when it omits the destination chat.
+_inline_previews: dict[str, tuple[str, str]] = {}
+
+
+async def _save_inline_preview(repository, user_id, source, file_id):
+    remember_preview(repository.db.download_previews, DownloadPreview(
+        user_id, None, source, file_id, datetime.now(timezone.utc)))
+    try:
+        await repository.save()
+    except Exception:
+        logger.warning("Не удалось сохранить миниатюру inline-медиа", exc_info=True)
 
 
 def _source_markup(url: str) -> InlineKeyboardMarkup:
@@ -588,6 +607,12 @@ def _to_results(
                 caption=m.caption,
                 parse_mode="HTML" if m.caption else None,
             ))
+    displayed = ([next(m for m in medias if m.kind == "photo")] if slideshow else []) + medias
+    for result, media in zip(results, displayed):
+        if media.thumbnail_id:
+            _inline_previews[result.id] = (key, media.thumbnail_id)
+    while len(_inline_previews) > _CHOSEN_CTX_MAX:
+        _inline_previews.pop(next(iter(_inline_previews)))
     return results
 
 
@@ -628,6 +653,7 @@ async def handle_inline_download(
     query: InlineQuery,
     bot: ExtBot,
     metrics: ContextMetrics,
+    repository: Repository | None = None,
 ) -> bool:
     """True — запрос распознан как поддерживаемая ссылка и обработан."""
     found = find_supported_url(query.query)
@@ -668,6 +694,10 @@ async def handle_inline_download(
             media_task,
             query.chat_type,
         )
+        if repository is not None:
+            pending = _pending_ctx[pending_result.id]
+            pending.repository = repository
+            pending.owner = query.from_user.id
         try:
             answered = await _safe_answer(
                 query,
@@ -766,6 +796,7 @@ async def _finish_pending_result(
             api_kwargs={"rich_message": slideshow},
             reply_markup=_source_markup(pending.url),
         )
+        await _save_pending_preview(pending, next(m for m in medias if m.kind == "photo"))
         return
 
     media = medias[0]
@@ -799,6 +830,15 @@ async def _finish_pending_result(
             pending.chat_type,
         ),
     )
+
+    await _save_pending_preview(pending, media)
+
+
+async def _save_pending_preview(pending, media):
+    if pending.repository is not None and pending.owner is not None and media.thumbnail_id:
+        found = find_supported_url(pending.url)
+        if found:
+            await _save_inline_preview(pending.repository, pending.owner, found[1], media.thumbnail_id)
 
 
 def _record_pending_delivery(
@@ -913,9 +953,12 @@ async def handle_chosen_inline_result(
         )
         return True
 
+    preview = _inline_previews.get(chosen.result_id)
+    if preview:
+        await _save_inline_preview(repository, chosen.from_user.id, *preview)
     ctx = _chosen_ctx.pop(chosen.result_id, None)
     if ctx is None or not chosen.inline_message_id:
-        return False
+        return bool(preview)
 
     try:
         check_limit(_TIKTOK_AUTO_LIMIT, 2, Duration.MINUTE)

@@ -30,6 +30,7 @@ from telegram import (
 from yandex_music import Client as YandexMusicClient
 from yandex_music.exceptions import YandexMusicError
 
+from steward.helpers.download_previews import thumbnail_id
 from steward.data.repository import Repository
 from steward.features.download import video_cache
 from steward.features.download.callbacks import (
@@ -546,9 +547,9 @@ async def resolve_threads_medias(
     )
 
 
-async def load_threads(repository: Repository, url: str, message: Message) -> None:
+async def load_threads(repository: Repository, url: str, message: Message) -> str | None:
     medias, metadata = await resolve_threads_medias(url)
-    await download_and_send_medias(
+    return await download_and_send_medias(
         repository,
         message,
         medias,
@@ -587,7 +588,7 @@ async def resolve_instagram_medias(url: str) -> list[tuple[str, bool]]:
     return sorted(set(medias), key=lambda x: medias.index(x))
 
 
-async def load_instagram(repository: Repository, url: str, message: Message) -> None:
+async def load_instagram(repository: Repository, url: str, message: Message) -> str | None:
     meta_task = asyncio.create_task(_extract_info_only(url))
 
     try:
@@ -606,7 +607,7 @@ async def load_instagram(repository: Repository, url: str, message: Message) -> 
         caption = _make_caption(info, _IMAGE_POST_CAPTION_LIMIT)
     except Exception as e:
         logger.warning("instagram description fetch failed: %s", e)
-    await download_and_send_medias(
+    return await download_and_send_medias(
         repository,
         message,
         medias,
@@ -672,7 +673,7 @@ async def download_yandex_audio(url: str, dir: str) -> YandexAudio:
     return audio
 
 
-async def load_yandex_music(_repository: Repository, url: str, message: Message) -> None:
+async def load_yandex_music(_repository: Repository, url: str, message: Message) -> str | None:
     time_range = range_from_link_message(message, url)
     with tempfile.TemporaryDirectory(prefix="ym_") as dir:
         audio = await download_yandex_audio(url, dir)
@@ -682,7 +683,8 @@ async def load_yandex_music(_repository: Repository, url: str, message: Message)
             await trim_audio(Path(audio.path), path, *time_range)
 
         with path.open("rb") as file:
-            await message.reply_audio(file, **audio.telegram_metadata())
+            sent = await message.reply_audio(file, **audio.telegram_metadata())
+            return thumbnail_id(sent)
 
 
 async def download_video_file(
@@ -887,7 +889,7 @@ def make_video_loader(
     video_format: str = "(bv+ba)/best",
     fallback_format: str | None = None,
 ):
-    async def wrapper(repository: Repository, url: str, message: Message) -> None:
+    async def wrapper(repository: Repository, url: str, message: Message) -> str | None:
         pre_call()
 
         time_range = range_from_link_message(message, url)
@@ -970,11 +972,12 @@ def make_video_loader(
                     parse_mode="HTML" if caption else None,
                 )
 
+            preview = thumbnail_id(sent_video)
             if time_range is None and sent_video is not None and sent_video.video is not None:
                 video_cache.put(
                     url,
                     [video_cache.CachedMedia(
-                        file_id=sent_video.video.file_id,
+                        file_id=sent_video.video.file_id, thumbnail_id=preview,
                         caption=caption,
                         duration=float(duration) if duration else None,
                     )],
@@ -986,6 +989,7 @@ def make_video_loader(
                 await _auto_transcribe_short_video(
                     repository, sent_video, filepath, info, caption or ""
                 )
+            return preview
 
     return wrapper
 
@@ -1103,7 +1107,7 @@ def make_images_loader(
     type_name: str,
     cookie_file: str | None = None,
 ):
-    async def wrapper(_repository: Repository, url: str, message: Message) -> None:
+    async def wrapper(_repository: Repository, url: str, message: Message) -> str | None:
         logger.info(f"trying get images from {type_name}...")
 
         with tempfile.TemporaryDirectory(prefix=f"{type_name}_") as dir:
@@ -1122,17 +1126,17 @@ def make_images_loader(
                         output = Path(dir) / f"clip_{index}.mp4"
                         await trim_video(Path(path), output, *time_range)
                         clips.append(str(output))
-                    await send_media_files(message, clips, caption=_make_caption(metadata, _IMAGE_POST_CAPTION_LIMIT))
+                    return await send_media_files(message, clips, caption=_make_caption(metadata, _IMAGE_POST_CAPTION_LIMIT))
                 elif audios:
                     output = Path(dir) / "clip.mp3"
                     await trim_audio(Path(audios[0]), output, *time_range)
                     with output.open("rb") as file:
-                        await message.reply_audio(file, filename="clip.mp3", allow_sending_without_reply=True)
+                        sent = await message.reply_audio(file, filename="clip.mp3", allow_sending_without_reply=True)
+                        return thumbnail_id(sent)
                 else:
                     raise ValueError("По ссылке нет видео или аудио для обрезки.")
-                return
 
-            await send_media_files(
+            preview = await send_media_files(
                 message,
                 images,
                 caption=_make_caption(metadata, _IMAGE_POST_CAPTION_LIMIT),
@@ -1141,11 +1145,13 @@ def make_images_loader(
 
             if len(audios) > 0:
                 with open(audios[0], "rb") as file:
-                    await message.reply_audio(
+                    sent = await message.reply_audio(
                         file,
                         allow_sending_without_reply=True,
                         filename=_gallery_audio_filename(metadata, audios[0]),
                     )
+                    preview = preview or thumbnail_id(sent)
+            return preview
 
     return wrapper
 
@@ -1155,7 +1161,7 @@ def build_dispatch(repository: Repository) -> dict[str, list]:
 
     def _bind(loader):
         async def runner(url, message):
-            await loader(repository, url, message)
+            return await loader(repository, url, message)
         return runner
 
     return {

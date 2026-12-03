@@ -34,8 +34,18 @@ async def try_send_photo_slideshow(
     *,
     keyboard: InlineKeyboardMarkup | None = None,
 ) -> bool:
+    return await send_photo_slideshow(message, medias, caption, keyboard=keyboard) is not None
+
+
+async def send_photo_slideshow(
+    message: Message,
+    medias: list,
+    caption: str | None = None,
+    *,
+    keyboard: InlineKeyboardMarkup | None = None,
+) -> dict | None:
     if len(medias) < 2 or any(not isinstance(media, InputMediaPhoto) for media in medias):
-        return False
+        return None
 
     photos = []
     attachments = {}
@@ -61,8 +71,8 @@ async def try_send_photo_slideshow(
     if keyboard is not None:
         params["reply_markup"] = keyboard.to_dict()
     try:
-        await message.get_bot().do_api_request("sendRichMessage", api_kwargs=params)
+        result = await message.get_bot().do_api_request("sendRichMessage", api_kwargs=params)
     except (BadRequest, EndPointNotFound) as error:
         logger.warning("Карусель отклонена Telegram, отправляем альбом: %s", error)
-        return False
-    return True
+        return None
+    return result if isinstance(result, dict) else {}

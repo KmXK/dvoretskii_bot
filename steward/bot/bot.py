@@ -324,7 +324,7 @@ class Bot:
             "user_name": user.username or user.first_name or str(user.id),
         })
         try:
-            if await handle_inline_download(query, self.bot, metrics):
+            if await handle_inline_download(query, self.bot, metrics, self.repository):
                 return
         except BaseException as e:
             logger.exception(e)

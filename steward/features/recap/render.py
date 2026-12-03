@@ -1,12 +1,13 @@
 import math
 from datetime import date
 from functools import lru_cache
+from hashlib import blake2b
 from io import BytesIO
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from steward.features.recap.objects import draw_collection, draw_idea_packet, draw_share_packet, draw_source, draw_trading_card, draw_votes
+from steward.features.recap.objects import draw_columns, draw_collection, draw_idea_packet, draw_share_packet, draw_source, draw_trading_card, draw_votes
 from steward.features.recap.stories import Story
 from steward.features.recap.surface import render_surface
 
@@ -31,6 +32,12 @@ SCENES = {
     "action": ("echo", "#a6a0fa", ("#575286", "#b9ed22", "#b1a3ff")),
     "days": ("echo", "#b2a6ff", ("#5d537d", "#9278dc", "#b1b2fe")),
     "votes": ("globe", "#c5e849", ("#fb7357", "#c5e93a", "#bca4eb")),
+    "mix": ("trading", "#d4bdff", DEFAULT[2]),
+    "week_split": ("packet", "#bbec83", DEFAULT[2]),
+    "best_week": ("trading", "#ffba9d", DEFAULT[2]),
+    "weeks": ("echo", "#b2a6ff", DEFAULT[2]),
+    "milestone": ("packet", "#ffbd9d", DEFAULT[2]),
+    "media_peak": ("echo", "#aca8ff", DEFAULT[2]),
     "ideas": ("packet", "#d9f38b", ("#aa6636", "#b6eb48", "#96c9b3")),
 }
 
@@ -144,7 +151,7 @@ def _wordmark(image, year):
 
 
 def render_cards(stories: list[Story], *, user_id: int, name: str, as_of: date, scope: str,
-                 chat_title: str | None = None, monthly_activity: tuple[int, ...] = ()) -> list[bytes]:
+                 chat_title: str | None = None, monthly_activity: tuple[int, ...] = (), prints=()) -> list[bytes]:
     name = " ".join(name.split())[:100]
     seed = f"{user_id}/{as_of.year}"
     signature = tuple((story.kind, story.fact, story.months) for story in stories)
@@ -152,6 +159,11 @@ def render_cards(stories: list[Story], *, user_id: int, name: str, as_of: date, 
     images = []
     for index, story in enumerate(stories):
         view, color, ink = SCENES.get(story.kind, DEFAULT)
+        edition = blake2b(f"{seed}/{story.kind}".encode(), digest_size=1).digest()[0] % 3
+        if story.kind == "cover" and edition:
+            view, color = (("echo", "#b8abff") if edition == 1 else ("tunnel", "#ffba9d"))
+        elif story.kind in {"days", "action", "peak", "weeks"}:
+            view, color = (("echo", "#b5a8ff"), ("tunnel", "#f7bd98"), ("sweep", "#cde997"))[edition]
         poster = render_surface((W, H), composition=view, seed=f"{seed}/{story.kind}/{signature}",
                                palette=ink, months=months)
         image = poster.crop((0, STAGE_TOP, W, STAGE_TOP + STAGE_HEIGHT))
@@ -165,9 +177,19 @@ def render_cards(stories: list[Story], *, user_id: int, name: str, as_of: date, 
         ui.text((402, 76), "Дворецкий", font=_font(27, 530), fill=PAPER, anchor="lm")
 
         if story.kind == "cover":
-            _wordmark(image, as_of.year)
-            _line(draw, MARGIN, 890, "Твой год в Дворецком", 43, PAPER)
-            _line(draw, MARGIN, 962, name, 78, PAPER)
+            if edition == 0:
+                _wordmark(image, as_of.year)
+                _line(draw, MARGIN, 890, "Твой год в Дворецком", 43, PAPER)
+                _line(draw, MARGIN, 962, name, 78, PAPER)
+            elif edition == 1:
+                _center(draw, name, 330, 65, PAPER)
+                _center(draw, str(as_of.year), 451, 227, color, weight=900)
+                _center(draw, "Твой год в Дворецком", 771, 44, color, weight=530)
+            else:
+                _line(draw, MARGIN, 327, str(as_of.year), 71, color)
+                _line(draw, MARGIN, 435, "ТВОЙ ГОД", 146, PAPER)
+                _line(draw, MARGIN, 631, name, 77, color)
+                _line(draw, MARGIN, 811, "в Дворецком", 42, PAPER)
         elif story.kind == "summary":
             share_scope = f"Чат · {chat_title}" if chat_title else scope
             draw_share_packet(image, story, color, _font, name=name, year=as_of.year, scope=share_scope)
@@ -178,9 +200,24 @@ def render_cards(stories: list[Story], *, user_id: int, name: str, as_of: date, 
         elif story.kind == "votes":
             draw_votes(image, story, color, _font)
         elif story.kind == "source":
-            draw_source(image, story, color, _font)
+            draw_source(image, story, color, _font, prints)
         elif story.rows:
-            draw_collection(image, story, color, _font)
+            draw_collection(image, story, color, _font, prints)
+        elif story.chart:
+            _center(draw, story.title, 210, 47, color)
+            _center(draw, story.fact.value, 315, 132, PAPER, weight=900)
+            _center(draw, story.fact.label, 499, 35, color, weight=540)
+            draw_columns(draw, story.chart, color, _font, top=669, bottom=914)
+            if story.detail:
+                _center(draw, story.detail, 1024, 33, PAPER, weight=520)
+        elif story.kind == "milestone":
+            draw.rounded_rectangle((95, 291, 805, 890), radius=29, fill=PAPER)
+            draw.rounded_rectangle((95, 289, 805, 411), radius=26, fill=color)
+            for x in (179, 721):
+                draw.rounded_rectangle((x, 255, x+19, 331), radius=9, fill="#7e738c")
+            _center(draw, story.title, 353, 35, "#2c2430", width=675)
+            _center(draw, story.fact.value, 512, 96, "#241d24", width=654, weight=900)
+            _center(draw, story.fact.label, 731, 36, "#332736", width=654, weight=530)
         elif view == "echo":
             _echo_fact(image, story, color)
         elif story.months:

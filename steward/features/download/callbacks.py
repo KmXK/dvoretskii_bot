@@ -20,7 +20,8 @@ from steward.features.download.image_description import (
     append_image_description,
     describe_image_files,
 )
-from steward.helpers.photo_slideshow import try_send_photo_slideshow
+from steward.helpers.photo_slideshow import send_photo_slideshow
+from steward.helpers.download_previews import thumbnail_id
 from steward.helpers import morphy
 from steward.helpers.media import is_video_file
 from steward.helpers.video_trim import trim_video
@@ -183,8 +184,7 @@ async def download_and_send_medias(
                     output = Path(directory) / f"clip_{index}.mp4"
                     await trim_video(Path(file.name), output, *time_range)
                     paths.append(str(output))
-                await send_media_files(message, paths, caption=caption)
-            return
+                return await send_media_files(message, paths, caption=caption)
 
         if describe_images:
             image_paths = [
@@ -226,7 +226,7 @@ async def download_and_send_medias(
                         f"download:trans|no_ydl_{link_id}"
                     )
 
-                await message.reply_video(
+                sent = await message.reply_video(
                     results[0],
                     allow_sending_without_reply=True,
                     supports_streaming=True,
@@ -236,34 +236,15 @@ async def download_and_send_medias(
                     parse_mode="HTML" if caption else None,
                 )
             else:
-                await message.reply_photo(
+                sent = await message.reply_photo(
                     results[0],
                     allow_sending_without_reply=True,
                     disable_notification=True,
                     caption=caption,
                     parse_mode="HTML" if caption else None,
                 )
-        elif not await try_send_photo_slideshow(message, medias, caption):
-            media_groups = _media_group_chunks(medias)
-            for index, media_group in enumerate(media_groups):
-                retry = 0
-                while retry < retries_count:
-                    try:
-                        await message.reply_media_group(
-                            media_group,
-                            allow_sending_without_reply=True,
-                            disable_notification=True,
-                        )
-                        break
-                    except Exception as e:
-                        logging.exception(e)
-                        await asyncio.sleep(5)
-                        retry += 1
-
-                if index + 1 < len(media_groups):
-                    await asyncio.sleep(2)
-
-        logger.info("Картинки отправлены")
+            return thumbnail_id(sent)
+        return await _send_gallery(message, medias, caption, retries_count)
 
     finally:
         await asyncio.gather(
@@ -296,7 +277,7 @@ async def send_media_files(
     if len(media_paths) == 1:
         with open(media_paths[0], "rb") as file:
             if is_video_file(media_paths[0]):
-                await message.reply_video(
+                sent = await message.reply_video(
                     file,
                     allow_sending_without_reply=True,
                     supports_streaming=True,
@@ -305,7 +286,7 @@ async def send_media_files(
                     parse_mode="HTML" if caption else None,
                 )
             else:
-                await message.reply_photo(
+                sent = await message.reply_photo(
                     file,
                     allow_sending_without_reply=True,
                     disable_notification=True,
@@ -313,8 +294,7 @@ async def send_media_files(
                     parse_mode="HTML" if caption else None,
                 )
 
-        logger.info("Медиа отправлено")
-        return
+        return thumbnail_id(sent)
 
     medias: list[InputMediaPhoto | InputMediaVideo] = []
 
@@ -337,26 +317,27 @@ async def send_media_files(
 
             medias.append(media)
 
-        if await try_send_photo_slideshow(message, medias, caption):
-            return
+        return await _send_gallery(message, medias, caption, retries_count)
 
-        media_groups = _media_group_chunks(medias)
-        for index, media_group in enumerate(media_groups):
-            retry = 0
-            while retry < retries_count:
-                try:
-                    await message.reply_media_group(
-                        media_group,
-                        allow_sending_without_reply=True,
-                        disable_notification=True,
-                    )
-                    break
-                except Exception as e:
-                    logging.exception(e)
-                    await asyncio.sleep(5)
-                    retry += 1
 
-            if index + 1 < len(media_groups):
-                await asyncio.sleep(2)
-
-    logger.info("Медиа отправлены")
+async def _send_gallery(message, medias, caption, retries_count):
+    slideshow = await send_photo_slideshow(message, medias, caption)
+    if slideshow is not None:
+        return thumbnail_id(slideshow)
+    preview = None
+    groups = _media_group_chunks(medias)
+    for index, group in enumerate(groups):
+        for _ in range(retries_count):
+            try:
+                sent = await message.reply_media_group(
+                    group, allow_sending_without_reply=True, disable_notification=True)
+            except Exception:
+                logging.exception("Ошибка отправки медиагруппы")
+                await asyncio.sleep(5)
+            else:
+                if preview is None:
+                    preview = next((thumb for msg in sent if (thumb := thumbnail_id(msg))), None)
+                break
+        if index + 1 < len(groups):
+            await asyncio.sleep(2)
+    return preview

@@ -4,6 +4,8 @@ from html import escape
 
 from telegram import InputMediaPhoto
 
+from steward.helpers.download_previews import recent_previews
+from steward.features.recap.gallery import load_prints
 from steward.features.recap.render import render_cards
 from steward.features.recap.activity import Activity, Ideas, MSK, load_activity, load_rank
 from steward.features.recap.stories import build_stories
@@ -50,7 +52,7 @@ class RecapFeature(Feature):
                 rank = await load_rank(ctx.metrics, activity, ctx.user_id, chat_id, people, now)
         except (MetricQueryError, TimeoutError):
             rank = None
-        stories = build_stories(activity, ideas, rank, group=chat_id is not None)
+        stories = build_stories(activity, ideas, rank, group=chat_id is not None, user_id=ctx.user_id)
         if not stories:
             place = "в твоих чатах" if chat_id is None else "в этом чате"
             await ctx.reply(f"За {now.year} год {place} пока нет данных для твоего рекапа.")
@@ -60,9 +62,11 @@ class RecapFeature(Feature):
         month_counts = [0] * 12
         for day in active_days:
             month_counts[day.month - 1] += 1
+        entries = recent_previews(ctx.repository.db.download_previews, ctx.user_id, chat_id, now)
+        prints = await load_prints(ctx.bot, entries, stories)
         images = await asyncio.to_thread(
             render_cards, stories, user_id=ctx.user_id, name=name, as_of=now.date(), scope=scope,
-            chat_title=message.chat.title if chat_id is not None else None, monthly_activity=tuple(month_counts),
+            chat_title=message.chat.title if chat_id is not None else None, monthly_activity=tuple(month_counts), prints=prints,
         )
         caption = f"{name} · Итоги {now.year} · {scope}\n1 января — {now:%d.%m.%Y}{metrics_note}"
         media = [

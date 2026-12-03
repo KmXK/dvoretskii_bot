@@ -2,6 +2,8 @@ import logging
 
 from pyrate_limiter import BucketFullException
 
+from steward.data.models.download_preview import DownloadPreview
+from steward.helpers.download_previews import remember_preview
 from steward.features.download.transcribe import make_transcribation
 from steward.features.download.yt import (
     DOWNLOAD_TYPE_MAP,
@@ -95,7 +97,7 @@ class DownloadFeature(Feature):
             trim_error = None
             for handler in dispatch[handler_path]:
                 try:
-                    await handler(url, ctx.message)
+                    preview = await handler(url, ctx.message)
                     success = True
                     break
                 except YandexMusicDownloadError as error:
@@ -119,6 +121,14 @@ class DownloadFeature(Feature):
                 await ctx.reply(trim_error or "Не удалось скачать и обрезать медиа. Попробуй ещё раз.", markdown=False)
             if success:
                 download_type = DOWNLOAD_TYPE_MAP.get(handler_path, handler_path)
+                if (isinstance(preview, str) and ctx.message.from_user and not ctx.message.sender_chat
+                        and not ctx.message.has_protected_content):
+                    remember_preview(ctx.repository.db.download_previews, DownloadPreview(
+                        ctx.message.from_user.id, ctx.message.chat_id, download_type, preview, ctx.message.date))
+                    try:
+                        await ctx.repository.save()
+                    except Exception:
+                        logger.warning("Не удалось сохранить миниатюру скачивания", exc_info=True)
                 ctx.metrics.inc(
                     "bot_downloads_total",
                     {"download_type": download_type},

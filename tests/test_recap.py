@@ -233,3 +233,95 @@ async def test_share_reuses_exact_last_photo_without_recomputing():
     message.to_dict.return_value = {}
     await RecapFeature().share(ctx, 123)
     ctx.toast.assert_awaited_once()
+
+
+def test_six_similar_chat_profiles_get_different_sets_and_repeatable_stories():
+    days = Counter({date(2026, 1, 1) + timedelta(days=i): 8+i%7 for i in range(0, 200, 3)})
+    activity = Activity(Counter(chat=days.total()-80, reaction=80), days)
+    decks = [build_stories(activity, Ideas(), user_id=uid) for uid in range(1, 7)]
+    assert len({frozenset(s.kind for s in deck[1:-1]) for deck in decks}) == 6
+    for uid, deck in enumerate(decks, 1):
+        assert_deck(deck)
+        assert build_stories(activity, Ideas(), user_id=uid) == deck
+        for story in deck:
+            if story.kind == "best_week":
+                assert sum(n for _, n in story.chart) == int(story.fact.value)
+            if story.kind == "milestone":
+                day = sorted(days)[49]
+                assert story.fact.value == f"{day.day} мая"
+
+
+async def test_personal_download_gallery_scope_selection_and_unavailable_thumbnail(monkeypatch):
+    import json
+    from steward.data.repository import JsonEncoder
+    from steward.data.models.db import Database, parse_from_dict, serialize_to_dict
+    from steward.data.models.download_preview import DownloadPreview
+    from steward.features.recap.gallery import load_prints
+    from steward.helpers.download_previews import recent_previews, remember_preview
+
+    now = datetime.now(MSK)
+    start = now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
+    # Spread timestamps within the current calendar year, including on January 1.
+    step = (now-start)/20
+    records = []
+    for user, chat, source, file, moment in [
+        (1, 42, "youtube", "yt", start), (1, 42, "reels", "old", start-timedelta(seconds=1)),
+        (1, 43, "youtube", "other-chat", start+step), (2, 42, "youtube", "other-user", start+step),
+        (1, None, "tiktok", "inline", start+step), (1, 42, "reels", "ig", start+step*3),
+        (1, 42, "tiktok", "expired", start+step*5), (1, 42, "youtube", "yt", start+step*4),
+    ]:
+        remember_preview(records, DownloadPreview(user, chat, source, file, moment))
+    stored = json.dumps(serialize_to_dict(Database(download_previews=records)), cls=JsonEncoder)
+    restored = parse_from_dict(json.loads(stored)).download_previews
+    assert recent_previews([], 1, 42, now) == []
+    group = recent_previews(restored, 1, 42, now)
+    assert [r.file_id for r in group] == ["expired", "yt", "ig"]
+    assert {r.file_id for r in recent_previews(restored, 1, None, now)} == {"expired","yt","ig","other-chat","inline"}
+    media = BytesIO()
+    Image.new("RGB", (380, 250), "tomato").save(media, format="JPEG")
+    async def download(bot, file_id):
+        return b"invalid" if file_id == "expired" else media.getvalue()
+    monkeypatch.setattr("steward.features.recap.gallery.fetch_tg_file_bytes", download)
+    deck = build_stories(Activity(downloads=Counter(YouTube=9, Instagram=1),
+                                  download_days=Counter({now.date(): 10})), Ideas())
+    prints = await load_prints(None, group, deck)
+    assert [p.source for p in prints] == ["YouTube", "Instagram"]
+    card = next(s for s in deck if s.kind == "downloads")
+    params = dict(user_id=1, as_of=now.date(), name="Тест", scope="В этом чате")
+    assert render_cards([card], prints=prints, **params) != render_cards([card], **params)
+    assert await load_prints(None, group, []) == []
+
+
+async def test_chat_and_inline_remember_the_requester_and_source(monkeypatch):
+    from steward.bot import inline_download
+    from steward.features.download import DownloadFeature
+    from steward.features.download.video_cache import CachedMedia
+    from steward.helpers.download_previews import thumbnail_id
+
+    request = make_text_context("https://youtu.be/abcd1234")
+    now = datetime.now(MSK)
+    request.message = request.update.message = request.update.effective_message = Message.de_json({
+        "message_id": 88, "date": int(now.timestamp()), "text": "https://youtu.be/abcd1234",
+        "chat": {"id": CHAT_ID, "type": "supergroup", "title": "Test"},
+        "from": {"id": 987, "is_bot": False, "first_name": "Test"},
+    }, None)
+    request.metrics = metric_stub()
+    loader = AsyncMock(return_value="yt-thumb")
+    monkeypatch.setattr("steward.features.download.build_dispatch", lambda _: {"youtu.be": [loader]})
+    monkeypatch.setattr("steward.features.download.check_limit", lambda *args: None)
+    feature = DownloadFeature()
+    feature.repository = request.repository
+    assert await feature.on_url(request)
+    entry, = request.repository.db.download_previews
+    assert (entry.user_id, entry.chat_id, entry.file_id, entry.source) == (987, CHAT_ID, "yt-thumb", "youtube")
+
+    results = inline_download._to_results([CachedMedia("original", kind="photo", thumbnail_id="small")],
+                                          "https://pin.it/example", "pin.it")
+    chosen = MagicMock(result_id=results[0].id, inline_message_id=None)
+    chosen.from_user.id = 765
+    assert await inline_download.handle_chosen_inline_result(chosen, None, request.repository)
+    assert any((e.user_id, e.chat_id, e.file_id) == (765, None, "small")
+               for e in request.repository.db.download_previews)
+    sizes = [dict(file_id=str(n), width=n, height=n) for n in (90, 320, 1280)]
+    assert thumbnail_id({"rich_message": {"blocks": [{"type": "slideshow", "blocks": [{"photo": sizes}]}]}}) == "320"
+    assert thumbnail_id({"video": {"file_id": "original", "thumbnail": sizes[0]}}) == "90"

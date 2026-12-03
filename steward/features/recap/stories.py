@@ -1,6 +1,7 @@
 from collections import Counter
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
+from hashlib import blake2b
 from math import log2
 
 from steward.data.models.feature_request import FeatureRequestStatus
@@ -32,6 +33,7 @@ class Story:
     highlights: tuple[Fact, ...] = ()
     rank: PeerRank | None = None
     details: tuple[Fact, ...] = ()
+    chart: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -85,16 +87,20 @@ def _select(candidates: list[Candidate]) -> list[Story]:
             Story("summary", "Мой год", highlights=tuple(highlights))]
 
 
-def build_stories(activity: Activity, ideas: Ideas, rank: PeerRank | None = None, *, group: bool = True) -> list[Story]:
+def build_stories(activity: Activity, ideas: Ideas, rank: PeerRank | None = None, *,
+                  group: bool = True, user_id: int | None = None) -> list[Story]:
     days = sorted(activity.days.keys() | activity.download_days.keys() | ideas.days.keys())
     if not days:
         return []
 
     candidates = []
 
-    def add(kind, topic, score, title, value, label, detail="", *, rows=(), months=(), peer_rank=None, details=()):
+    def add(kind, topic, score, title, value, label, detail="", *, rows=(), months=(), peer_rank=None, details=(), chart=()):
+        if user_id is not None:
+            key = f"{days[0].year}/{user_id}/{kind}".encode()
+            score += blake2b(key, digest_size=1).digest()[0] / 255 * 24 - 12
         candidates.append(Candidate(Story(kind, title, Fact(value, label), detail, rows, months, rank=peer_rank,
-                                          details=details), topic, score))
+                                          details=details, chart=tuple(chart)), topic, score))
 
     if activity.actions:
         kind = max(TITLES, key=activity.actions.__getitem__)
@@ -102,15 +108,32 @@ def build_stories(activity: Activity, ideas: Ideas, rank: PeerRank | None = None
         share = round(100 * count / activity.actions.total())
         add("action", "chat", 78 + min(12, log2(count)), TITLES[kind], number(count),
             _noun(count, ACTION_FORMS[kind]), f"{share}% твоих действий в чате")
+        if sum(n >= 2 for n in activity.actions.values()) >= 2:
+            labels = {"chat": "Сообщения", "reaction": "Реакции", "callback": "Нажатия", "message_edited": "Правки"}
+            chart = [(labels[k], activity.actions[k]) for k in labels if activity.actions[k]]
+            add("mix", "chat", 74 + (100-share)*.35, "Из чего сложился год", number(activity.actions.total()),
+                "действий в чате", chart=sorted(chart, key=lambda row: -row[1]))
     if activity.downloads:
         total = activity.downloads.total()
         ordered = sorted(activity.downloads.items(), key=lambda item: (-item[1], item[0]))
+        by_month = Counter()
+        for day, amount in activity.download_days.items():
+            by_month[day.month] += amount
+        download_months = [(label, by_month[i]) for i, label in enumerate(
+            "янв фев мар апр май июн июл авг сен окт ноя дек".split(), 1)]
         add("downloads", "media", 70 + min(29, 4 * log2(total)), "В твоей коллекции", number(total),
-            _noun(total, ("скачивание", "скачивания", "скачиваний")) + " по ссылкам", rows=tuple(ordered[:3]))
+            _noun(total, ("скачивание", "скачивания", "скачиваний")) + " по ссылкам", rows=tuple(ordered[:3]), chart=download_months)
         source, count = ordered[0]
         if source != "Другие источники" and (len(ordered) == 1 or count > ordered[1][1]):
             add("source", "media", 72 + 12 * count / total, "Твой главный источник", source,
-                "твой источник медиа", f"Доля скачиваний — {count / total:.0%}")
+                "твой источник медиа", f"Доля скачиваний — {count / total:.0%}", chart=((source, count), ("Всего", total)))
+
+        if len(activity.download_days) >= 3:
+            day = max(sorted(activity.download_days), key=activity.download_days.__getitem__)
+            high = activity.download_days[day]
+            if high >= 2:
+                add("media_peak", "media", 77 + min(12, 3*log2(high)), "Улов за день", number(high),
+                    _noun(high, ("скачивание", "скачивания", "скачиваний")) + " за день", _date(day))
 
     if (total := ideas.days.total()):
         label = _noun(total, ("предложение", "предложения", "предложений"))
@@ -163,6 +186,34 @@ def build_stories(activity: Activity, ideas: Ideas, rank: PeerRank | None = None
         "один из пиков по активным дням" if tied else "пик по активным дням",
         f"Дней на связи за месяц — {months[month]}", months=tuple(months[m] for m in range(1, 13)))
 
+    if count >= 5:
+        weekends = weekdays[5] + weekdays[6]
+        chart = tuple(zip(("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"), (weekdays[i] for i in range(7))))
+        if weekends * 2 >= count or weekends == 0:
+            focus = weekends if weekends else count
+            add("week_split", "rhythm", 84, "Выходные на связи" if weekends else "В будни",
+                f"{focus / count:.0%}", "активных дней пришлось на " + ("выходные" if weekends else "будни"),
+                chart=chart)
+        weeks = Counter(day - timedelta(days=day.weekday()) for day in days)
+        if len(weeks) >= 3:
+            add("weeks", "attendance", 67 + min(18, len(weeks)/2), "Неделя за неделей", number(len(weeks)),
+                _noun(len(weeks), ("неделя с активностью", "недели с активностью", "недель с активностью")))
+        if count >= 10:
+            milestone = max(n for n in (10, 25, 50, 100, 200, 300) if n <= count)
+            add("milestone", "debut", 76 + 3*log2(milestone/10), "Отметка в календаре",
+                _date(days[milestone - 1]), f"твой {milestone}-й активный день года")
+    if len(activity.days) >= 8:
+        by_week = Counter()
+        for day, amount in activity.days.items():
+            by_week[day - timedelta(days=day.weekday())] += amount
+        if len(by_week) >= 3:
+            best = max(sorted(by_week), key=by_week.__getitem__)
+            high = by_week[best]
+            week_chart = [(label, activity.days[best + timedelta(days=i)])
+                          for i, label in enumerate(("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"))]
+            add("best_week", "record", 67 + min(20, high * len(by_week) / activity.days.total() * 5),
+                "Неделя на максимуме", number(high), "действий за рекордную неделю",
+                f"{_date(max(best, days[0]))} — {_date(min(best + timedelta(days=6), days[-1]))}", chart=week_chart)
     if count > 1:
         run_start = best_start = best_end = days[0]
         for previous, day in zip(days, days[1:]):

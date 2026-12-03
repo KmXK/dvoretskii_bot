@@ -45,6 +45,7 @@ from .curse import (
     CursePunishmentDebt,
     CurseStreak,
 )
+from .download_preview import DownloadPreview
 from .feature_request import FeatureRequest
 from .fuck_asset import FuckAsset
 from .holiday_cache import HolidayCache
@@ -79,6 +80,7 @@ class Database:
     feature_requests: list[FeatureRequest] = field(default_factory=list)
     delayed_actions: list[DelayedAction] = field(default_factory=list)
     completed_reminders: list[CompletedReminder] = field(default_factory=list)
+    download_previews: list[DownloadPreview] = field(default_factory=list)
     saved_links: SavedLinks = field(default_factory=SavedLinks)
     data_offsets: dict[str, float] = field(default_factory=dict)
     channel_subscriptions: list[ChannelSubscription] = field(default_factory=list)
