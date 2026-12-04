@@ -1,6 +1,13 @@
 from dataclasses import dataclass, field
 
 
+@dataclass(frozen=True)
+class CryptoPreferences:
+    symbol: str = "BTC"
+    period: str = "1d"
+    style: str = "line"
+
+
 @dataclass
 class ChatSettings:
     chat_id: int
@@ -9,3 +16,4 @@ class ChatSettings:
     chat_admins: set[int] = field(default_factory=set)
     onboarded: bool = False
     curse_daily_chart_enabled: bool = False
+    crypto: CryptoPreferences = field(default_factory=CryptoPreferences)

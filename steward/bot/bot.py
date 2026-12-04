@@ -22,6 +22,7 @@ from telegram.ext import (
     InlineQueryHandler,
     MessageHandler,
     MessageReactionHandler,
+    TypeHandler,
     filters,
 )
 from telethon import TelegramClient, connection
@@ -40,6 +41,7 @@ from steward.bot.delayed_action_handler import DelayedActionHandler
 from steward.dynamic_rewards import DynamicRewardChecker, ensure_dynamic_rewards_exist
 from steward.bot.inline_hints_updater import InlineHintsUpdater
 from steward.data.repository import Repository
+from steward.features.crypto import CryptoFeature
 from steward.handlers.handler import Handler
 from steward.helpers.command_validation import ValidationArgumentsError
 from steward.helpers.curse_debt import initialize_curse_debts, today_msk
@@ -217,6 +219,11 @@ class Bot:
             ChatMemberHandler(self._my_chat_member, ChatMemberHandler.MY_CHAT_MEMBER, block=False)
         )
 
+        # Last in the default handler group so other update types keep their routes.
+        crypto = next((h for h in self.handlers if isinstance(h, CryptoFeature)), None)
+        if crypto:
+            application.add_handler(TypeHandler(Update, crypto.widget_update, block=False))
+
         async def post_init(*_):
             await self.repository.migrate()
             await self.hints_updater.start(application.bot)
@@ -301,7 +308,7 @@ class Bot:
             )
 
             application.run_polling(
-                allowed_updates=Update.ALL_TYPES,
+                allowed_updates=list(dict.fromkeys([*Update.ALL_TYPES, "widget_query"])),
                 drop_pending_updates=drop_pending_updates,
                 close_loop=False,
             )
