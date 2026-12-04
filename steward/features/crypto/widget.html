@@ -1,0 +1,130 @@
+<style>
+:root {
+  --card: #1c1f28; --panel: #14161d; --edge: #343845; --text: #fff;
+  --muted: #a4acbb; --gold: #f2b85a; --gold-soft: #393125; --data: #968dff;
+  --up: #65d88d; --down: #fb91a4;
+}
+@media (prefers-color-scheme: light) {
+  :root { --card: #ebebe7; --panel: #fff; --edge: #d4d4cf; --text: #16181a;
+    --muted: #5f6360; --gold: #81500a; --gold-soft: #f3e5cd; --data: #665ad8;
+    --up: #147339; --down: #ae3452; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 0; font: 14px system-ui, sans-serif; color: var(--text); }
+article { background: var(--card); border: 1px solid var(--edge); border-radius: 16px; padding: 14px; }
+header, .row, nav { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+h2 { font-size: 1em; margin: 0; letter-spacing: -.025em; }
+#pair { color: var(--gold); border-radius: 8px; background: var(--gold-soft); padding: 4px 7px; font-size: .79em; font-weight: 700; }
+#price { margin-top: 12px; font-size: 2em; font-weight: 800; letter-spacing: -.05em; }
+#delta { font-weight: 700; }
+small, .muted { color: var(--muted); font-size: .8em; }
+.numbers { font-variant-numeric: tabular-nums; }
+#plot { display: block; width: 100%; height: 98px; margin-top: 9px; touch-action: pan-y; cursor: crosshair; }
+nav { margin: 10px 0; background: var(--panel); padding: 3px; border-radius: 10px; gap: 2px; }
+button { flex: 1; background: transparent; color: var(--muted); border: 0; border-radius: 8px;
+  min-height: 34px; font: 700 .88em system-ui, sans-serif; padding: 3px; }
+button[aria-pressed="true"] { color: var(--gold); background: var(--gold-soft); }
+.stats { display: flex; gap: 12px; border-top: 1px solid var(--edge); padding-top: 8px; }
+.stats div { flex: 1; }
+.stats small { display: block; margin-bottom: 2px; }
+</style>
+<article lang="ru" class="numbers">
+  <header><h2 id="name"></h2><span id="pair"></span></header>
+  <div id="price"></div>
+  <div class="row"><span id="delta"></span><small id="stamp"></small></div>
+  <svg id="plot" viewBox="0 0 300 100" preserveAspectRatio="none" aria-label="График цены">
+    <defs><linearGradient id="wash" x1="0" x2="0" y1="0" y2="1">
+      <stop offset="0%" stop-color="var(--data)" stop-opacity=".38"/>
+      <stop offset="100%" stop-color="var(--data)" stop-opacity=".02"/>
+    </linearGradient></defs>
+    <path d="M4 10H296 M4 50H296 M4 90H296" fill="none" stroke="var(--edge)"/>
+    <path id="area" fill="url(#wash)"/>
+    <polyline id="line" fill="none" stroke="var(--data)" stroke-width="2.6" stroke-linejoin="round"/>
+    <line id="guide" y1="4" y2="97" stroke="var(--muted)" stroke-dasharray="3 4"/>
+    <circle id="point" r="3.8" fill="var(--gold)" stroke="var(--card)" stroke-width="1.5"/>
+  </svg>
+  <div class="row muted"><span id="start"></span><span id="end"></span></div>
+  <nav aria-label="Период графика"><button data-period="1d">24 часа</button>
+    <button data-period="7d">7 дней</button><button data-period="30d">30 дней</button></nav>
+  <div class="stats"><div><small>Минимум</small><b id="low"></b></div>
+    <div><small>Максимум</small><b id="high"></b></div></div>
+</article>
+<script>
+const widget = window.TelegramWidget;
+const el = id => document.getElementById(id);
+const buttons = document.querySelectorAll('button');
+const plot = el('plot');
+let period, data, series, points, dragging = false;
+
+function price(value) {
+  return value.toLocaleString('ru-RU', {
+    minimumFractionDigits: 2, maximumFractionDigits: 8
+  });
+}
+function stamp(seconds) {
+  const iso = new Date(seconds * 1000).toISOString();
+  return iso.slice(8, 10) + '.' + iso.slice(5, 7) + ' ' + iso.slice(11, 16);
+}
+function inspect(index) {
+  const {x, y, time} = points[index];
+  const value = series.prices[index];
+  const change = (value / series.prices[0] - 1) * 100;
+  el('price').textContent = price(value);
+  el('delta').textContent = (change >= 0 ? '+' : '') + change.toFixed(2).replace('.', ',') + '%';
+  el('delta').style.color = change >= 0 ? 'var(--up)' : 'var(--down)';
+  el('stamp').textContent = stamp(time) + ' UTC';
+  el('point').setAttribute('cx', x);
+  el('point').setAttribute('cy', y);
+  el('guide').setAttribute('x1', x);
+  el('guide').setAttribute('x2', x);
+}
+function draw() {
+  series = data[period];
+  const values = series.prices;
+  const {low, high} = series;
+  points = values.map((value, i) => {
+    const time = i === values.length - 1 ? data.at : series.start + i * series.step;
+    return {time, x: 4 + 292 * (time - series.start) / (data.at - series.start),
+      y: high === low ? 50 : 90 - 80 * (value - low) / (high - low)};
+  });
+  const path = points.map(p => p.x.toFixed(2) + ',' + p.y.toFixed(2)).join(' ');
+  el('line').setAttribute('points', path);
+  el('area').setAttribute('d', 'M' + path + ' L296 98 H4 Z');
+  el('start').textContent = stamp(series.start);
+  el('end').textContent = stamp(data.at);
+  el('low').textContent = price(series.low);
+  el('high').textContent = price(series.high);
+  buttons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.period === period)));
+  inspect(values.length - 1);
+}
+function load() {
+  data = JSON.parse(widget.publicData);
+  data['30d'] = JSON.parse(widget.chatData);
+  period = period || data.initial;
+  el('name').textContent = data.name;
+  el('pair').textContent = data.symbol + ' / USDT';
+  draw();
+}
+buttons.forEach(b => b.addEventListener('click', () => { period = b.dataset.period; draw(); }));
+function pick(event) {
+  const bounds = plot.getBoundingClientRect();
+  const x = (event.clientX - bounds.left) * 300 / bounds.width;
+  let nearest = 0;
+  points.forEach((p, i) => {
+    if (Math.abs(p.x - x) < Math.abs(points[nearest].x - x)) nearest = i;
+  });
+  inspect(nearest);
+}
+plot.addEventListener('pointerdown', event => {
+  dragging = true;
+  plot.setPointerCapture(event.pointerId);
+  pick(event);
+});
+plot.addEventListener('pointermove', event => { if (dragging) pick(event); });
+plot.addEventListener('pointerup', () => { dragging = false; });
+plot.addEventListener('pointercancel', () => { dragging = false; inspect(points.length - 1); });
+widget.onEvent('publicDataChanged', load);
+widget.onEvent('chatDataChanged', load);
+load();
+widget.ready();
+</script>
