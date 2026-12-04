@@ -12,7 +12,6 @@ from telegram.error import BadRequest
 import steward.features.download.callbacks as download_callbacks
 from steward.features.download.callbacks import (
     DownloadBudget,
-    _media_group_chunks,
     download_and_send_medias,
     download_file,
     enter_download_contexts,
@@ -25,6 +24,7 @@ from steward.features.download.yt import (
     make_images_loader,
 )
 from steward.helpers.ai import _yandex_vlm_headers
+from steward.helpers.media import media_group_chunks
 from tests.conftest import make_repository
 
 
@@ -34,16 +34,16 @@ def _image(path: Path, color: tuple[int, int, int]) -> Path:
 
 
 def test_media_group_chunks_never_leave_single_item_group():
-    assert _media_group_chunks(list(range(10))) == [list(range(10))]
-    assert _media_group_chunks(list(range(11))) == [
+    assert media_group_chunks(list(range(10))) == [list(range(10))]
+    assert media_group_chunks(list(range(11))) == [
         list(range(9)),
         [9, 10],
     ]
-    assert _media_group_chunks(list(range(20))) == [
+    assert media_group_chunks(list(range(20))) == [
         list(range(10)),
         list(range(10, 20)),
     ]
-    assert _media_group_chunks(list(range(21))) == [
+    assert media_group_chunks(list(range(21))) == [
         list(range(10)),
         list(range(10, 19)),
         [19, 20],

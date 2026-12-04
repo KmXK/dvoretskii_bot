@@ -23,7 +23,7 @@ from steward.features.download.image_description import (
 from steward.helpers.photo_slideshow import send_photo_slideshow
 from steward.helpers.download_previews import thumbnail_id
 from steward.helpers import morphy
-from steward.helpers.media import is_video_file
+from steward.helpers.media import is_video_file, media_group_chunks
 from steward.helpers.video_trim import trim_video
 
 logger = logging.getLogger("download_controller")
@@ -105,13 +105,6 @@ def _build_trans_markup(callback_data: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [[InlineKeyboardButton("Текст", callback_data=callback_data)]]
     )
-
-
-def _media_group_chunks(medias: list) -> list[list]:
-    chunks = [medias[index : index + 10] for index in range(0, len(medias), 10)]
-    if len(chunks) > 1 and len(chunks[-1]) == 1:
-        chunks[-1].insert(0, chunks[-2].pop())
-    return chunks
 
 
 async def enter_download_contexts(
@@ -325,7 +318,7 @@ async def _send_gallery(message, medias, caption, retries_count):
     if slideshow is not None:
         return thumbnail_id(slideshow)
     preview = None
-    groups = _media_group_chunks(medias)
+    groups = media_group_chunks(medias)
     for index, group in enumerate(groups):
         for _ in range(retries_count):
             try:
