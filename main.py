@@ -1,11 +1,13 @@
 import argparse
 import logging
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
 
 from steward.bot.bot import Bot
-from steward.data.repository import JsonFileStorage, Repository
+from steward.data.repository import Repository
+from steward.data.split_storage import SplitJsonStorage, database_directory
 from steward.features._special.ai_router import AiRouterHandler
 from steward.features._special.help import HelpFeature
 from steward.features.logs import LogsFeature
@@ -41,7 +43,7 @@ def main():
 
     configure_logging(token, args.log_file, args.debug, args.prod)
 
-    repository = Repository(JsonFileStorage("db.json"))
+    repository = Repository(SplitJsonStorage(database_directory(), legacy=Path("db.json")))
     handlers = get_handlers(args.log_file)
 
     metrics_engine: MetricsEngine

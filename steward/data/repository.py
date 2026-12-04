@@ -23,6 +23,9 @@ class Storage:
     async def write_dict(self, data: dict[str, Any]):
         pass
 
+    async def export_files(self) -> dict[str, bytes]:
+        raise NotImplementedError
+
 
 class JsonEncoder(json.JSONEncoder):
     def default(self, o: Any) -> Any:
@@ -99,6 +102,9 @@ class Repository:
         from steward.data.models.db import Database
 
         self.db = Database()
+
+    async def export_files(self) -> dict[str, bytes]:
+        return await self._storage.export_files()
 
     async def migrate(self):
         data = await self._storage.read_dict()

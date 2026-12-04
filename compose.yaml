@@ -17,6 +17,7 @@ services:
     environment:
       HOME: /home/app
       PYTHONUNBUFFERED: "1"
+      BOT_DATABASE_DIR: /app/data/database
       TELETHON_SESSION_PATH: /telethon-session/steward
       TELEGRAM_API_HOST: http://telegram-api:8081
       WEB_APP_URL: https://${DOMAIN}
@@ -28,7 +29,7 @@ services:
       FLARESOLVERR_URL: http://flaresolverr:8191/v1
       VICTORIAMETRICS_URL: http://victoriametrics:8428
     volumes:
-      - ./db.json:/app/db.json
+      - ./db.json:/app/db.json:ro
       - ./gkeys.json:/app/gkeys.json:ro
       - ./data:/app/data
       - ./state/telethon:/telethon-session
