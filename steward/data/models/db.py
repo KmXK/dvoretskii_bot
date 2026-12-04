@@ -20,6 +20,7 @@ from steward.helpers.class_mark import try_get_class_by_mark
 import steward.delayed_action.holiday_fetch  # noqa: F401
 
 from .army import Army
+from .avatar_watch import AvatarWatch
 from .banned_user import BannedUser
 from .bill import Bill, DetailsInfo, Payment
 from .bill_v2 import (
@@ -99,6 +100,7 @@ class Database:
     users: list[User] = field(default_factory=list)
     rewards: list[Reward] = field(default_factory=list)
     todo_items: list[TodoItem] = field(default_factory=list)
+    avatar_watches: list[AvatarWatch] = field(default_factory=list)
     banned_users: list[BannedUser] = field(default_factory=list)
     birthdays: list[Birthday] = field(default_factory=list)
     user_facts: list[UserFact] = field(default_factory=list)
