@@ -4,20 +4,32 @@ from html import escape
 
 from telegram import InputMediaPhoto
 
-from steward.helpers.download_previews import recent_previews
+from steward.delayed_action.recap import MSK, RecapNotice, recap_is_open
+from steward.features.db import DbFeature
 from steward.features.recap.gallery import load_prints
 from steward.features.recap.render import render_cards
-from steward.features.recap.activity import Activity, Ideas, MSK, load_activity, load_rank
+from steward.features.recap.activity import Activity, Ideas, load_activity, load_rank
 from steward.features.recap.stories import build_stories
-from steward.framework import Feature, FeatureContext, Keyboard, initiator_only, on_callback, on_message, subcommand
+from steward.framework import Feature, FeatureContext, Keyboard, initiator_only, on_callback, on_init, on_message, subcommand
+from steward.helpers.download_previews import recent_previews
 from steward.helpers.photo_slideshow import try_send_photo_slideshow
 from steward.metrics.base import MetricQueryError
+
+
+CLOSED_MESSAGE = "Следующий /recap откроется 1 декабря в 09:00 МСК."
 
 
 class RecapFeature(Feature):
     command = "recap"
     description = "Твои итоги года в картинках"
     help_examples = ["«мои итоги года» → /recap"]
+
+    @on_init
+    async def schedule_notices(self):
+        actions = self.repository.db.delayed_actions
+        if not any(isinstance(action, RecapNotice) for action in actions):
+            actions.append(RecapNotice.schedule(DbFeature.TARGET_CHAT_ID, datetime.now(MSK)))
+            await self.repository.save()
 
     @on_message
     async def on_recap_word(self, ctx: FeatureContext) -> bool:
@@ -33,6 +45,9 @@ class RecapFeature(Feature):
             await ctx.reply("Для личного рекапа отправь команду от своего имени.")
             return
         now = datetime.now(MSK)
+        if not recap_is_open(now) and not ctx.repository.is_admin(ctx.user_id):
+            await ctx.reply(CLOSED_MESSAGE)
+            return
         chat_id = None if message.chat.type == "private" else ctx.chat_id
         scope = "Все твои чаты" if chat_id is None else "В этом чате"
         ideas = Ideas.from_requests(ctx.repository.db.feature_requests, ctx.user_id, chat_id, now)
@@ -79,6 +94,9 @@ class RecapFeature(Feature):
 
     @on_callback("recap:share", schema="<user_id:int>", access=initiator_only(field="user_id"))
     async def share(self, ctx: FeatureContext, user_id: int):
+        if not recap_is_open(datetime.now(MSK)) and not ctx.repository.is_admin(ctx.user_id):
+            await ctx.toast(CLOSED_MESSAGE, alert=True)
+            return
         message = ctx.callback_query.message
         blocks = message.to_dict().get("rich_message", {}).get("blocks", []) if message else []
         for block in blocks:

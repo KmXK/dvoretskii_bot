@@ -1,3 +1,4 @@
+import json
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
@@ -6,15 +7,28 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from PIL import Image
 from telegram import Message
-from telegram.error import EndPointNotFound
+from telegram.error import EndPointNotFound, NetworkError
 
 from steward.data.models.feature_request import FeatureRequest
+from steward.data.models.db import Database, parse_from_dict, serialize_to_dict
+from steward.data.repository import JsonEncoder
+from steward.delayed_action.recap import RecapNotice
+from steward.features.db import DbFeature
 from steward.features.recap import RecapFeature
 from steward.features.recap.render import render_cards
 from steward.features.recap.activity import Activity, Ideas, MSK, PeerRank, load_activity, load_rank
 from steward.features.recap.stories import build_stories
 from steward.metrics.base import MetricQueryError, MetricSample, MetricSeries
 from tests.conftest import CHAT_ID, MockRequest, make_bot, make_context, make_text_context
+
+
+@pytest.fixture
+def recap_clock(monkeypatch):
+    clock = MagicMock(wraps=datetime)
+    clock.now.return_value = datetime(2026, 12, 3, 10, tzinfo=MSK)
+    monkeypatch.setattr("steward.features.recap.datetime", clock)
+    monkeypatch.setattr("steward.delayed_action.recap.datetime", clock)
+    return clock
 
 
 def metric_stub():
@@ -127,13 +141,13 @@ class CaptureUploads(MockRequest):
         return await super().do_request(url, method, request_data=request_data, **kwargs)
 
 
-async def test_command_sends_one_native_carousel_in_topic(monkeypatch):
+async def test_command_sends_one_native_carousel_in_topic(monkeypatch, recap_clock):
     renderer = MagicMock(wraps=render_cards)
     monkeypatch.setattr("steward.features.recap.render_cards", renderer)
     metrics = metric_stub()
     metrics.query.return_value = [MetricSample({"download_type": "tiktok"}, 3)]
     ctx = make_context("recap", metrics=metrics)
-    now = datetime.now(MSK)
+    now = recap_clock.now.return_value
     uid = ctx.message.from_user.id
     for author, chat, stamp in [
         (uid, CHAT_ID, now.timestamp()), (uid + 1, CHAT_ID, now.timestamp()),
@@ -175,7 +189,7 @@ async def test_command_sends_one_native_carousel_in_topic(monkeypatch):
 
 
 @pytest.mark.parametrize("word", ["Рекап", "/рекап"])
-async def test_text_triggers_with_no_history(word):
+async def test_text_triggers_with_no_history(word, recap_clock):
     ctx = make_text_context(word)
     ctx.message.sender_chat = None
     ctx.metrics = metric_stub()
@@ -183,7 +197,7 @@ async def test_text_triggers_with_no_history(word):
     assert "пока нет данных" in ctx.message.reply_text.await_args.kwargs["text"]
 
 
-async def test_outage_and_rejected_slideshow():
+async def test_outage_and_rejected_slideshow(recap_clock):
     ctx = make_context("recap", metrics=metric_stub())
     ctx.message.sender_chat = None
     ctx.metrics.query_range.side_effect = MetricQueryError()
@@ -199,7 +213,7 @@ async def test_outage_and_rejected_slideshow():
     album = ctx.message.reply_media_group.await_args.args[0]
     assert 7 <= len(album) <= 10 and "Итоги" in album[0].caption
 
-async def test_saved_ideas_still_work_when_metrics_are_off():
+async def test_saved_ideas_still_work_when_metrics_are_off(recap_clock):
     ctx = make_context("recap", metrics=metric_stub())
     ctx.message.sender_chat = None
     ctx.message.chat.type = "private"
@@ -207,13 +221,13 @@ async def test_saved_ideas_still_work_when_metrics_are_off():
     ctx.metrics.query_range.side_effect = MetricQueryError()
     ctx.metrics.query.side_effect = MetricQueryError()
     ctx.repository.db.feature_requests.append(FeatureRequest(
-        1, "", ctx.message.from_user.id, "", datetime.now(MSK).timestamp(), None, CHAT_ID,
+        1, "", ctx.message.from_user.id, "", recap_clock.now.return_value.timestamp(), None, CHAT_ID,
     ))
     assert await RecapFeature().chat(ctx)
     rich = ctx.message.get_bot.return_value.do_api_request.await_args.kwargs["api_kwargs"]["rich_message"]
     assert rich["html"].count("<img ") == 7 and "только итоги по предложениям" in rich["html"]
 
-async def test_share_reuses_exact_last_photo_without_recomputing():
+async def test_share_reuses_exact_last_photo_without_recomputing(recap_clock):
     ctx = MagicMock()
     message = ctx.callback_query.message
     message.has_protected_content = False
@@ -252,9 +266,6 @@ def test_six_similar_chat_profiles_get_different_sets_and_repeatable_stories():
 
 
 async def test_personal_download_gallery_scope_selection_and_unavailable_thumbnail(monkeypatch):
-    import json
-    from steward.data.repository import JsonEncoder
-    from steward.data.models.db import Database, parse_from_dict, serialize_to_dict
     from steward.data.models.download_preview import DownloadPreview
     from steward.features.recap.gallery import load_prints
     from steward.helpers.download_previews import recent_previews, remember_preview
@@ -325,3 +336,75 @@ async def test_chat_and_inline_remember_the_requester_and_source(monkeypatch):
     sizes = [dict(file_id=str(n), width=n, height=n) for n in (90, 320, 1280)]
     assert thumbnail_id({"rich_message": {"blocks": [{"type": "slideshow", "blocks": [{"photo": sizes}]}]}}) == "320"
     assert thumbnail_id({"video": {"file_id": "original", "thumbnail": sizes[0]}}) == "90"
+
+
+@pytest.mark.parametrize(("stamp", "admin", "opened"), [
+    ("2027-11-29T09:00:00+03:00", False, False),
+    ("2027-12-01T08:59:59+03:00", False, False),
+    ("2027-12-01T09:00:00+03:00", False, True),
+    ("2027-12-31T23:59:59+03:00", False, True),
+    ("2027-12-31T21:00:00+00:00", False, False),
+    ("2028-01-01T00:00:00+03:00", True, True),
+])
+async def test_season_access(stamp, admin, opened, recap_clock):
+    recap_clock.now.return_value = datetime.fromisoformat(stamp).astimezone(MSK)
+    metrics = metric_stub()
+    ctx = make_context("recap", metrics=metrics)
+    ctx.message.sender_chat = None
+    if admin:
+        ctx.repository.db.admin_ids.add(ctx.message.from_user.id)
+    assert await RecapFeature().chat(ctx)
+    reply = ctx.message.reply_text.await_args.kwargs["text"]
+    if opened:
+        assert "пока нет данных" in reply
+    else:
+        assert "1 декабря в 09:00 МСК" in reply
+        metrics.query.assert_not_awaited()
+        metrics.query_range.assert_not_awaited()
+
+
+async def test_closed_recap_word_and_postcard(recap_clock):
+    recap_clock.now.return_value = datetime(2027, 11, 30, tzinfo=MSK)
+    ctx = make_text_context("Рекап")
+    ctx.message.sender_chat = None
+    assert await RecapFeature().chat(ctx)
+    assert "1 декабря" in ctx.message.reply_text.await_args.kwargs["text"]
+
+    callback = MagicMock(repository=ctx.repository, user_id=ctx.message.from_user.id)
+    callback.toast = AsyncMock()
+    await RecapFeature().share(callback, callback.user_id)
+    callback.toast.assert_awaited_once()
+    callback.callback_query.message.to_dict.assert_not_called()
+
+
+async def test_annual_notices_survive_restart_and_retry(recap_clock):
+    ctx = make_context("recap")
+    feature = RecapFeature()
+    feature.repository = ctx.repository
+    await feature.init()
+    raw = json.dumps(serialize_to_dict(ctx.repository.db), cls=JsonEncoder)
+    ctx.repository.db = parse_from_dict(json.loads(raw))
+    await feature.init()
+    notice, = ctx.repository.db.delayed_actions
+    assert isinstance(notice, RecapNotice)
+    ctx.bot.send_message = AsyncMock()
+    for year in (2027, 2028):
+        prepare = datetime(year, 11, 29, 9, tzinfo=MSK)
+        opening = datetime(year, 12, 1, 9, tzinfo=MSK)
+        assert notice.generator.get_next(recap_clock.now.return_value) == prepare
+        recap_clock.now.return_value = prepare
+        ctx.bot.send_message.side_effect = NetworkError("offline")
+        await notice.execute(ctx)
+        retry = notice.generator.get_next(prepare)
+        assert prepare < retry < opening
+        ctx.bot.send_message.side_effect = None
+        recap_clock.now.return_value = retry
+        await notice.execute(ctx)
+        chat, message = ctx.bot.send_message.await_args.args
+        assert chat == DbFeature.TARGET_CHAT_ID and "подготовить /recap" in message
+        assert notice.generator.get_next(retry) == opening
+        recap_clock.now.return_value = opening
+        await notice.execute(ctx)
+        chat, message = ctx.bot.send_message.await_args.args
+        assert chat == DbFeature.TARGET_CHAT_ID and "открыт для всех" in message
+        assert notice.generator.get_next(opening) == prepare.replace(year=year + 1)
