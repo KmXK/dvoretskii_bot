@@ -142,6 +142,7 @@ async def test_outage_and_unknown_symbol(monkeypatch):
     ctx.callback_query.message.chat.id = 17
     ctx.reply, ctx.toast = AsyncMock(), AsyncMock()
     feature = crypto.CryptoFeature()
+    monkeypatch.setattr(crypto, "catalog", AsyncMock(return_value={"pairs": {}, "names": {}}))
     await feature.show(ctx, "OTHER")
     fetch.assert_not_awaited()
     assert "/crypto ETH 7d" in ctx.reply.call_args.args[0]
@@ -390,3 +391,110 @@ async def test_group_date_prompt_retries_and_edits_photo(monkeypatch, snapshot):
     params = ctx.bot.edit_message_media.call_args.kwargs
     assert (params["chat_id"], params["message_id"]) == (-100, 83)
     assert repo.chat_settings_for(-100).crypto.date_to == "2025-03-31"
+
+
+async def test_market_catalog_search_and_alternative_quote(monkeypatch, snapshot):
+    from steward.features.crypto import market
+    from steward.features.crypto.catalog import build_catalog
+
+    def pair(base, quote, status="TRADING"):
+        return dict(baseAsset=base, quoteAsset=quote, symbol=base+quote,
+                    status=status, isSpotTradingAllowed=True)
+    markets = build_catalog([pair("ADA", "BTC"), pair("ADA", "USDT"), pair("ADA", "EUR", "BREAK")],
+                            [{"assetCode": "ADA", "assetName": "Cardano"}])
+    assert markets == {"pairs": {"ADA": ["BTC", "USDT"]}, "names": {"ADA": "Cardano", "BTC": "Bitcoin", "USDT": "USDT"}}
+    fetch = AsyncMock(return_value=snapshot.series["1d"])
+    monkeypatch.setattr(market, "fetch_window", fetch)
+    monkeypatch.setattr(crypto, "catalog", AsyncMock(return_value=markets))
+    ctx = make_context("crypto", "ADA/BTC", chat_id=17)
+    ctx.bot.username = "test_bot"
+    ctx.message.chat.type = "private"
+    ctx.bot.do_api_request = AsyncMock(return_value={"message_id": 221})
+    feature = crypto.CryptoFeature()
+    assert await feature.chat(ctx)
+    assert fetch.call_args.args[0] == "ADA" and fetch.call_args.args[-1] == "BTC"
+    params = ctx.bot.do_api_request.call_args.kwargs["api_kwargs"]
+    state = json.loads(params["public_data"])
+    assert (state["name"], state["quote"]) == ("Cardano", "BTC")
+    settings = ctx.repository.chat_settings_for(17)
+    assert settings.crypto.quote == "BTC"
+    assert "startapp=cr_17_" + settings.crypto_cards["221"] in params["html"]
+    assert len(zlib.compress(params["html"].encode(), 9)) <= 4096
+
+
+@pytest.mark.parametrize("kind", ["w", "p"])
+async def test_search_updates_original_chart_and_persists(tmp_path, monkeypatch, snapshot, kind):
+    from dataclasses import replace
+    from aiohttp import web
+    from steward.api import crypto_routes
+    from steward.features.crypto import market
+
+    repo = Repository(JsonFileStorage(str(tmp_path / "db.json")))
+    await repo.migrate()
+    feature = crypto.CryptoFeature()
+    feature.repository = repo
+    token = kind + "f" * 24
+    settings = repo.chat_settings_for(17)
+    settings.crypto_cards["88"] = token
+    markets = {"names": {"BTC": "Bitcoin", "USDC": "USD Coin", "ADA": "Cardano"},
+               "pairs": {"BTC": ["USDC"], "ADA": ["USDT"]}}
+    lookup = AsyncMock(return_value=markets)
+    monkeypatch.setattr(crypto_routes, "catalog", lookup)
+    monkeypatch.setattr(crypto, "catalog", lookup)
+    monkeypatch.setattr(crypto_routes, "require_user", lambda req: 17)
+    monkeypatch.setattr(market, "fetch_window", AsyncMock(return_value=snapshot.series["1d"]))
+    bot = MagicMock(username="cryptobot", do_api_request=AsyncMock(), edit_message_media=AsyncMock())
+    request = MagicMock(app={"bot": bot, "handlers": [feature], "repository": repo},
+                        match_info={"chat": "17", "card": token}, method="GET")
+    assert json.loads((await crypto_routes.chart_search(request)).body)["choice"]["quote"] == "USDT"
+    request.method = "POST"
+    request.json = AsyncMock(return_value={"field": "quote", "value": "USDC"})
+    assert (await crypto_routes.chart_search(request)).status == 200
+    if kind == "w":
+        args = bot.do_api_request.call_args.kwargs["api_kwargs"]
+        assert json.loads(args["public_data"])["quote"] == "USDC"
+    else:
+        args = bot.edit_message_media.call_args.kwargs
+        assert "BTC/USDC" in args["media"].caption
+        assert token in args["reply_markup"].inline_keyboard[0][1].url
+    assert (args["chat_id"], args["message_id"]) == (17, 88)
+    loaded = Repository(JsonFileStorage(str(tmp_path / "db.json")))
+    await loaded.migrate()
+    assert loaded.chat_settings_for(17).crypto == replace(CryptoPreferences(), quote="USDC")
+    assert loaded.chat_settings_for(17).crypto_cards["88"] == token
+    request.json.return_value = {"field": "add", "value": "ADA"}
+    assert (await crypto_routes.chart_search(request)).status == 422
+    assert settings.crypto.comparisons == []
+    request.json.return_value = {"field": "pair", "value": "ADA/USDT"}
+    assert (await crypto_routes.chart_search(request)).status == 200
+    assert (settings.crypto.symbol, settings.crypto.quote) == ("ADA", "USDT")
+    request.match_info["chat"] = "18"
+    with pytest.raises(web.HTTPForbidden):
+        await crypto_routes.chart_search(request)
+    request.match_info = {"chat": "17", "card": "invalid"}
+    with pytest.raises(web.HTTPNotFound):
+        await crypto_routes.chart_search(request)
+
+
+async def test_group_search_requires_current_member_and_registered_target(monkeypatch):
+    from aiohttp import web
+    from steward.api import crypto_routes
+
+    repo = make_repository()
+    token = "p" + "0" * 24
+    settings = repo.chat_settings_for(-123)
+    settings.enabled_capabilities.add("chat_meta")
+    settings.crypto_cards["42"] = token
+    member = MagicMock(status="left", is_member=False)
+    bot = MagicMock(get_chat_member=AsyncMock(return_value=member))
+    request = MagicMock(app={"bot": bot, "repository": repo}, method="GET",
+                        match_info={"chat": "-123", "card": token})
+    monkeypatch.setattr(crypto_routes, "require_user", lambda req: 44)
+    monkeypatch.setattr(crypto_routes, "catalog", AsyncMock(return_value={"pairs": {}, "names": {}}))
+    with pytest.raises(web.HTTPForbidden):
+        await crypto_routes.chart_search(request)
+    member.status = "member"
+    assert (await crypto_routes.chart_search(request)).status == 200
+    request.match_info["card"] = "w" + "0" * 24
+    with pytest.raises(web.HTTPNotFound):
+        await crypto_routes.chart_search(request)

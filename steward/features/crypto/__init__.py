@@ -1,5 +1,7 @@
 import asyncio
+import json
 import logging
+import secrets
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
@@ -9,11 +11,12 @@ from telegram import InputMediaPhoto
 from telegram.error import BadRequest, EndPointNotFound
 
 from steward.data.models.chat_settings import CryptoPreferences
-from steward.framework import Feature, FeatureContext, Keyboard, on_callback, on_message, subcommand
-
+from steward.framework import Button, Feature, FeatureContext, Keyboard, on_callback, on_message, subcommand
 from steward.framework.types import send_reply_prompt
+from steward.helpers.webapp import get_webapp_deep_link
 
 from .card import caption, chart_widget_state, legacy_widget_state, render_photo, widget_html, widget_state
+from .catalog import catalog
 from .market import COINS, LABELS, STYLES, MarketUnavailable, date_range, fetch_selected, fetch_snapshot
 
 logger = logging.getLogger(__name__)
@@ -66,11 +69,21 @@ class CryptoFeature(Feature):
             lines.pop(removed, None)
             lines.pop(choice.symbol, None)
             choice = replace(choice, comparisons=list(lines))
-            if choice.period in ("custom", "1y") or choice.comparisons:
+            if len(choice.comparisons) > 6:
+                raise MarketUnavailable("Можно добавить до шести линий сравнения.")
+            name = COINS.get(choice.symbol)
+            standard = choice.quote == "USDT" and all(s in COINS for s in [choice.symbol, *choice.comparisons])
+            if not standard:
+                markets = await catalog()
+                for symbol in [choice.symbol, *choice.comparisons]:
+                    if choice.quote not in markets["pairs"].get(symbol, ()):
+                        raise MarketUnavailable(f"У Binance нет пары {symbol}/{choice.quote}. Например, /crypto ETH 7d.")
+                name = markets["names"].get(choice.symbol)
+            if choice.period in ("custom", "1y") or choice.comparisons or not standard:
                 snapshot = await fetch_selected(choice)
             else:
                 snapshot = await fetch_snapshot(choice.symbol)
-            yield choice, snapshot
+            yield choice, replace(snapshot, name=name or choice.symbol)
             if choice != previous:
                 settings.crypto = choice
                 try:
@@ -80,21 +93,27 @@ class CryptoFeature(Feature):
                     raise
 
     @subcommand("", description="Последний график чата")
-    @subcommand("<symbol:str>", description="График по тикеру: " + ", ".join(COINS))
+    @subcommand("<symbol:str>", description="График по тикеру или паре, например ETH/BTC")
     @subcommand("<symbol:str> <period:str>", description="Период: 1d, 7d, 30d или 1y")
     @subcommand("<symbol:str> <period:str> <style:str>", description="Вид: line или candles")
     async def show(self, ctx: FeatureContext, symbol: str | None = None,
                    period: str | None = None, style: str | None = None):
         changes = {}
         if symbol:
-            changes["symbol"] = "GRAM" if symbol.upper() == "TON" else symbol.upper()
+            base, sep, quote = symbol.upper().partition("/")
+            changes["symbol"] = "GRAM" if base == "TON" else base
+            if sep:
+                changes["quote"] = quote
         if period:
             changes["period"] = period.lower()
         if style:
             changes["style"] = style.lower()
-        if any(value not in _OPTIONS[key] for key, value in changes.items()):
-            await ctx.reply("Например, /crypto ETH 7d candles. Монеты: " + ", ".join(COINS)
-                            + ". Периоды: 1d, 7d, 30d, 1y. Вид: line или candles.", markdown=False)
+        assets = [changes[key] for key in ("symbol", "quote") if key in changes]
+        if (any(not asset.isalnum() or len(asset) > 24 for asset in assets)
+                or ("period" in changes and changes["period"] not in LABELS)
+                or ("style" in changes and changes["style"] not in STYLES)):
+            await ctx.reply("Например, /crypto ETH 7d candles или /crypto ADA/BTC. "
+                            "Периоды: 1d, 7d, 30d, 1y. Вид: line или candles.", markdown=False)
             return
         try:
             async with self._selection(ctx.repository, ctx.chat_id, changes) as (choice, snapshot):
@@ -113,26 +132,44 @@ class CryptoFeature(Feature):
 
     async def _send(self, ctx, choice, snapshot):
         message = ctx.message
+        key = secrets.token_hex(12)
+
+        async def register(sent_id, token):
+            if isinstance(sent_id, int):
+                settings = ctx.repository.chat_settings_for(ctx.chat_id)
+                settings.crypto_cards[str(sent_id)] = token
+                await ctx.repository.save()
+
         if message.chat.type == "private":
+            link = get_webapp_deep_link(ctx.bot, f"cr_{ctx.chat_id}_w{key}")
             params = {
-                "chat_id": message.chat.id, "html": widget_html(), "width": 360, "allow_queries": True,
-                "caption": "График криптовалют · Binance Spot · USDT",
+                "chat_id": message.chat.id, "width": 360, "allow_queries": True,
+                "html": widget_html().replace("'__CRYPTO_SEARCH__'", json.dumps(link or "").replace("<", "\\u003c")),
+                "caption": "График криптовалют · Binance Spot",
                 "reply_parameters": {"message_id": message.message_id, "allow_sending_without_reply": True},
                 **chart_widget_state(snapshot, choice.period, choice.style),
             }
             if message.is_topic_message:
                 params["message_thread_id"] = message.message_thread_id
             try:
-                await ctx.bot.do_api_request("sendWidget", api_kwargs=params)
+                result = await ctx.bot.do_api_request("sendWidget", api_kwargs=params)
+                sent_id = result.get("message_id") if isinstance(result, dict) else getattr(result, "message_id", None)
+                await register(sent_id, "w" + key)
                 return
             except (BadRequest, EndPointNotFound) as error:
                 logger.warning("Telegram отклонил sendWidget, отправляем график картинкой: %s", error)
 
         photo = await asyncio.to_thread(render_photo, snapshot, choice.period, choice.style)
-        await message.reply_photo(photo=photo, caption=caption(snapshot, choice.period, choice.style),
-                                  reply_markup=self._keyboard(choice).to_markup())
+        link = get_webapp_deep_link(ctx.bot, f"cr_{ctx.chat_id}_p{key}")
+        sent = await message.reply_photo(photo=photo, caption=caption(snapshot, choice.period, choice.style),
+                                        reply_markup=self._keyboard(choice, link=link).to_markup())
+        await register(sent.message_id, "p" + key)
 
-    def _keyboard(self, choice: CryptoPreferences, compare=False):
+    def _card_link(self, bot, repository, chat_id, message_id):
+        token = repository.chat_settings_for(chat_id).crypto_cards.get(str(message_id))
+        return get_webapp_deep_link(bot, f"cr_{chat_id}_{token}") if token else None
+
+    def _keyboard(self, choice: CryptoPreferences, compare=False, link=None):
         action = self.cb("crypto:pick")
 
         def options(field, labels):
@@ -140,7 +177,7 @@ class CryptoFeature(Feature):
                                   field=field, value=value) for value, label in labels.items()]
 
         coins = options("symbol", {symbol: symbol for symbol in COINS})
-        if compare:
+        if compare and not link:
             lines = []
             for symbol in COINS:
                 if symbol == choice.symbol:
@@ -154,7 +191,13 @@ class CryptoFeature(Feature):
         dates = action.button(("✓ " if choice.period == "custom" else "") + "Свои даты", field="dates", value="ask")
         compare_button = action.button("± Линии", field="menu", value="compare")
         refresh = action.button("Обновить", field="refresh", value="now")
-        return Keyboard.grid([coins[:4], coins[4:], [*options("period", {"1d": "24 ч", "7d": "7 д", "30d": "30 д", "1y": "1 г"}), dates],
+        if link:
+            pickers = [[Button(f"⌕ {choice.symbol}", url=link + "_symbol"),
+                        Button(f"Валюта · {choice.quote}", url=link + "_quote")]]
+            compare_button = Button("± Линии", url=link + "_lines")
+        else:
+            pickers = [coins[:4], coins[4:]]
+        return Keyboard.grid([*pickers, [*options("period", {"1d": "24 ч", "7d": "7 д", "30d": "30 д", "1y": "1 г"}), dates],
                               [compare_button, toggle, refresh]])
 
     @on_callback("crypto:pick", schema="<field:str>|<value:str>")
@@ -165,7 +208,8 @@ class CryptoFeature(Feature):
         if field == "menu" and value in ("main", "compare"):
             choice = ctx.repository.chat_settings_for(msg.chat.id).crypto
             try:
-                await ctx.edit(keyboard=self._keyboard(choice, value == "compare"))
+                link = self._card_link(ctx.bot, ctx.repository, msg.chat.id, msg.message_id)
+                await ctx.edit(keyboard=self._keyboard(choice, value == "compare", link))
             except BadRequest as error:
                 if "not modified" not in str(error).lower():
                     raise
@@ -191,9 +235,10 @@ class CryptoFeature(Feature):
             async with self._selection(ctx.repository, query.message.chat.id, changes) as (choice, snapshot):
                 photo = await asyncio.to_thread(render_photo, snapshot, choice.period, choice.style)
                 try:
+                    link = self._card_link(ctx.bot, ctx.repository, query.message.chat.id, query.message.message_id)
                     await query.edit_message_media(
                         media=InputMediaPhoto(photo, caption=caption(snapshot, choice.period, choice.style)),
-                        reply_markup=self._keyboard(choice, bool({"add", "remove"} & changes.keys())).to_markup(),
+                        reply_markup=self._keyboard(choice, bool({"add", "remove"} & changes.keys()), link).to_markup(),
                     )
                 except BadRequest as error:
                     if "not modified" not in str(error).lower():
@@ -260,22 +305,36 @@ class CryptoFeature(Feature):
                 raise ValueError("Нужны дата начала и дата конца.")
             changes = date_range(*parts)
             async with self._selection(ctx.repository, ctx.chat_id, changes) as (choice, snapshot):
-                if prompt.widget:
-                    await self._edit_widget(ctx.bot, ctx.chat_id, prompt.chart_id,
-                                            chart_widget_state(snapshot, choice.period, choice.style))
-                else:
-                    photo = await asyncio.to_thread(render_photo, snapshot, choice.period, choice.style)
-                    await ctx.bot.edit_message_media(
-                        chat_id=ctx.chat_id, message_id=prompt.chart_id,
-                        media=InputMediaPhoto(photo, caption=caption(snapshot, choice.period, choice.style)),
-                        reply_markup=self._keyboard(choice).to_markup(),
-                    )
+                link = self._card_link(ctx.bot, ctx.repository, ctx.chat_id, prompt.chart_id)
+                await self._replace_card(ctx.bot, ctx.chat_id, prompt.chart_id, prompt.widget, choice, snapshot, link)
         except (ValueError, MarketUnavailable) as error:
             await self._ask_dates(ctx.bot, *key, prompt.chart_id, prompt.widget, prompt.thread_id, str(error))
             return True
         if self._prompts.get(key) == prompt:
             del self._prompts[key]
         return True
+
+    async def _replace_card(self, bot, chat_id, message_id, widget, choice, snapshot, link):
+        if widget:
+            await self._edit_widget(bot, chat_id, message_id,
+                                    chart_widget_state(snapshot, choice.period, choice.style))
+            return
+        photo = await asyncio.to_thread(render_photo, snapshot, choice.period, choice.style)
+        try:
+            await bot.edit_message_media(
+                chat_id=chat_id, message_id=message_id,
+                media=InputMediaPhoto(photo, caption=caption(snapshot, choice.period, choice.style)),
+                reply_markup=self._keyboard(choice, link=link).to_markup(),
+            )
+        except BadRequest as error:
+            if "not modified" not in str(error).lower():
+                raise
+
+    async def apply_search(self, bot, chat_id, message_id, token, changes):
+        async with self._selection(self.repository, chat_id, changes) as (choice, snapshot):
+            link = get_webapp_deep_link(bot, f"cr_{chat_id}_{token}")
+            await self._replace_card(bot, chat_id, message_id, token.startswith("w"), choice, snapshot, link)
+        return choice
 
     async def widget_update(self, update, context):
         # PTB versions without WidgetQuery preserve the raw field in api_kwargs.
@@ -291,6 +350,10 @@ class CryptoFeature(Feature):
                     or not self.repository.is_capability_enabled(chat["id"], type(self))):
                 raise ValueError("Управление графиком недоступно")
             version, field, value = query["data"].split(":")
+            settings = self.repository.chat_settings_for(chat["id"])
+            if settings.crypto.quote != "USDT" and str(query["message_id"]) not in settings.crypto_cards:
+                result = "Откройте /crypto для отображения выбранной валюты."
+                return
             if version == "chart" and (field, value) == ("dates", "ask"):
                 await self._ask_dates(context.bot, chat["id"], query["from"]["id"], query["message_id"], True)
                 result = "ok"
