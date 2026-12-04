@@ -1,15 +1,19 @@
 import logging
 import os
 from dataclasses import dataclass
+from tempfile import TemporaryFile
 
 from aiohttp import ClientSession, ClientTimeout
 from aiohttp_socks import ProxyConnector
 from bs4 import BeautifulSoup
+from telegram import InputFile
+from telegram.error import BadRequest
 
 from steward.delayed_action.base import DelayedAction
 from steward.delayed_action.context import DelayedActionContext
 from steward.delayed_action.generators.constant_generator import ConstantGenerator
 from steward.helpers.class_mark import class_mark
+from steward.helpers.tiktok import fetch_profile, tiktok_session
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +78,23 @@ async def get_posts_from_html(channel_username: str) -> list[dict[str, int]]:
     return posts
 
 
+async def _download_tiktok_mp4(session, url, file) -> bool:
+    max_size = 50 * 1024 * 1024
+    async with session.get(url, headers={"Referer": "https://www.tiktok.com/"}) as response:
+        if response.status in {403, 404, 410}:
+            return False
+        response.raise_for_status()
+        if response.content_length and response.content_length > max_size:
+            return False
+        async for chunk in response.content.iter_chunked(256 * 1024):
+            if file.tell() + len(chunk) > max_size:
+                return False
+            file.write(chunk)
+    size = file.tell()
+    file.seek(0)
+    return size > 0
+
+
 @dataclass(kw_only=True)
 @class_mark("delayed_action/channel_subscription")
 class ChannelSubscriptionDelayedAction(DelayedAction):
@@ -94,6 +115,36 @@ class ChannelSubscriptionDelayedAction(DelayedAction):
                 )
         return subscription.channel_id
 
+    async def _send_tiktok_posts(self, context, subscription):
+        async with tiktok_session() as session:
+            profile = await fetch_profile(session, subscription.channel_username)
+            if profile.author_id != subscription.channel_id:
+                logger.warning("TikTok username changed owner for subscription %s", subscription.id)
+                return
+            for video_id in sorted(profile.videos):
+                if video_id <= subscription.last_post_id:
+                    continue
+                permalink = f"https://www.tiktok.com/@{profile.username}/video/{video_id}"
+                with TemporaryFile() as file:
+                    ready = await _download_tiktok_mp4(session, profile.videos[video_id], file)
+                    if subscription not in context.repository.db.channel_subscriptions:
+                        return
+                    if ready:
+                        try:
+                            await context.bot.send_video(
+                                chat_id=subscription.chat_id,
+                                caption=permalink,
+                                supports_streaming=True,
+                                video=InputFile(file, filename=f"{video_id}.mp4", read_file_handle=False),
+                            )
+                        except BadRequest:
+                            logger.warning("Telegram rejected TikTok video %s", video_id, exc_info=True)
+                            ready = False
+                    if not ready:
+                        await context.bot.send_message(chat_id=subscription.chat_id, text=permalink)
+                subscription.last_post_id = video_id
+                await context.repository.save()
+
     async def execute(self, context: DelayedActionContext):
         try:
             subscription = next(
@@ -108,6 +159,10 @@ class ChannelSubscriptionDelayedAction(DelayedAction):
                 logger.error(
                     f"Subscription with id {self.subscription_id} not found in database"
                 )
+                return
+
+            if subscription.source == "tiktok":
+                await self._send_tiktok_posts(context, subscription)
                 return
 
             channel_entity = await self._resolve_channel(context, subscription)

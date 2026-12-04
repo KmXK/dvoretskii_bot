@@ -1,5 +1,9 @@
+import logging
 from datetime import datetime, timedelta
+from time import monotonic
 from zoneinfo import ZoneInfo
+
+from telegram import ForceReply
 
 from steward.data.models.channel_subscription import ChannelSubscription
 from steward.delayed_action.channel_subscription import (
@@ -16,6 +20,7 @@ from steward.framework import (
     Feature,
     FeatureContext,
     collection,
+    on_message,
     paginated,
     step,
     subcommand,
@@ -23,14 +28,18 @@ from steward.framework import (
 )
 from steward.helpers.formats import escape_markdown, format_lined_list
 from steward.helpers.tg_update_helpers import get_message
+from steward.helpers.tiktok import (
+    POLL_MINUTES, fetch_profile, find_tiktok_link, resolve_username, tiktok_session,
+)
 
 
+logger = logging.getLogger(__name__)
 _TIMEZONE = ZoneInfo("Europe/Minsk")
 
 
 class SubscribeFeature(Feature):
     command = "subscribe"
-    description = "Управление подписками на каналы"
+    description = "Подписки на Telegram-каналы и авторов TikTok"
     help_examples = [
         "«покажи подписки» → /subscribe",
         "«добавь подписку» → /subscribe add",
@@ -40,19 +49,99 @@ class SubscribeFeature(Feature):
     channel_subscriptions = collection("channel_subscriptions")
     delayed_actions = collection("delayed_actions")
 
-    @subcommand("", description="Список подписок этого чата")
+    def __init__(self):
+        super().__init__()
+        self._awaiting_link: dict[tuple[int, int], float] = {}
+
+    @subcommand("", description="Показать подписки и прислать ссылку на TikTok")
     async def list_subscriptions(self, ctx: FeatureContext):
-        if not self.channel_subscriptions.filter(chat_id=ctx.chat_id):
-            await ctx.reply("В этом чате нет подписок на каналы")
+        now = monotonic()
+        self._awaiting_link = {
+            key: expiry for key, expiry in self._awaiting_link.items() if expiry > now
+        }
+        self._awaiting_link[ctx.chat_id, ctx.user_id] = now + 300
+        prompt = "Пришлите следующим сообщением ссылку на ролик или профиль TikTok."
+        if self.channel_subscriptions.filter(chat_id=ctx.chat_id):
+            await self.paginate(ctx, "subs", metadata=str(ctx.chat_id))
+        else:
+            prompt = f"В этом чате пока нет подписок. {prompt}"
+        await ctx.message.reply_text(
+            prompt, reply_markup=ForceReply(selective=True),
+            reply_to_message_id=ctx.message.message_id,
+        )
+
+    @on_message
+    async def receive_link(self, ctx: FeatureContext):
+        if not ctx.message or not ctx.message.from_user:
+            return False
+        expiry = self._awaiting_link.pop((ctx.chat_id, ctx.user_id), 0)
+        if expiry <= monotonic():
+            return False
+        url = find_tiktok_link(ctx.message.text or ctx.message.caption or "")
+        if not url:
+            return False
+        await self.subscribe_tiktok(ctx, url)
+        return True
+
+    @subcommand("<url:str>", description="Подписаться по ссылке на ролик или профиль TikTok")
+    async def subscribe_tiktok(self, ctx: FeatureContext, url: str):
+        self._awaiting_link.pop((ctx.chat_id, ctx.user_id), None)
+        link = find_tiktok_link(url)
+        if not link:
+            await ctx.reply("Пришлите ссылку на ролик или профиль TikTok.", markdown=False)
             return
-        await self.paginate(ctx, "subs", metadata=str(ctx.chat_id))
+        try:
+            async with tiktok_session() as session:
+                username = await resolve_username(session, link)
+                profile = await fetch_profile(session, username)
+        except Exception:
+            logger.warning("Could not read TikTok subscription profile", exc_info=True)
+            await ctx.reply(
+                "Не удалось открыть профиль TikTok. Проверьте ссылку и доступность "
+                "профиля, затем попробуйте /subscribe ещё раз.",
+                markdown=False,
+            )
+            return
+
+        existing = self.channel_subscriptions.find_by(
+            source="tiktok", chat_id=ctx.chat_id, channel_id=profile.author_id
+        )
+        if existing:
+            if existing.channel_username != profile.username:
+                existing.channel_username = profile.username
+                await self.channel_subscriptions.save()
+            await ctx.reply(
+                f"Этот чат уже подписан на TikTok @{profile.username} (ID {existing.id}).",
+                markdown=False,
+            )
+            return
+
+        sub = self.channel_subscriptions.add(ChannelSubscription(
+            channel_id=profile.author_id, channel_username=profile.username,
+            source="tiktok", chat_id=ctx.chat_id, times=[],
+            last_post_id=max(profile.videos, default=0),
+        ))
+        period = timedelta(minutes=POLL_MINUTES)
+        self.delayed_actions.add(ChannelSubscriptionDelayedAction(
+            subscription_id=sub.id,
+            generator=ConstantGenerator(start=datetime.now(_TIMEZONE) + period, period=period),
+        ))
+        await self.channel_subscriptions.save()
+        await ctx.reply(
+            f"Подписка на TikTok @{profile.username} создана. "
+            f"Буду проверять новые ролики каждые {POLL_MINUTES} минут. "
+            f"Отписаться — /subscribe remove {sub.id}",
+            markdown=False,
+        )
 
     @subcommand("add", description="Добавить подписку (запускает сессию)")
     async def add(self, ctx: FeatureContext):
+        self._awaiting_link.pop((ctx.chat_id, ctx.user_id), None)
         await self.start_wizard("subscribe:add", ctx)
 
     @subcommand("remove <id:int>", description="Удалить подписку по ID")
     async def remove(self, ctx: FeatureContext, id: int):
+        self._awaiting_link.pop((ctx.chat_id, ctx.user_id), None)
         chat_id = ctx.chat_id
         subscription = self.channel_subscriptions.find_by(id=id, chat_id=chat_id)
         if subscription is None:
@@ -71,16 +160,9 @@ class SubscribeFeature(Feature):
 
         await self.channel_subscriptions.save()
 
-        channel_display = (
-            f"@{subscription.channel_username}"
-            if subscription.channel_username
-            else f"ID {subscription.channel_id}"
-        )
-        await ctx.reply(
-            f"Подписка на канал {channel_display} (ID: {id}) удалена"
-        )
+        await ctx.reply(f"Подписка на {subscription.display_name} (ID {id}) удалена", markdown=False)
 
-    @paginated("subs", per_page=15, header="Подписки на каналы")
+    @paginated("subs", per_page=15, header="Подписки чата")
     def subs_page(self, ctx: FeatureContext, metadata: str):
         chat_id = int(metadata)
         if chat_id != ctx.chat_id:
@@ -90,13 +172,12 @@ class SubscribeFeature(Feature):
 
         def render(batch):
             def fmt(sub: ChannelSubscription) -> str:
-                times_str = ", ".join([t.strftime("%H:%M") for t in sub.times])
-                channel_display = (
-                    f"@{sub.channel_username}"
-                    if sub.channel_username
-                    else f"ID {sub.channel_id}"
+                schedule = (
+                    f"каждые {POLL_MINUTES} минут"
+                    if sub.source == "tiktok"
+                    else ", ".join(t.strftime("%H:%M") for t in sub.times)
                 )
-                return f"{escape_markdown(channel_display)} ({sub.id}) - {times_str}"
+                return f"{escape_markdown(sub.display_name)} ({sub.id}) - {schedule}"
 
             return format_lined_list(
                 items=[(sub.id, fmt(sub)) for sub in batch],
@@ -130,7 +211,7 @@ class SubscribeFeature(Feature):
             return
 
         existing = self.channel_subscriptions.find_by(
-            channel_id=channel_id, chat_id=chat_id
+            source="telegram", channel_id=channel_id, chat_id=chat_id
         )
         if existing is not None:
             await message.chat.send_message(
