@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from os import environ
 from typing import Any, Awaitable, Callable
 from urllib.parse import parse_qs, unquote, urlparse
@@ -33,6 +33,8 @@ from steward.bot.context import (
     ChatBotContext,
     ReactionBotContext,
 )
+from steward.avatar_watcher import AvatarWatcher
+from steward.features.ava_watch import GroupStoryCommand
 from steward.birthday_checker import BirthdayChecker
 from steward.joke_checker import JokeChecker
 from steward.api.server import start_api_server
@@ -203,8 +205,12 @@ class Bot:
         application = applicationBuilder.concurrent_updates(True).build()
         self.bot = application.bot
 
+        avatar_watcher = AvatarWatcher(self.repository, self.bot)
+        avatar_task = None
         for handler in self.handlers:
             handler.bot = self.bot
+            if isinstance(handler, GroupStoryCommand):
+                handler.watcher = avatar_watcher
 
         application.add_handler(MessageHandler(filters.ALL, self._chat, block=False))
         application.add_handler(MessageReactionHandler(self._chat, block=False))
@@ -218,6 +224,7 @@ class Bot:
         )
 
         async def post_init(*_):
+            nonlocal avatar_task
             await self.repository.migrate()
             await self.hints_updater.start(application.bot)
 
@@ -235,6 +242,8 @@ class Bot:
                 if init_coro := handler.init():  # type: ignore
                     await init_coro
 
+            avatar_task = asyncio.create_task(avatar_watcher.run())
+
             from steward.features.db import DbFeature
             try:
                 await application.bot.send_message(
@@ -244,7 +253,14 @@ class Bot:
             except BaseException as e:
                 logging.exception(e)
 
+        async def post_stop(*_):
+            if avatar_task:
+                avatar_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await avatar_task
+
         application.post_init = post_init
+        application.post_stop = post_stop
 
         client_kwargs: dict[str, Any] = {}
         telethon_proxy = _telethon_proxy()

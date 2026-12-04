@@ -4,6 +4,7 @@ from steward.features.alias import AliasFeature
 # SettingsFeature imported lazily inside helpers to avoid cycles
 from steward.features.ai_related import AiRelatedFeature
 from steward.features.army import ArmyFeature
+from steward.features.ava_watch import AvaWatchFeature, StoriesTestFeature
 from steward.features.ban import BanEnforcerFeature, BanFeature
 from steward.features.bills import BillsFeature
 from steward.features.birthday import BirthdayFeature
@@ -87,6 +88,8 @@ COMMANDS << [
     AdminFeature,
     LangFeature,
     ArmyFeature,
+    AvaWatchFeature,
+    StoriesTestFeature,
     BillsFeature,
     BirthdayFeature,
     DbFeature,
@@ -161,7 +164,7 @@ CAPABILITIES_GROUPED: dict[str, list[list[type]]] = {
     "rules":      [[RuleFeature, RuleAnswerFeature]],
     "fun":        [[JokeFeature], [TarotFeature], [FuckFeature], [SexFeature], [ReactFeature],
                    [WatchFeature], [EveryoneFeature], [TennisFeature]],
-    "trackers":   [[ArmyFeature], [BillsFeature], [BirthdayFeature], [TodoFeature], [IncidentFeature],
+    "trackers":   [[AvaWatchFeature, StoriesTestFeature], [ArmyFeature], [BillsFeature], [BirthdayFeature], [TodoFeature], [IncidentFeature],
                    [RemindFeature, RemindersFeature], [MeFeature], [RewardFeature], [StandsFeature],
                    [SubscribeFeature], [FeatureRequestFeature]],
     "chat_meta":  [[IdFeature], [MessageInfoFeature], [ScreenshotFeature], [PrettyTimeFeature], [TimezoneFeature], [HolidaysFeature],
