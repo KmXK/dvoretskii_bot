@@ -1,7 +1,10 @@
 from dataclasses import dataclass
+from html import escape
 
 from telegram import (
     CallbackQuery,
+    ForceReply,
+    ReplyParameters,
     Message,
     MessageReactionUpdated,
     Update,
@@ -19,6 +22,18 @@ from steward.data.repository import Repository
 from steward.framework.keyboard import Keyboard
 from steward.helpers.tg_update_helpers import get_from_user, get_message
 from steward.metrics.base import ContextMetrics
+
+
+async def send_reply_prompt(bot, chat_id: int, user_id: int, message_id: int, *,
+                            question: str, hint: str, placeholder: str,
+                            thread_id: int | None = None) -> Message:
+    """Open Telegram's reply composer for one user, anchored to the source message."""
+    return await bot.send_message(
+        chat_id=chat_id, message_thread_id=thread_id,
+        reply_parameters=ReplyParameters(message_id=message_id, allow_sending_without_reply=True),
+        text=f'<a href="tg://user?id={user_id}">{escape(question)}</a> {escape(hint)}',
+        parse_mode="HTML", reply_markup=ForceReply(selective=True, input_field_placeholder=placeholder),
+    )
 
 
 @dataclass
