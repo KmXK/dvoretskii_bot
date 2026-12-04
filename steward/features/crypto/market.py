@@ -12,6 +12,7 @@ COINS = {
 }
 # Window in hours and distance between chart samples in hours.
 WINDOWS = {"1d": (24, 1), "7d": (168, 6), "30d": (720, 24)}
+STYLES = {"line": "Линия", "candles": "Свечи"}
 LABELS = {"1d": "24 часа", "7d": "7 дней", "30d": "30 дней"}
 
 
@@ -23,9 +24,20 @@ class MarketUnavailable(Exception):
 class Series:
     start: int
     step: int
-    prices: list[float]
-    low: float
-    high: float
+    # Each tuple is (open, high, low, close), in chronological order.
+    bars: list[tuple[float, float, float, float]]
+
+    @property
+    def prices(self) -> list[float]:
+        return [self.bars[0][0], *(bar[3] for bar in self.bars)]
+
+    @property
+    def low(self) -> float:
+        return min(bar[2] for bar in self.bars)
+
+    @property
+    def high(self) -> float:
+        return max(bar[1] for bar in self.bars)
 
 
 @dataclass(frozen=True)
@@ -57,11 +69,16 @@ def parse_klines(symbol: str, rows: list, at: int) -> Snapshot:
 
     series = {}
     for period, (hours, stride) in WINDOWS.items():
-        window = candles[-hours:]
-        prices = [window[0][1], *(row[4] for row in window[stride - 1:-1:stride])]
-        prices.append(window[-1][4])
-        series[period] = Series(window[0][0], stride * 3600, prices,
-                                min(row[3] for row in window), max(row[2] for row in window))
+        # Align the bars to exchange boundaries in UTC. Only the last is open.
+        step = stride * 3600
+        start = at // step * step - (hours // stride - 1) * step
+        window = candles[(start - candles[0][0]) // 3600:]
+        bars = []
+        for offset in range(0, len(window), stride):
+            chunk = window[offset:offset + stride]
+            bars.append((chunk[0][1], max(c[2] for c in chunk),
+                         min(c[3] for c in chunk), chunk[-1][4]))
+        series[period] = Series(start, step, bars)
     return Snapshot(symbol, at, series)
 
 
