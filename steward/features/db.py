@@ -1,5 +1,6 @@
 from telegram import InputFile
 
+from steward.data.split_storage import database_directory
 from steward.framework import Feature, FeatureContext, subcommand
 
 
@@ -15,7 +16,7 @@ class DbFeature(Feature):
         if ctx.chat_id != self.TARGET_CHAT_ID:
             return False
         try:
-            with open("db.json", "rb") as f:
+            with (database_directory() / "db.json").open("rb") as f:
                 await ctx.bot.send_document(
                     chat_id=self.TARGET_CHAT_ID,
                     document=InputFile(f, filename="db.json"),

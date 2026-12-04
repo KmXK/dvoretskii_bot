@@ -26,7 +26,7 @@ WebApp.MainButton.setText('Готово').show();
 | python-telegram-bot       | Telegram Bot API (НЕ aiogram)  |
 | Telethon                  | Операции с каналами/форвардами |
 | dacite + dataclasses      | Модели данных                  |
-| JsonFileStorage (db.json) | Хранилище данных               |
+| SplitJsonStorage (db.json и db2.json) | Хранилище данных               |
 
 ### Паттерн обработчика (Handler)
 
@@ -66,7 +66,7 @@ class DelayedActionContext(BotContext):     # для фоновых задач
 
 ### Хранилище данных
 
-- `Repository` оборачивает `JsonFileStorage("db.json")`
+- `Repository` оборачивает `SplitJsonStorage`
 - `repository.db` — экземпляр `Database` (dataclass со всеми коллекциями)
 - Сохранение: `await repository.save()`
 - Все коллекции — `list[Model]` или `dict`, мутируются напрямую

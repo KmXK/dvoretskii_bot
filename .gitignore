@@ -15,6 +15,10 @@
 # test file
 test.py
 db.json
+db2.json
+db.json.pending
+db2.json.pending
+db.json.tmp
 db.json.bak.*
 db.json.local-backup
 

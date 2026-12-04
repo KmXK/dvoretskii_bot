@@ -22,8 +22,23 @@ The domain from `.env` must point to this VM for HTTPS certificates to work.
 
 The bot and renderer run as UID/GID 1000, matching the `deploy` account.
 Configuration is in `.env`; Google credentials are mounted from `gkeys.json`.
-Neither file is included in the image or Git. Application state is in
-`db.json`, `data/`, and `state/`; it survives container replacement.
+Neither file is included in the image or Git. Application state lives in `data/`
+and `state/`. On the first Compose startup the bot reads the old root `db.json`
+through a read-only mount. It writes the active pair into the existing data
+volume as `data/database/db.json` (users, settings, bills and reminders) and
+`data/database/db2.json` (caches, message links, scheduled background jobs and
+subscription delivery cursors).
+The old root file is a snapshot from before the split. For a fresh VM, create
+the volume directory as the deploy user with `install -d -m 700 data/database`.
+Direct Python launches reuse `data/database/` when present. Otherwise they split
+the current directory's `db.json` in place. Override the directory with
+`BOT_DATABASE_DIR`. To switch an already split local database to Compose, copy
+the stopped database pair into `data/database/` before starting the container.
+
+For a consistent backup or restore, stop the bot and copy the complete active
+database directory, including any pending writes. The next startup completes
+interrupted writes before loading the pair. The admin command `/db` exports
+the user-facing `db.json`.
 
 The bot connects to `http://telegram-api:8081`. This service runs with
 `--local`, uses `TELEGRAM_API_ID`/`TELEGRAM_API_HASH`, and keeps its working
@@ -70,5 +85,5 @@ Repository Actions secrets:
 - `SSH_KEY`: a dedicated CI private key; its public key is in `authorized_keys`.
 - `SSH_HOST_KEY`: the VM's `ssh-ed25519` host public key, including key type.
 
-Before updating the code, save a database snapshot. Git pulls from
+Before updating the code, back up the active database. Git pulls from
 `KmXK/dvoretskii_bot`.
