@@ -1,4 +1,4 @@
-from telegram import InputFile
+from pathlib import Path
 
 from steward.framework import Feature, FeatureContext, subcommand
 
@@ -6,22 +6,19 @@ from steward.framework import Feature, FeatureContext, subcommand
 class DbFeature(Feature):
     command = "db"
     only_admin = True
-    description = "Отправить файл db.json"
+    description = "Отправить db.json и db2.json"
 
     TARGET_CHAT_ID = -1003876657662
 
-    @subcommand("", description="Отправить db.json в спецчат")
+    @subcommand("", description="Отправить db.json и db2.json в спецчат")
     async def send_db(self, ctx: FeatureContext):
         if ctx.chat_id != self.TARGET_CHAT_ID:
             return False
         try:
-            with open("db.json", "rb") as f:
-                await ctx.bot.send_document(
-                    chat_id=self.TARGET_CHAT_ID,
-                    document=InputFile(f, filename="db.json"),
-                )
-            await ctx.reply("Файл db.json отправлен")
-        except FileNotFoundError:
-            await ctx.reply("Файл db.json не найден")
+            files = await ctx.repository.export_files()
+            await ctx.send_documents(self.TARGET_CHAT_ID, files)
+            await ctx.reply("Файлы db.json и db2.json отправлены")
+        except FileNotFoundError as e:
+            await ctx.reply(f"Отсутствует файл базы: {Path(e.filename).name}")
         except Exception as e:
-            await ctx.reply(f"Ошибка при отправке файла: {e}")
+            await ctx.reply(f"Ошибка при отправке файлов: {e}")

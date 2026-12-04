@@ -4,9 +4,10 @@ from html import escape
 from telegram import (
     CallbackQuery,
     ForceReply,
-    ReplyParameters,
+    InputMediaDocument,
     Message,
     MessageReactionUpdated,
+    ReplyParameters,
     Update,
 )
 from telegram.ext import ContextTypes, ExtBot
@@ -166,6 +167,15 @@ class FeatureContext:
             reply_markup=markup,
             parse_mode=parse_mode,
             reply_to_message_id=reply_to_message_id,
+        )
+
+    async def send_documents(self, chat_id: int, files: dict[str, bytes]):
+        return await self.bot.send_media_group(
+            chat_id=chat_id,
+            media=[
+                InputMediaDocument(media=content, filename=name)
+                for name, content in files.items()
+            ],
         )
 
     async def copy_to(

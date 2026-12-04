@@ -9,11 +9,12 @@ services:
     command: ["python", "main.py", "--prod"]
     volumes:
       - bot_logs:/var/log
-      - ./db.json:/app/db.json
+      - ./db.json:/app/db.json:ro
       - telegram_data:/data:ro
       - telethon_session:/telethon-session
       - ./data:/app/data
     environment:
+      - BOT_DATABASE_DIR=/app/data/database
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
       - TELEGRAM_LOGIN_CLIENT_ID=${TELEGRAM_LOGIN_CLIENT_ID:-}
       - DOWNLOAD_PROXY=${DOWNLOAD_PROXY}
