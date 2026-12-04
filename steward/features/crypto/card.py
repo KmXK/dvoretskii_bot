@@ -24,11 +24,11 @@ def widget_state(snapshot: Snapshot, period: str, style: str) -> dict[str, str]:
         return b64encode(b"".join(pack(">dd", bar[left], bar[right])
                                   for bar in series.bars)).decode("ascii")
 
-    public = {"symbol": snapshot.symbol, "name": COINS[snapshot.symbol],
+    public = {"symbol": snapshot.symbol, "name": snapshot.display_name,
               "coins": list(COINS), "period": period, "style": style,
               "at": snapshot.at, "start": series.start, "step": series.step,
               "openClose": column_pair(0, 3)}
-    return {"public_data": json.dumps(public, separators=(",", ":")),
+    return {"public_data": json.dumps(public, ensure_ascii=False, separators=(",", ":")),
             "chat_data": column_pair(1, 2)}
 
 
@@ -43,11 +43,11 @@ def chart_widget_state(snapshot: Snapshot, period: str, style: str) -> dict[str,
         binary.extend(round(255 * (v - low) / (high - low)) if high > low else 128 for v in values)
         legend.append([symbol, round(100 * (values[-1] / values[0] - 1), 2)])
     encoded = b64encode(binary).decode("ascii")
-    public = {"symbol": snapshot.symbol, "name": COINS[snapshot.symbol],
-              "coins": list(COINS), "period": period, "style": style,
+    public = {"symbol": snapshot.symbol, "name": snapshot.display_name,
+              "quote": snapshot.quote, "coins": list(COINS), "period": period, "style": style,
               "start": series.start, "at": snapshot.at, "step": series.step, "n": len(series.bars),
               "lo": low, "hi": high, "lines": legend, "tail": encoded[1024:]}
-    return {"public_data": json.dumps(public, separators=(",", ":")), "chat_data": encoded[:1024]}
+    return {"public_data": json.dumps(public, ensure_ascii=False, separators=(",", ":")), "chat_data": encoded[:1024]}
 
 
 def legacy_widget_state(snapshot: Snapshot, period: str) -> dict[str, str]:
@@ -57,10 +57,10 @@ def legacy_widget_state(snapshot: Snapshot, period: str) -> dict[str, str]:
         return {"start": series.start, "step": series.step, "prices": series.prices,
                 "low": series.low, "high": series.high}
 
-    public = {"symbol": snapshot.symbol, "name": COINS[snapshot.symbol],
+    public = {"symbol": snapshot.symbol, "name": snapshot.display_name,
               "at": snapshot.at, "initial": period,
               "1d": window(snapshot.series["1d"]), "7d": window(snapshot.series["7d"])}
-    return {"public_data": json.dumps(public, separators=(",", ":")),
+    return {"public_data": json.dumps(public, ensure_ascii=False, separators=(",", ":")),
             "chat_data": json.dumps(window(snapshot.series["30d"]), separators=(",", ":"))}
 
 
@@ -78,8 +78,8 @@ def caption(snapshot: Snapshot, period: str, style: str = "line") -> str:
     change = (prices[-1] / prices[0] - 1) * 100
     legend = "".join(f"\n{symbol}  {(s.prices[-1] / s.prices[0] - 1) * 100:+.2f}%"
                      for symbol, s in snapshot.comparisons.items())
-    return (f"{COINS[snapshot.symbol]} · {snapshot.symbol}/USDT · {period_label(snapshot, period)} · {STYLES[style]}\n"
-            f"{price(prices[-1])} USDT ({change:+.2f}%) · Binance · {clock(snapshot.at)} UTC{legend}")
+    return (f"{snapshot.display_name} · {snapshot.symbol}/{snapshot.quote} · {period_label(snapshot, period)} · {STYLES[style]}\n"
+            f"{price(prices[-1])} {snapshot.quote} ({change:+.2f}%) · Binance · {clock(snapshot.at)} UTC{legend}")
 
 
 def render_photo(snapshot: Snapshot, period: str, style: str = "line") -> bytes:
@@ -98,7 +98,7 @@ def render_photo(snapshot: Snapshot, period: str, style: str = "line") -> bytes:
         draw.text((x, y), text, font=ImageFont.truetype(bold if strong else regular, size),
                   fill=color, anchor=anchor)
 
-    label(44, 42, f"{snapshot.symbol} / USDT", 25, gold, strong=True)
+    label(44, 42, f"{snapshot.symbol} / {snapshot.quote}", 25, gold, strong=True)
     label(836, 43, f"{STYLES[style]} · {period_label(snapshot, period)}", 22, muted, anchor="rt")
     label(44, 86, price(prices[-1]), 54, "white", strong=True)
     change = (prices[-1] / prices[0] - 1) * 100

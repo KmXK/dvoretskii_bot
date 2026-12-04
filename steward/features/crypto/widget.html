@@ -11,8 +11,6 @@ article { background:var(--card); padding:12px; border:1px solid var(--edge); bo
 .row,nav { display:flex; align-items:center; justify-content:space-between; gap:4px; }
 button { background:transparent; color:var(--muted); border:0; border-radius:8px; min-height:32px; padding:3px 6px; font:700 .85em system-ui; }
 button[aria-pressed=true], #pair { color:var(--gold); background:var(--active); }
-#options { display:grid; grid-template-columns:repeat(4,1fr); margin:4px 0; }
-#options[hidden],[hidden] { display:none; }
 #price { margin-top:8px; font-size:2em; font-weight:800; letter-spacing:-.05em; }
 #plot { display:block; width:100%; height:104px; touch-action:pan-y; }
 small,#legend,#ohlc,#status { font-size:.8em; color:var(--muted); }
@@ -29,8 +27,8 @@ nav button { flex:1; padding:2px; }
 .stats small { display:block; }
 </style>
 <article lang="ru">
-  <header class="row"><strong id="name"></strong><button id="pair" aria-label="Выбрать монету"></button></header>
-  <div id="options" hidden></div>
+  <header class="row"><strong id="name"></strong><div><button id="pair" aria-label="Поиск монеты"></button> / <button id="quote" aria-label="Валюта котировки"></button></div></header>
+
   <div id="price"></div><div class="row"><b id="delta"></b><small id="stamp"></small></div>
   <canvas id="plot" width="600" height="208" aria-label="График цен"></canvas>
   <div class="row"><small id="start"></small><small id="end"></small></div>
@@ -47,7 +45,7 @@ nav button { flex:1; padding:2px; }
 const W = window.TelegramWidget, el = id => document.getElementById(id);
 const plot = el('plot'), ctx = plot.getContext('2d');
 const colors = ['#968dff','#ecab45','#32b5c5','#db77b5','#6db471','#d57851','#629fe2'];
-let data, bars, overlays, points, active, menu, busy = false, dragging = false;
+let data, bars, overlays, points, active, busy = false, dragging = false;
 const price = v => v.toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:8});
 const pct = v => (v >= 0 ? '+' : '') + v.toFixed(2).replace('.',',') + '%';
 function stamp(t) {
@@ -60,25 +58,16 @@ function request(field, value) {
   el('status').textContent = 'Обновление…';
   W.request('chart:'+field+':'+value).then(a => {
     el('status').textContent = a.result === 'ok' ? '' : a.result;
-    if (a.result === 'ok' && field !== 'add' && field !== 'remove') picker(null);
   }).catch(() => { el('status').textContent = 'Не удалось обновить. Повторите выбор.'; })
     .finally(() => { busy = false; });
 }
-function picker(which) {
-  menu = which;
-  const box = el('options');
-  box.hidden = !menu;
-  box.innerHTML = '';
-  if (!menu) return;
-  for (const coin of data.coins) {
-    if (menu === 'compare' && coin === data.symbol) continue;
-    const on = menu === 'compare' ? data.lines.some(l => l[0] === coin) : data.symbol === coin;
-    const b = document.createElement('button');
-    b.textContent = (menu === 'compare' ? (on ? '− ' : '+ ') : '') + coin;
-    b.setAttribute('aria-pressed',String(on));
-    b.addEventListener('click', () => request(which === 'base' ? 'symbol' : (on ? 'remove' : 'add'),coin));
-    box.appendChild(b);
-  }
+function search(mode) {
+  const link = '__CRYPTO_SEARCH__';
+  if (!link) { el('status').textContent='Не удалось открыть поиск. Введите /crypto и тикер пары.'; return; }
+  const url = link + '_' + mode;
+  if (W.isForward || W.isPreview) return;
+  if (url.startsWith('https://t.me/')) W.openTelegramLink(url);
+  else W.openLink(url);
 }
 function draw(index) {
   active = index;
@@ -135,7 +124,7 @@ function load() {
     const center=candles?(t+end(i))/2:t;
     return [8+584*(center-data.start)/Math.max(1,data.at-data.start),v,t];
   });
-  el('name').textContent=data.name; el('pair').textContent=data.symbol+' / USDT ▾';
+  el('name').textContent=data.name; el('pair').textContent=data.symbol+' ▾'; el('quote').textContent=(data.quote || 'USDT')+' ▾';
   el('start').textContent=stamp(data.start); el('end').textContent=stamp(data.at);
   el('low').textContent=price(Math.min(...bars.map(b=>b[2])));
   el('high').textContent=price(Math.max(...bars.map(b=>b[1])));
@@ -144,11 +133,11 @@ function load() {
   const legend=[[data.symbol,(closes[closes.length-1]/base-1)*100],...data.lines];
   el('legend').innerHTML=overlays.length ? legend.map(([coin,ret],i)=>
     '<span><i style="background:'+colors[i]+'"></i>'+coin+' '+pct(ret)+'</span>').join('') : '';
-  picker(menu);
   draw(points.length-1);
 }
-el('pair').addEventListener('click',()=>picker(menu==='base'?null:'base'));
-el('compare').addEventListener('click',()=>picker(menu==='compare'?null:'compare'));
+el('pair').addEventListener('click',()=>search('symbol'));
+el('quote').addEventListener('click',()=>search('quote'));
+el('compare').addEventListener('click',()=>search('lines'));
 el('toggle').addEventListener('click',()=>request('style',data.style==='line'?'candles':'line'));
 el('refresh').addEventListener('click',()=>request('refresh','now'));
 document.querySelectorAll('[data-p]').forEach(b=>b.addEventListener('click',()=>b.dataset.p==='custom'?

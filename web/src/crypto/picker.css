@@ -1,0 +1,27 @@
+.crypto-picker { max-width:32rem; margin:0 auto; padding: max(1.25rem, env(safe-area-inset-top)) 1rem 2rem; color:var(--color-white,#fff); font-family:inherit; }
+.crypto-picker header,.crypto-summary,.crypto-input,.crypto-results button { display:flex; align-items:center; gap:.75rem; }
+.crypto-picker header,.crypto-summary { justify-content:space-between; }
+.crypto-picker header small,.crypto-summary,.crypto-name { color:var(--color-spotify-text); }
+.crypto-picker h1 { margin:.125rem 0 0; font:800 2rem/1.2 var(--font-display); letter-spacing:-.05em; }
+.crypto-picker button { cursor:pointer; font:inherit; }
+.crypto-picker button:disabled { opacity:.55; cursor:default; }
+.crypto-done,.crypto-more { padding:.55rem .85rem; border-radius:.75rem; background:var(--color-gold-soft); color:var(--color-white,#fff); }
+.crypto-tabs { display:flex; gap:.25rem; padding:.25rem; margin:1.55rem 0 .85rem; border-radius:1rem; background:var(--color-spotify-dark); }
+.crypto-tabs button { flex:1; padding:.65rem .25rem; border-radius:.75rem; color:var(--color-spotify-text); }
+.crypto-tabs [aria-pressed=true] { background:var(--color-spotify-gray); color:var(--color-white,#fff); font-weight:700; }
+.crypto-input { padding:.75rem; border:1px solid var(--color-spotify-light-gray); border-radius:.9rem; background:var(--color-spotify-gray); }
+.crypto-input:focus-within { outline:2px solid var(--color-indigo); outline-offset:1px; }
+.crypto-input input { min-width:0; flex:1; outline:none; background:transparent; color:inherit; font:inherit; }
+.crypto-input input::-webkit-search-cancel-button { display:none; }
+.crypto-summary { margin:1.1rem .2rem .5rem; font-size:.8rem; }
+.crypto-results { border-radius:1rem; overflow:hidden; background:var(--color-spotify-dark); }
+.crypto-results button { width:100%; min-height:3.1rem; padding:.7rem .85rem; text-align:left; border-bottom:1px solid var(--color-spotify-light-gray); }
+.crypto-results button:last-child { border-bottom:0; }
+.crypto-results [aria-pressed=true] { background:var(--color-indigo-soft); }
+.crypto-results button:focus-visible { outline:2px solid var(--color-indigo); outline-offset:-2px; }
+.crypto-symbol { font-weight:750; }
+.crypto-name { flex:1; overflow-wrap:anywhere; font-size:.85rem; }
+.crypto-more { width:100%; margin-top:.75rem; }
+.crypto-status,.crypto-error { font-size:.85rem; }
+.crypto-error { color:var(--color-white,#fff); background:var(--color-gold-soft); padding:.75rem; border-radius:.7rem; }
+.crypto-status:not(:empty) { margin:.5rem .2rem; }

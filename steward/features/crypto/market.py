@@ -50,6 +50,12 @@ class Snapshot:
     at: int
     series: dict[str, Series]
     comparisons: dict[str, Series] = field(default_factory=dict)
+    quote: str = "USDT"
+    name: str = ""
+
+    @property
+    def display_name(self) -> str:
+        return self.name or COINS.get(self.symbol, self.symbol)
 
 
 def parse_klines(symbol: str, rows: list, at: int) -> Snapshot:
@@ -128,7 +134,7 @@ def _midnight(value: str) -> int:
 
 
 @alru_cache(maxsize=128, ttl=300)
-async def fetch_window(symbol: str, start: int, end: int, interval: str, unit: int) -> Series:
+async def fetch_window(symbol: str, start: int, end: int, interval: str, unit: int, quote: str = "USDT") -> Series:
     """Fetch [start, end) using uniform exchange candles, including long histories."""
     count = (end - start + unit - 1) // unit
     stride = max(1, (count + 29) // 30)
@@ -137,11 +143,11 @@ async def fetch_window(symbol: str, start: int, end: int, interval: str, unit: i
     while offset < count:
         limit = min(1000, count - offset)
         rows = await _request_klines({
-            "symbol": symbol + "USDT", "interval": interval, "limit": limit,
+            "symbol": symbol + quote, "interval": interval, "limit": limit,
             "startTime": (start + offset * unit) * 1000, "endTime": end * 1000 - 1,
         })
         if not isinstance(rows, list) or len(rows) != limit:
-            raise MarketUnavailable(f"У Binance нет полной истории {symbol}/USDT за этот период.")
+            raise MarketUnavailable(f"У Binance нет полной истории {symbol}/{quote} за этот период.")
         for row in rows:
             try:
                 if row[0] != (start + offset * unit) * 1000:
@@ -151,7 +157,7 @@ async def fetch_window(symbol: str, start: int, end: int, interval: str, unit: i
                         0 < lo <= min(op, cl) <= max(op, cl) <= hi):
                     raise ValueError
             except (TypeError, ValueError, IndexError, KeyError) as error:
-                raise MarketUnavailable(f"В истории {symbol}/USDT есть пропуски.") from error
+                raise MarketUnavailable(f"В истории {symbol}/{quote} есть пропуски.") from error
             if offset % stride == 0:
                 bars.append((op, hi, lo, cl))
             else:
@@ -181,9 +187,9 @@ async def fetch_selected(choice: CryptoPreferences) -> Snapshot:
         end = at + 1
         interval = {1: "1h", 6: "6h", 24: "1d"}[stride]
     symbols = [choice.symbol, *choice.comparisons]
-    series = await asyncio.gather(*(fetch_window(s, start, end, interval, unit) for s in symbols))
+    series = await asyncio.gather(*(fetch_window(s, start, end, interval, unit, choice.quote) for s in symbols))
     return Snapshot(choice.symbol, max(start, end - 1), {choice.period: series[0]},
-                    dict(zip(symbols[1:], series[1:])))
+                    dict(zip(symbols[1:], series[1:])), choice.quote)
 
 
 def period_label(snapshot: Snapshot, period: str) -> str:
