@@ -1,207 +1,168 @@
 <style>
-:root {
-  --card: #1c1f28; --panel: #14161d; --edge: #343845; --text: #fff;
-  --muted: #a4acbb; --gold: #f2b85a; --gold-soft: #393125; --data: #968dff;
-  --up: #65d88d; --down: #fb91a4;
+:root { --card:#1c1f28; --panel:#14161d; --edge:#343845; --text:#fff; --muted:#a4acbb;
+  --gold:#f2b85a; --active:#393125; --up:#65d88d; --down:#fb91a4; }
+@media (prefers-color-scheme:light) {
+  :root { --card:#ebebe7; --panel:#fff; --edge:#d4d4cf; --text:#16181a; --muted:#5f6360;
+    --gold:#81500a; --active:#f3e5cd; --up:#147339; --down:#ae3452; }
 }
-@media (prefers-color-scheme: light) {
-  :root { --card: #ebebe7; --panel: #fff; --edge: #d4d4cf; --text: #16181a;
-    --muted: #5f6360; --gold: #81500a; --gold-soft: #f3e5cd; --data: #665ad8;
-    --up: #147339; --down: #ae3452; }
-}
-* { box-sizing: border-box; }
-body { margin: 0; padding: 0; font: 14px system-ui, sans-serif; color: var(--text); }
-article { background: var(--card); border: 1px solid var(--edge); border-radius: 16px; padding: 14px; }
-header, .row, nav { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-h2 { font-size: 1em; margin: 0; letter-spacing: -.025em; }
-#pair { flex: 0 0 auto; color: var(--gold); border-radius: 8px; background: var(--gold-soft); padding: 4px 7px; font-size: .79em; font-weight: 700; }
-#price { margin-top: 12px; font-size: 2em; font-weight: 800; letter-spacing: -.05em; }
-#delta { font-weight: 700; }
-small, .muted { color: var(--muted); font-size: .8em; }
-.numbers { font-variant-numeric: tabular-nums; }
-#plot { display: block; width: 100%; height: 98px; margin-top: 9px; touch-action: pan-y; cursor: crosshair; }
-nav { margin: 10px 0; background: var(--panel); padding: 3px; border-radius: 10px; gap: 2px; }
-button { flex: 1; background: transparent; color: var(--muted); border: 0; border-radius: 8px;
-  min-height: 34px; font: 700 .88em system-ui, sans-serif; padding: 3px; }
-button[aria-pressed="true"] { color: var(--gold); background: var(--gold-soft); }
-.stats { display: flex; gap: 12px; border-top: 1px solid var(--edge); padding-top: 8px; }
-.stats div { flex: 1; }
-.stats small { display: block; margin-bottom: 2px; }
-[hidden] { display: none; }
-#coins { margin-top: 6px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; }
-#coins[hidden] { display: none; }
-#coins button { font-size: .79em; }
-#ohlc { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 6px; font-size: .8em; margin: 6px 0; }
-#ohlc[hidden] { display: none; }
-#status { color: var(--muted); font-size: .83em; }
-#controls { display: flex; gap: 4px; }
-#controls nav { flex: 1; margin: 0; }
-#refresh { min-width: 36px; flex: 0 0 auto; color: var(--gold); padding: 4px 8px; }
-.stats { margin-top: 8px; }
+* { box-sizing:border-box; }
+body { margin:0; padding:0; font:14px system-ui,sans-serif; color:var(--text); }
+article { background:var(--card); padding:12px; border:1px solid var(--edge); border-radius:16px; font-variant-numeric:tabular-nums; }
+.row,nav { display:flex; align-items:center; justify-content:space-between; gap:4px; }
+button { background:transparent; color:var(--muted); border:0; border-radius:8px; min-height:32px; padding:3px 6px; font:700 .85em system-ui; }
+button[aria-pressed=true], #pair { color:var(--gold); background:var(--active); }
+#options { display:grid; grid-template-columns:repeat(4,1fr); margin:4px 0; }
+#options[hidden],[hidden] { display:none; }
+#price { margin-top:8px; font-size:2em; font-weight:800; letter-spacing:-.05em; }
+#plot { display:block; width:100%; height:104px; touch-action:pan-y; }
+small,#legend,#ohlc,#status { font-size:.8em; color:var(--muted); }
+#legend { display:flex; flex-wrap:wrap; gap:3px 9px; }
+#legend span { white-space:nowrap; }
+#legend i { display:inline-block; width:8px; height:3px; margin-right:3px; vertical-align:middle; }
+nav { background:var(--panel); margin:7px 0 2px; padding:2px; border-radius:10px; }
+nav button { flex:1; padding:2px; }
+#toggle i { display:inline-block; width:23px; height:13px; vertical-align:middle; border-radius:7px; background:var(--muted); padding:2px; margin-right:4px; }
+#toggle i::before { content:''; display:block; background:var(--panel); width:9px; height:9px; border-radius:50%; }
+#toggle[aria-checked=true] i { background:var(--gold); }
+#toggle[aria-checked=true] i::before { transform:translateX(10px); }
+.stats { margin-top:4px; border-top:1px solid var(--edge); padding-top:5px; }
+.stats small { display:block; }
 </style>
-<article lang="ru" class="numbers">
-  <header><h2 id="name"></h2><button id="pair" aria-label="Выбрать монету" aria-expanded="false"></button></header>
-  <div id="coins" hidden></div>
-  <div id="price"></div>
-  <div class="row"><span id="delta"></span><small id="stamp"></small></div>
-  <svg id="plot" viewBox="0 0 300 100" preserveAspectRatio="none" aria-label="График цены">
-    <defs><linearGradient id="wash" x1="0" x2="0" y1="0" y2="1">
-      <stop offset="0%" stop-color="var(--data)" stop-opacity=".38"/>
-      <stop offset="100%" stop-color="var(--data)" stop-opacity=".02"/>
-    </linearGradient></defs>
-    <path d="M4 10H296 M4 50H296 M4 90H296" fill="none" stroke="var(--edge)"/>
-    <path id="area" fill="url(#wash)"/>
-    <polyline id="line" fill="none" stroke="var(--data)" stroke-width="2.6" stroke-linejoin="round"/>
-    <g id="candles"><path id="upWick" stroke="var(--up)"/><path id="downWick" stroke="var(--down)"/>
-      <path id="upBody" stroke="var(--up)"/><path id="downBody" stroke="var(--down)"/></g>
-    <line id="guide" y1="4" y2="97" stroke="var(--muted)" stroke-dasharray="3 4"/>
-    <circle id="point" r="3.8" fill="var(--gold)" stroke="var(--card)" stroke-width="1.5"/>
-  </svg>
-  <div class="row muted"><span id="start"></span><span id="end"></span></div>
-  <div id="ohlc" hidden><span>Откр. <b id="open"></b></span><span>Макс. <b id="barHigh"></b></span>
-    <span>Мин. <b id="barLow"></b></span><span>Закр. <b id="close"></b></span></div>
-  <nav aria-label="Период графика"><button data-period="1d">24 часа</button>
-    <button data-period="7d">7 дней</button><button data-period="30d">30 дней</button></nav>
-  <div id="controls"><nav aria-label="Вид графика"><button data-style="line">Линия</button>
-    <button data-style="candles">Свечи</button></nav>
+<article lang="ru">
+  <header class="row"><strong id="name"></strong><button id="pair" aria-label="Выбрать монету"></button></header>
+  <div id="options" hidden></div>
+  <div id="price"></div><div class="row"><b id="delta"></b><small id="stamp"></small></div>
+  <canvas id="plot" width="600" height="208" aria-label="График цен"></canvas>
+  <div class="row"><small id="start"></small><small id="end"></small></div>
+  <div id="ohlc"></div><div id="legend" aria-label="Изменение за период"></div>
+  <nav aria-label="Период"><button data-p="1d">24 ч</button><button data-p="7d">7 д</button>
+    <button data-p="30d">30 д</button><button data-p="1y">1 г</button><button data-p="custom">Свои даты</button></nav>
+  <div class="row"><button id="compare">± Линии</button>
+    <button id="toggle" role="switch" aria-checked="false"><i></i>Свечи</button>
     <button id="refresh" aria-label="Обновить котировки">↻</button></div>
   <div id="status" role="status"></div>
-  <div class="stats"><div><small>Минимум</small><b id="low"></b></div>
-    <div><small>Максимум</small><b id="high"></b></div></div>
+  <div class="stats row"><div><small>Минимум</small><b id="low"></b></div><div><small>Максимум</small><b id="high"></b></div></div>
 </article>
 <script>
-const widget = window.TelegramWidget;
-const el = id => document.getElementById(id);
-const coins = el('coins');
-let busy = false;
-const plot = el('plot');
-let data, bars, points, dragging = false;
-
-function price(value) {
-  return value.toLocaleString('ru-RU', {
-    minimumFractionDigits: 2, maximumFractionDigits: 8
-  });
-}
-function stamp(seconds) {
-  const iso = new Date(seconds * 1000).toISOString();
-  return iso.slice(8, 10) + '.' + iso.slice(5, 7) + ' ' + iso.slice(11, 16);
-}
-function inspect(index) {
-  const {x, y, time, value} = points[index];
-  const change = (value / bars[0][0] - 1) * 100;
-  el('price').textContent = price(value);
-  el('delta').textContent = (change >= 0 ? '+' : '') + change.toFixed(2).replace('.', ',') + '%';
-  el('delta').style.color = change >= 0 ? 'var(--up)' : 'var(--down)';
-  el('stamp').textContent = stamp(time) + ' UTC';
-  el('point').setAttribute('cx', x);
-  el('point').setAttribute('cy', y);
-  el('guide').setAttribute('x1', x);
-  el('guide').setAttribute('x2', x);
-  if (data.style === 'candles') {
-    ['open', 'barHigh', 'barLow', 'close'].forEach((id, i) => {
-      el(id).textContent = price(bars[index][i]);
-    });
-  }
-}
-function unpack(encoded) {
-  const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
-  const view = new DataView(bytes.buffer);
-  return Array.from({length: bytes.length / 8}, (_, i) => view.getFloat64(i * 8));
-}
-function load() {
-  data = JSON.parse(widget.publicData);
-  const ends = unpack(data.openClose), range = unpack(widget.chatData);
-  bars = [];
-  for (let i = 0; i < ends.length; i += 2) {
-    bars.push([ends[i], range[i], range[i + 1], ends[i + 1]]);
-  }
-  const low = Math.min(...bars.map(b => b[2])), high = Math.max(...bars.map(b => b[1]));
-  const y = v => high === low ? 50 : 90 - 80 * (v - low) / (high - low);
-  const candles = data.style === 'candles';
-  el('ohlc').hidden = !candles;
-  const paths = {upWick: '', downWick: '', upBody: '', downBody: ''};
-  const width = 292 / bars.length;
-  points = [];
-  if (candles) {
-    bars.forEach(([open, high, low, close], i) => {
-      const x = 4 + width * (i + .5);
-      const side = close >= open ? 'up' : 'down';
-      paths[side + 'Wick'] += 'M' + x + ' ' + y(high) + 'V' + y(low);
-      const top = Math.min(y(open), y(close));
-      paths[side + 'Body'] += 'M' + x + ' ' + top + 'V' + Math.max(top + 1, y(open), y(close));
-      points.push({x, y: y(close), time: Math.min(data.at, data.start + (i + 1) * data.step), value: close});
-    });
-  } else {
-    points = [bars[0][0], ...bars.map(b => b[3])].map((value, i) => {
-      const time = Math.min(data.at, data.start + i * data.step);
-      return {time, value, x: 4 + 292 * (time - data.start) / (data.at - data.start), y: y(value)};
-    });
-  }
-  for (const [id, path] of Object.entries(paths)) el(id).setAttribute('d', path);
-  for (const id of ['upBody', 'downBody']) el(id).setAttribute('stroke-width', width * .62);
-  const line = candles ? '' : points.map(p => p.x.toFixed(2) + ',' + p.y.toFixed(2)).join(' ');
-  el('line').setAttribute('points', line);
-  el('area').setAttribute('d', candles ? '' : 'M' + line + ' L296 98 H4 Z');
-  el('start').textContent = stamp(data.start);
-  el('end').textContent = stamp(data.at);
-  el('low').textContent = price(low);
-  el('high').textContent = price(high);
-  el('name').textContent = data.name;
-  el('pair').textContent = data.symbol + ' / USDT ▾';
-  if (!coins.children.length) {
-    for (const symbol of data.coins) {
-      const button = document.createElement('button');
-      button.textContent = symbol;
-      button.dataset.symbol = symbol;
-      button.addEventListener('click', () => request('symbol', symbol));
-      coins.appendChild(button);
-    }
-  }
-  for (const field of ['period', 'style', 'symbol']) {
-    document.querySelectorAll('[data-' + field + ']').forEach(b =>
-      b.setAttribute('aria-pressed', String(b.dataset[field] === data[field])));
-  }
-  inspect(points.length - 1);
-}
-function setPicker(open) {
-  coins.hidden = !open;
-  el('pair').setAttribute('aria-expanded', String(open));
+const W = window.TelegramWidget, el = id => document.getElementById(id);
+const plot = el('plot'), ctx = plot.getContext('2d');
+const colors = ['#968dff','#ecab45','#32b5c5','#db77b5','#6db471','#d57851','#629fe2'];
+let data, bars, overlays, points, active, menu, busy = false, dragging = false;
+const price = v => v.toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:8});
+const pct = v => (v >= 0 ? '+' : '') + v.toFixed(2).replace('.',',') + '%';
+function stamp(t) {
+  const s = new Date(t*1000).toISOString();
+  return s.slice(8,10)+'.'+s.slice(5,7)+'.'+s.slice(2,4)+' '+s.slice(11,16);
 }
 function request(field, value) {
   if (busy) return;
   busy = true;
   el('status').textContent = 'Обновление…';
-  widget.request('crypto:' + field + ':' + value).then(answer => {
-    el('status').textContent = answer.result === 'ok' ? '' : answer.result;
-    if (answer.result === 'ok') setPicker(false);
+  W.request('chart:'+field+':'+value).then(a => {
+    el('status').textContent = a.result === 'ok' ? '' : a.result;
+    if (a.result === 'ok' && field !== 'add' && field !== 'remove') picker(null);
   }).catch(() => { el('status').textContent = 'Не удалось обновить. Повторите выбор.'; })
     .finally(() => { busy = false; });
 }
-el('pair').addEventListener('click', () => setPicker(coins.hidden));
-for (const field of ['period', 'style']) {
-  document.querySelectorAll('[data-' + field + ']').forEach(b =>
-    b.addEventListener('click', () => request(field, b.dataset[field])));
+function picker(which) {
+  menu = which;
+  const box = el('options');
+  box.hidden = !menu;
+  box.innerHTML = '';
+  if (!menu) return;
+  for (const coin of data.coins) {
+    if (menu === 'compare' && coin === data.symbol) continue;
+    const on = menu === 'compare' ? data.lines.some(l => l[0] === coin) : data.symbol === coin;
+    const b = document.createElement('button');
+    b.textContent = (menu === 'compare' ? (on ? '− ' : '+ ') : '') + coin;
+    b.setAttribute('aria-pressed',String(on));
+    b.addEventListener('click', () => request(which === 'base' ? 'symbol' : (on ? 'remove' : 'add'),coin));
+    box.appendChild(b);
+  }
 }
-el('refresh').addEventListener('click', () => request('refresh', 'now'));
-function pick(event) {
-  const bounds = plot.getBoundingClientRect();
-  const x = (event.clientX - bounds.left) * 300 / bounds.width;
-  let nearest = 0;
-  points.forEach((p, i) => {
-    if (Math.abs(p.x - x) < Math.abs(points[nearest].x - x)) nearest = i;
+function draw(index) {
+  active = index;
+  const theme = getComputedStyle(el('price'));
+  const ink = key => theme.getPropertyValue('--'+key).trim();
+  const y = v => data.lo === data.hi ? 100 : 188-168*(v-data.lo)/(data.hi-data.lo);
+  const x = t => 8+584*(t-data.start)/Math.max(1,data.at-data.start);
+  const boundary = i => x(Math.min(data.at,data.start+i*data.step));
+  const candles = data.style === 'candles';
+  function stroke(coords, color, width) {
+    ctx.beginPath();
+    coords.forEach(([px,py],i) => i ? ctx.lineTo(px,py) : ctx.moveTo(px,py));
+    ctx.strokeStyle=color; ctx.lineWidth=width; ctx.stroke();
+  }
+  ctx.clearRect(0,0,600,208);
+  for (const h of [20,104,188]) stroke([[8,h],[592,h]],ink('edge'),1);
+  if (overlays.length) {
+    const zero=y(bars[0][0]);
+    stroke([[8,zero],[592,zero]],ink('muted'),1);
+    ctx.font='18px system-ui'; ctx.fillStyle=ink('muted'); ctx.fillText('0%',9,zero-3);
+  }
+  if (candles) {
+    bars.forEach(([o,h,l,c],i) => {
+      const px=points[i][0], w=Math.max(2,(boundary(i+1)-boundary(i))*.62);
+      const color=ink(c>=o?'up':'down');
+      stroke([[px,y(h)],[px,y(l)]],color,2);
+      ctx.fillStyle=color; ctx.fillRect(px-w/2,Math.min(y(o),y(c)),w,Math.max(2,Math.abs(y(o)-y(c))));
+    });
+  } else {
+    stroke(points.map(([px,v]) => [px,y(v)]),colors[0],4);
+  }
+  overlays.forEach((line,i) => stroke(line.map((q,j) => [boundary(j),188-168*q/255]),colors[i+1],3));
+  const [px,v,t]=points[index];
+  stroke([[px,5],[px,200]],ink('muted'),1);
+  ctx.beginPath(); ctx.arc(px,y(v),4,0,Math.PI*2); ctx.fillStyle=ink('gold'); ctx.fill();
+  const change=(v/bars[0][0]-1)*100;
+  el('price').textContent=price(v);
+  el('delta').textContent=pct(change);
+  el('delta').style.color=change>=0?'var(--up)':'var(--down)';
+  el('stamp').textContent=stamp(t)+' UTC';
+  el('ohlc').textContent=candles ? bars[index].map((n,i)=>['Откр.','Макс.','Мин.','Закр.'][i]+' '+price(n)).join(' · ') : '';
+}
+function load() {
+  data=JSON.parse(W.publicData);
+  const bytes=Uint8Array.from(atob(W.chatData+data.tail), c=>c.charCodeAt(0));
+  const view=new DataView(bytes.buffer);
+  bars=Array.from({length:data.n},(_,i)=>[0,1,2,3].map(j=>view.getFloat64(32*i+8*j)));
+  overlays=data.lines.map((_,i)=>Array.from(bytes.slice(32*data.n+i*(data.n+1),32*data.n+(i+1)*(data.n+1))));
+  const candles=data.style==='candles';
+  const base=bars[0][0], closes=bars.map(b=>b[3]);
+  const end=i=>Math.min(data.at,data.start+i*data.step);
+  points=(candles ? closes : [base,...closes]).map((v,i)=>{
+    const t=end(candles?i+1:i);
+    const center=candles?(t+end(i))/2:t;
+    return [8+584*(center-data.start)/Math.max(1,data.at-data.start),v,t];
   });
-  inspect(nearest);
+  el('name').textContent=data.name; el('pair').textContent=data.symbol+' / USDT ▾';
+  el('start').textContent=stamp(data.start); el('end').textContent=stamp(data.at);
+  el('low').textContent=price(Math.min(...bars.map(b=>b[2])));
+  el('high').textContent=price(Math.max(...bars.map(b=>b[1])));
+  el('toggle').setAttribute('aria-checked',String(candles));
+  document.querySelectorAll('[data-p]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.p===data.period)));
+  const legend=[[data.symbol,(closes[closes.length-1]/base-1)*100],...data.lines];
+  el('legend').innerHTML=overlays.length ? legend.map(([coin,ret],i)=>
+    '<span><i style="background:'+colors[i]+'"></i>'+coin+' '+pct(ret)+'</span>').join('') : '';
+  picker(menu);
+  draw(points.length-1);
 }
-plot.addEventListener('pointerdown', event => {
-  dragging = true;
-  plot.setPointerCapture(event.pointerId);
-  pick(event);
-});
-plot.addEventListener('pointermove', event => { if (dragging) pick(event); });
-plot.addEventListener('pointerup', () => { dragging = false; });
-plot.addEventListener('pointercancel', () => { dragging = false; inspect(points.length - 1); });
-widget.onEvent('publicDataChanged', load);
-widget.onEvent('chatDataChanged', load);
-load();
-widget.ready();
+el('pair').addEventListener('click',()=>picker(menu==='base'?null:'base'));
+el('compare').addEventListener('click',()=>picker(menu==='compare'?null:'compare'));
+el('toggle').addEventListener('click',()=>request('style',data.style==='line'?'candles':'line'));
+el('refresh').addEventListener('click',()=>request('refresh','now'));
+document.querySelectorAll('[data-p]').forEach(b=>b.addEventListener('click',()=>b.dataset.p==='custom'?
+  request('dates','ask'):request('period',b.dataset.p)));
+function pick(e) {
+  const rect=plot.getBoundingClientRect(), x=600*(e.clientX-rect.left)/rect.width;
+  let idx=0;
+  points.forEach(([px],i)=>{if(Math.abs(px-x)<Math.abs(points[idx][0]-x)) idx=i;});
+  if (idx!==active) draw(idx);
+}
+plot.addEventListener('pointerdown',e=>{dragging=true; plot.setPointerCapture(e.pointerId); pick(e);});
+plot.addEventListener('pointermove',e=>{if(dragging) pick(e);});
+plot.addEventListener('pointerup',()=>{dragging=false;});
+plot.addEventListener('pointercancel',()=>{dragging=false; draw(points.length-1);});
+W.onEvent('themeChanged',()=>draw(active)); W.onEvent('chatDataChanged',load); W.onEvent('publicDataChanged',load);
+load(); W.ready();
 </script>

@@ -252,3 +252,141 @@ async def test_widget_rejects_bad_choice_disabled_feature_and_outage(monkeypatch
     await feature.widget_update(widget_query("crypto:symbol:ETH"), context)
     assert "Binance" in context.bot.do_api_request.call_args.kwargs["api_kwargs"]["data"]
     assert chat.crypto == CryptoPreferences()
+
+
+def test_full_comparison_payload():
+    from steward.features.crypto.card import chart_widget_state
+    from steward.features.crypto.market import COINS, Snapshot, comparison_scale
+
+    base = parse_klines("BTC", candles(), NOW)
+    alt = candles()
+    for row in alt:
+        row[1:] = [v / 1000 for v in row[1:]]
+    other = parse_klines("ETH", alt, NOW)
+    combined = Snapshot("BTC", NOW, base.series, {k: other.series["30d"] for k in COINS if k != "BTC"})
+    state = chart_widget_state(combined, "30d", "candles")
+    assert max(len(v.encode()) for v in state.values()) <= 1024
+    meta = json.loads(state["public_data"])
+    assert len(meta["lines"]) == 6 and meta["n"] == 30
+    wire = b64decode(state["chat_data"] + meta["tail"])
+    assert len(wire) == 30 * 32 + 6 * 31
+    _, _, lines = comparison_scale(combined, "30d")
+    assert lines["ETH"] == pytest.approx(base.series["30d"].prices)
+    assert "DOGE" in caption(combined, "30d")
+    assert render_photo(combined, "30d", "candles").startswith(b"\x89PNG")
+
+
+async def test_custom_range_paginates_and_preserves_partial_last_bar(monkeypatch):
+    from steward.features.crypto import market
+
+    requests = []
+    start = market._midnight("2020-01-01")
+    end = start + 1012 * 86400
+    async def request(params):
+        requests.append(params)
+        assert params["endTime"] == end * 1000 - 1
+        return [[params["startTime"] + i * 86400000, 2, 4, 1, 3] for i in range(params["limit"])]
+    monkeypatch.setattr(market, "_request_klines", request)
+    series = await market.fetch_window("XRP", start, end, "1d", 86400)
+    assert [r["limit"] for r in requests] == [1000, 12]
+    assert requests[1]["startTime"] == (start + 1000 * 86400) * 1000
+    assert len(series.bars) == 30 and series.bars[-1] == (2, 4, 1, 3)
+    assert series.step == 34 * 86400
+
+
+@pytest.mark.parametrize("a,b", [("31.02.2025", "01.03.2025"), ("2025-03-31", "2025-03-01"),
+                                 ("2025-01-01", "9999-12-31")])
+def test_bad_dates(a, b):
+    with pytest.raises(ValueError):
+        crypto.date_range(a, b)
+
+
+async def test_range_input_targets_original_and_survives_reload(tmp_path, monkeypatch):
+    from steward.features.crypto.market import Snapshot
+    from tests.conftest import make_text_context
+
+    repo = Repository(JsonFileStorage(str(tmp_path / "settings.json")))
+    await repo.migrate()
+    feature = crypto.CryptoFeature()
+    feature.repository = repo
+    context = MagicMock()
+    context.bot.do_api_request = AsyncMock()
+    context.bot.send_message = AsyncMock(return_value=MagicMock(message_id=455))
+    snapshot = parse_klines("BTC", candles(), NOW)
+    async def fetch(choice):
+        return Snapshot(choice.symbol, NOW, {choice.period: snapshot.series["7d"]},
+                        {s: snapshot.series["7d"] for s in choice.comparisons})
+    monkeypatch.setattr(crypto, "fetch_selected", fetch)
+    await feature.widget_update(widget_query("chart:add:ETH"), context)
+    await feature.widget_update(widget_query("chart:add:SOL"), context)
+    await feature.widget_update(widget_query("chart:dates:ask"), context)
+    assert context.bot.send_message.call_args.kwargs["reply_parameters"].message_id == 9
+    for user in [21, 17]:
+        ctx = make_text_context("01.03.2025 31.03.2025", repo=repo, chat_id=17, user_id=user)
+        ctx.bot = context.bot
+        ctx.message.reply_to_message = MagicMock(message_id=455)
+        assert await feature.chat(ctx) == (user == 17)
+    assert ctx.bot.do_api_request.call_args.kwargs["api_kwargs"]["message_id"] == 9
+    loaded = Repository(JsonFileStorage(str(tmp_path / "settings.json")))
+    await loaded.migrate()
+    prefs = loaded.chat_settings_for(17).crypto
+    assert prefs.comparisons == ["ETH", "SOL"]
+    assert (prefs.period, prefs.date_from, prefs.date_to) == ("custom", "2025-03-01", "2025-03-31")
+    cmd = make_context("crypto", "range 2025-02-01 2025-02-28", repo=loaded, chat_id=17)
+    cmd.message.chat.type = "private"
+    assert await feature.chat(cmd)
+    assert loaded.chat_settings_for(17).crypto.date_to == "2025-02-28"
+
+
+async def test_comparison_group_add_remove_and_missing_history(monkeypatch):
+    from steward.features.crypto.market import Snapshot
+
+    repo = make_repository()
+    ctx = MagicMock(repository=repo, toast=AsyncMock())
+    ctx.callback_query.message.chat.id = -100
+    ctx.callback_query.edit_message_media = AsyncMock()
+    feature = crypto.CryptoFeature()
+    snapshot = parse_klines("BTC", candles(), NOW)
+    async def fetch(choice):
+        if "SOL" in choice.comparisons:
+            raise MarketUnavailable("Нет данных")
+        return Snapshot(choice.symbol, NOW, snapshot.series,
+                        {s: snapshot.series[choice.period] for s in choice.comparisons})
+    monkeypatch.setattr(crypto, "fetch_selected", fetch)
+    monkeypatch.setattr(crypto, "fetch_snapshot", AsyncMock(return_value=snapshot))
+    await feature.pick(ctx, "add", "ETH")
+    await feature.pick(ctx, "add", "ETH")
+    await feature.pick(ctx, "add", "SOL")
+    assert repo.chat_settings_for(-100).crypto.comparisons == ["ETH"]
+    ctx.toast.assert_awaited_with("Нет данных", alert=True)
+    await feature.pick(ctx, "remove", "ETH")
+    assert repo.chat_settings_for(-100).crypto.comparisons == []
+
+
+async def test_group_date_prompt_retries_and_edits_photo(monkeypatch, snapshot):
+    from steward.features.crypto.market import Snapshot
+    from tests.conftest import make_text_context
+
+    feature = crypto.CryptoFeature()
+    repo = feature.repository = make_repository()
+    ctx = MagicMock(user_id=25, repository=repo, toast=AsyncMock())
+    ctx.callback_query.message.chat.id = -100
+    ctx.callback_query.message.message_id = 83
+    ctx.callback_query.message.is_topic_message = True
+    ctx.callback_query.message.message_thread_id = 6
+    ctx.bot.send_message = AsyncMock(side_effect=[MagicMock(message_id=91), MagicMock(message_id=92)])
+    ctx.bot.edit_message_media = AsyncMock()
+    await feature.pick(ctx, "dates", "ask")
+    assert ctx.bot.send_message.call_args.kwargs["message_thread_id"] == 6
+
+    monkeypatch.setattr(crypto, "fetch_selected", AsyncMock(return_value=Snapshot(
+        "BTC", snapshot.at, {"custom": snapshot.series["7d"]})))
+    for prompt_id, text in [(91, "31.03.2025 30.03.2025"), (92, "31.03.2025 31.03.2025")]:
+        reply = make_text_context(text, repo=repo, chat_id=-100, user_id=25)
+        reply.bot = ctx.bot
+        reply.message.reply_to_message = MagicMock(message_id=prompt_id)
+        assert await feature.chat(reply)
+    assert ctx.bot.send_message.await_count == 2
+    params = ctx.bot.edit_message_media.call_args.kwargs
+    assert (params["chat_id"], params["message_id"]) == (-100, 83)
+    assert repo.chat_settings_for(-100).crypto.date_to == "2025-03-31"

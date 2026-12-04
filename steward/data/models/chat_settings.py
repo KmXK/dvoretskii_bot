@@ -6,6 +6,9 @@ class CryptoPreferences:
     symbol: str = "BTC"
     period: str = "1d"
     style: str = "line"
+    comparisons: list[str] = field(default_factory=list)
+    date_from: str = ""
+    date_to: str = ""
 
 
 @dataclass
