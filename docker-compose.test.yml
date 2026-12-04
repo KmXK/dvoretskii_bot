@@ -10,7 +10,6 @@ services:
         REQUIREMENTS: requirements-test.txt
     command: ["python", "-m", "pytest", "tests/", "-v", "--tb=short"]
     volumes:
-      - ./db.json:/app/db.json
       - ./data:/app/data:ro
     environment:
       - TELEGRAM_BOT_TOKEN=1234567890:AAFabcdefghijklmnopqrstuvwxyz12345

@@ -45,6 +45,7 @@ from steward.data.models.bill_v2 import (
     PaymentStatus,
     TxSource,
 )
+from steward.data.split_storage import database_directory
 from steward.helpers import google_drive as gd
 
 logger = logging.getLogger(__name__)
@@ -794,7 +795,8 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--db", default="db.json", help="path to db.json (default: db.json)")
+    default_db = database_directory() / "db.json"
+    p.add_argument("--db", default=default_db, help="path to the active db.json")
     p.add_argument("--apply", action="store_true", help="actually write (default is dry-run)")
     p.add_argument(
         "--force", action="store_true",

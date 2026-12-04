@@ -13,6 +13,10 @@ data
 .env.*
 gkeys.json
 db.json
+db2.json
+db.json.pending
+db2.json.pending
+db.json.tmp
 state
 backups
 db.json.bak.*
