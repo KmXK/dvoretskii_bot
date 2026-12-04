@@ -8,6 +8,8 @@ import AuthGate from './layouts/AuthGate'
 import AppLayout from './layouts/AppLayout'
 import HomePage from './pages/HomePage'
 import Loader from './components/Loader'
+import CryptoSearch from './crypto/CryptoSearch'
+import { cryptoTarget } from './crypto/startParam'
 import WatchApproveGate from './watch/WatchApproveGate'
 import BillsDeepLinkGate from './pages/BillsDeepLinkGate'
 
@@ -40,12 +42,14 @@ function PageFallback() {
 }
 
 export default function App() {
+  const chart = cryptoTarget()
   return (
     <ThemeProvider>
     <AuthProvider>
       <ToastProvider>
         <BrowserRouter>
           <AuthGate>
+            {chart ? <CryptoSearch target={chart} /> : <>
             <WatchApproveGate />
             <BillsDeepLinkGate />
             <AppLayout>
@@ -78,6 +82,7 @@ export default function App() {
                 </Suspense>
               </AnimatePresence>
             </AppLayout>
+            </>}
           </AuthGate>
         </BrowserRouter>
       </ToastProvider>

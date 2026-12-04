@@ -44,6 +44,16 @@ def split_database(data: dict) -> tuple[dict, dict]:
         else:
             primary["delayed_actions"].append(action)
 
+    primary["chat_settings"] = []
+    cards_by_chat = {}
+    for chat in data["chat_settings"]:
+        settings = chat.copy()
+        cards = settings.pop("crypto_cards", {})
+        if cards:
+            cards_by_chat[str(settings["chat_id"])] = cards
+        primary["chat_settings"].append(settings)
+    system["crypto_cards"] = cards_by_chat
+
     primary["channel_subscriptions"] = []
     cursors = {}
     for subscription in data["channel_subscriptions"]:
@@ -64,6 +74,14 @@ def join_database(primary: dict, system: dict) -> dict:
     for entry in system["delayed_actions"]:
         actions.insert(entry["index"], entry["action"])
     data["delayed_actions"] = actions
+
+    # Earlier split files can still carry card references inside chat_settings.
+    if "crypto_cards" in system:
+        cards_by_chat = system["crypto_cards"]
+        data["chat_settings"] = [
+            {**chat, "crypto_cards": cards_by_chat.get(str(chat["chat_id"]), {})}
+            for chat in data["chat_settings"]
+        ]
 
     cursors = system["subscription_last_post_ids"]
     data["channel_subscriptions"] = [
