@@ -120,6 +120,14 @@ class SplitJsonStorage(Storage):
             self.pending_system.unlink(missing_ok=True)
             self.temp.unlink(missing_ok=True)
 
+    async def export_files(self) -> dict[str, bytes]:
+        return await asyncio.to_thread(self._export_files)
+
+    def _export_files(self) -> dict[str, bytes]:
+        with self._lock:
+            self._recover()
+            return {path.name: path.read_bytes() for path in (self.primary, self.system)}
+
     async def read_dict(self):
         return await asyncio.to_thread(self._read)
 

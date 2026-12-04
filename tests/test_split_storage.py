@@ -126,3 +126,41 @@ async def test_empty_database_and_corrupt_sidecar(tmp_path):
         await Repository(SplitJsonStorage(directory)).migrate()
     assert storage.primary.read_bytes() == primary
     assert storage.system.read_text() == "{"
+
+
+async def test_db_command_exports_restorable_pair(tmp_path):
+    from unittest.mock import AsyncMock, MagicMock
+
+    from steward.features.db import DbFeature
+    from steward.framework import FeatureContext
+
+    directory = tmp_path / "restored"
+    directory.mkdir()
+    storage = SplitJsonStorage(tmp_path)
+    data = legacy_database()
+    await storage.write_dict(data)
+
+    update = MagicMock()
+    update.message.chat.id = 123
+    ctx = FeatureContext(update, MagicMock(), Repository(storage), AsyncMock(), MagicMock(), MagicMock())
+    ctx.reply = AsyncMock()
+    feature = DbFeature()
+    assert await feature.send_db(ctx) is False
+    ctx.bot.send_media_group.assert_not_awaited()
+
+    update.message.chat.id = feature.TARGET_CHAT_ID
+    await feature.send_db(ctx)
+    ctx.bot.send_media_group.assert_awaited_once()
+    request = ctx.bot.send_media_group.await_args.kwargs
+    assert request["chat_id"] == feature.TARGET_CHAT_ID
+    documents = [item.media for item in request["media"]]
+    assert [doc.filename for doc in documents] == ["db.json", "db2.json"]
+    for doc in documents:
+        (directory / doc.filename).write_bytes(doc.input_file_content)
+    assert await SplitJsonStorage(directory).read_dict() == data
+
+    ctx.bot.reset_mock()
+    storage.system.unlink()
+    await feature.send_db(ctx)
+    ctx.bot.send_media_group.assert_not_awaited()
+    assert "db2.json" in ctx.reply.await_args.args[0]

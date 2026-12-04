@@ -35,10 +35,11 @@ the current directory's `db.json` in place. Override the directory with
 `BOT_DATABASE_DIR`. To switch an already split local database to Compose, copy
 the stopped database pair into `data/database/` before starting the container.
 
-For a consistent backup or restore, stop the bot and copy the complete active
+For a backup while the bot is running, an admin can use `/db` in the
+designated chat. The bot sends `db.json` and `db2.json` together from the same
+snapshot. For a filesystem backup or restore, stop the bot and copy the active
 database directory, including any pending writes. The next startup completes
-interrupted writes before loading the pair. The admin command `/db` exports
-the user-facing `db.json`.
+interrupted writes before loading the pair.
 
 The bot connects to `http://telegram-api:8081`. This service runs with
 `--local`, uses `TELEGRAM_API_ID`/`TELEGRAM_API_HASH`, and keeps its working
