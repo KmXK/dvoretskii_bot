@@ -27,7 +27,8 @@ and `state/`. On the first Compose startup the bot reads the old root `db.json`
 through a read-only mount. It writes the active pair into the existing data
 volume as `data/database/db.json` (users, settings, bills and reminders) and
 `data/database/db2.json` (caches, message links, scheduled background jobs and
-subscription delivery cursors).
+Telegram/TikTok delivery cursors). Chat preferences for crypto charts stay in
+`db.json`. The links between posted chart cards and messages live in `db2.json`.
 The old root file is a snapshot from before the split. For a fresh VM, create
 the volume directory as the deploy user with `install -d -m 700 data/database`.
 Direct Python launches reuse `data/database/` when present. Otherwise they split

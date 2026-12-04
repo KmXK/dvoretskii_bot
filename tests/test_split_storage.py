@@ -164,3 +164,50 @@ async def test_db_command_exports_restorable_pair(tmp_path):
     await feature.send_db(ctx)
     ctx.bot.send_media_group.assert_not_awaited()
     assert "db2.json" in ctx.reply.await_args.args[0]
+
+
+@pytest.mark.parametrize("already_split", [False, True])
+async def test_crypto_cards_and_tiktok_cursors_survive_upgrade(tmp_path, already_split):
+    storage = SplitJsonStorage(tmp_path)
+    data = legacy_database()
+    chat_id = -123
+    preferences = {"symbol": "ETH", "period": "7d", "style": "candles", "quote": "BTC",
+                   "comparisons": ["SOL"], "date_from": "", "date_to": ""}
+    cards = {"42": "w_example"}
+    chats = [{"chat_id": chat_id, "crypto": preferences, "crypto_cards": cards}, {"chat_id": 321}]
+    data["chat_settings"] = chats
+    subscription = data["channel_subscriptions"][0]
+    subscription.update(source="tiktok", last_post_id=7412345678901234567)
+    if already_split:
+        await storage.write_dict(data)
+        primary, system = read(storage.primary), read(storage.system)
+        primary["chat_settings"] = chats
+        del system["crypto_cards"]
+        storage.primary.write_text(json.dumps(primary))
+        storage.system.write_text(json.dumps(system))
+    else:
+        storage.primary.write_text(json.dumps(data))
+
+    repo = Repository(SplitJsonStorage(tmp_path))
+    await repo.migrate()
+    primary, system = read(storage.primary), read(storage.system)
+    assert primary["chat_settings"][0]["crypto"] == preferences
+    assert all("crypto_cards" not in chat for chat in primary["chat_settings"])
+    assert system["crypto_cards"] == {str(chat_id): cards}
+    assert primary["channel_subscriptions"][0]["source"] == "tiktok"
+    assert "last_post_id" not in primary["channel_subscriptions"][0]
+    assert system["subscription_last_post_ids"] == {"1": subscription["last_post_id"]}
+
+    primary_inode = storage.primary.stat().st_ino
+    repo.chat_settings_for(chat_id).crypto_cards.clear()
+    repo.db.channel_subscriptions[0].last_post_id += 1
+    await repo.save()
+    assert storage.primary.stat().st_ino == primary_inode
+    assert read(storage.system)["crypto_cards"] == {}
+
+    restarted = Repository(SplitJsonStorage(tmp_path))
+    await restarted.migrate()
+    assert restarted.chat_settings_for(chat_id).crypto_cards == {}
+    assert restarted.chat_settings_for(chat_id).crypto.quote == "BTC"
+    assert restarted.db.channel_subscriptions[0].last_post_id == subscription["last_post_id"] + 1
+    assert restarted.db.channel_subscriptions[0].source == "tiktok"
