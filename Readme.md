@@ -96,3 +96,14 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
 # Prod
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
+
+## Графики криптовалют
+
+`/crypto` показывает BTC/USDT за сутки. Можно указать тикер и период, например
+`/crypto ETH 7d` или `/crypto SOL 30d`. Доступны BTC, ETH, SOL, GRAM (также TON), BNB, XRP и DOGE.
+Данные берутся с Binance Spot без API-ключа.
+
+В личке нажмите на период или проведите пальцем по линии, чтобы увидеть цену
+и время в UTC. Кнопка «Обновить котировки» обновляет тот же виджет. В группах
+бот присылает график с кнопками периодов. Повторное нажатие выбранного периода
+обновляет картинку. Бот кеширует котировки на 30 секунд.

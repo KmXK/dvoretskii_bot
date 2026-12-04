@@ -9,6 +9,7 @@ from steward.features.bills import BillsFeature
 from steward.features.birthday import BirthdayFeature
 from steward.features.broadcast import BroadcastFeature
 from steward.features.chat_collect import ChatCollectFeature
+from steward.features.crypto import CryptoFeature
 from steward.features.curse import CurseFeature
 from steward.features.curse_metric import CurseMetricFeature
 from steward.features.db import DbFeature
@@ -109,6 +110,7 @@ COMMANDS << [
     TarotFeature,
     TennisFeature,
     ExchangeRateFeature,
+    CryptoFeature,
     LinkFeature,
     TunnelFeature,
     RemindFeature,
@@ -165,7 +167,7 @@ CAPABILITIES_GROUPED: dict[str, list[list[type]]] = {
                    [RemindFeature, RemindersFeature], [MeFeature], [RewardFeature], [StandsFeature],
                    [SubscribeFeature], [FeatureRequestFeature]],
     "chat_meta":  [[IdFeature], [MessageInfoFeature], [ScreenshotFeature], [PrettyTimeFeature], [TimezoneFeature], [HolidaysFeature],
-                   [ExchangeRateFeature], [LinkFeature], [TunnelFeature], [LayoutFeature], [NewTextFeature], [LangFeature]],
+                   [ExchangeRateFeature], [CryptoFeature], [LinkFeature], [TunnelFeature], [LayoutFeature], [NewTextFeature], [LangFeature]],
     "stats":      [[StatsFeature], [RecapFeature], [CurseFeature, CurseMetricFeature]],
     "downloads":  [[DownloadFeature], [GoogleDriveFeature]],
     "moderation": [[BanFeature, BanEnforcerFeature], [SilenceFeature, SilenceEnforcerFeature]],

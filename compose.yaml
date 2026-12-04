@@ -55,7 +55,7 @@ services:
     logging: *logging
 
   telegram-api:
-    image: aiogram/telegram-bot-api@sha256:c8b6b2be4368d94558c23fd55dba02e562fd0a3f064c671c7b795461a132a584
+    image: aiogram/telegram-bot-api:10.4@sha256:67fc1c033fab0ed8266cb76bbeadbafe1924c25b6515f7ca4e6d398ece8e9372
     user: "1000:1000"
     init: true
     entrypoint: ["telegram-bot-api"]
