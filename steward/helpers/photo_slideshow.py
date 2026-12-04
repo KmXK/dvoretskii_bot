@@ -6,6 +6,23 @@ from telegram.error import BadRequest, EndPointNotFound
 logger = logging.getLogger(__name__)
 
 
+def slideshow_photos(message: Message) -> list[InputMediaPhoto]:
+    photos = []
+    rich = message.to_dict().get("rich_message") or {}
+    for block in rich.get("blocks", []):
+        if block.get("type") != "slideshow":
+            continue
+        for slide in block.get("blocks", []):
+            sizes = slide.get("photo")
+            if sizes:
+                largest = max(sizes, key=lambda size: size["width"] * size["height"])
+                photos.append(InputMediaPhoto(
+                    largest["file_id"],
+                    has_spoiler=slide.get("has_spoiler") or slide.get("has_media_spoiler"),
+                ))
+    return photos
+
+
 def build_photo_slideshow(
     photos: list[str],
     caption: str | None = None,

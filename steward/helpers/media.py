@@ -24,6 +24,13 @@ _FILE_DOWNLOAD_CHUNK_SIZE = 64 * 1024
 _FILE_DOWNLOAD_TIMEOUT = 30
 
 
+def media_group_chunks(medias: list) -> list[list]:
+    chunks = [medias[index : index + 10] for index in range(0, len(medias), 10)]
+    if len(chunks) > 1 and len(chunks[-1]) == 1:
+        chunks[-1].insert(0, chunks[-2].pop())
+    return chunks
+
+
 def is_video_file(path: str | Path) -> bool:
     return Path(path).suffix.lower() in _VIDEO_SUFFIXES
 
