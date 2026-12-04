@@ -1,12 +1,12 @@
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from math import isfinite
 
 from steward.data.models.feature_request import FeatureRequest, FeatureRequestStatus
+from steward.delayed_action.recap import MSK
 from steward.metrics.base import ContextMetrics
 
-MSK = timezone(timedelta(hours=3))
 ACTION_FORMS = {
     "chat": ("сообщение", "сообщения", "сообщений"),
     "reaction": ("реакция", "реакции", "реакций"),
