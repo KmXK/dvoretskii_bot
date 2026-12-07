@@ -6,6 +6,7 @@ from steward.features.ai_related import AiRelatedFeature
 from steward.features.army import ArmyFeature
 from steward.features.ava_watch import AvaWatchFeature, StoriesTestFeature
 from steward.features.ban import BanEnforcerFeature, BanFeature
+from steward.features.belarus import BelarusFeature
 from steward.features.bills import BillsFeature
 from steward.features.birthday import BirthdayFeature
 from steward.features.broadcast import BroadcastFeature
@@ -112,6 +113,7 @@ COMMANDS << [
     LayoutFeature,
     TarotFeature,
     TennisFeature,
+    BelarusFeature,
     ExchangeRateFeature,
     CryptoFeature,
     LinkFeature,
@@ -165,7 +167,7 @@ CAPABILITIES_GROUPED: dict[str, list[list[type]]] = {
                    [MultiplyFeature], [VoiceVideoFeature]],
     "rules":      [[RuleFeature, RuleAnswerFeature]],
     "fun":        [[JokeFeature], [TarotFeature], [FuckFeature], [SexFeature], [ReactFeature],
-                   [WatchFeature], [EveryoneFeature], [TennisFeature]],
+                   [WatchFeature], [EveryoneFeature], [TennisFeature], [BelarusFeature]],
     "trackers":   [[AvaWatchFeature, StoriesTestFeature], [ArmyFeature], [BillsFeature], [BirthdayFeature], [TodoFeature], [IncidentFeature],
                    [RemindFeature, RemindersFeature], [MeFeature], [RewardFeature], [StandsFeature],
                    [SubscribeFeature], [FeatureRequestFeature]],

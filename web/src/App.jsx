@@ -11,7 +11,7 @@ import Loader from './components/Loader'
 import CryptoSearch from './crypto/CryptoSearch'
 import { cryptoTarget } from './crypto/startParam'
 import WatchApproveGate from './watch/WatchApproveGate'
-import BillsDeepLinkGate from './pages/BillsDeepLinkGate'
+import AppDeepLinkGate from './layouts/AppDeepLinkGate'
 
 const BelarusPage = lazy(() => import('./belarus/BelarusPage'))
 const ArmyPage = lazy(() => import('./pages/ArmyPage'))
@@ -52,7 +52,7 @@ export default function App() {
           <AuthGate>
             {chart ? <CryptoSearch target={chart} /> : <>
             <WatchApproveGate />
-            <BillsDeepLinkGate />
+            <AppDeepLinkGate />
             <AppLayout>
               <AnimatePresence mode="wait">
                 <Suspense fallback={<PageFallback />}>

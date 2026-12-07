@@ -14,7 +14,7 @@ import { useAuth } from '../context/useAuth'
 import { api } from '../api/client'
 import BillDistribute from './BillDistribute'
 import BillCreate, { PositionsStep, PeopleManage } from './BillCreate'
-import { getBillsStartParam } from '../bills/startParam'
+import { getStartParam } from '../startParam'
 
 // ── Money formatting ─────────────────────────────────────────────────────────
 
@@ -898,7 +898,7 @@ export default function BillsPage() {
   const [showHistory, setShowHistory] = useState(false)
   const [historyFilters, setHistoryFilters] = useState({ direction: 'all', debtor: '', creditor: '', currency: '' })
   const [initialDebtDirection] = useState(
-    () => getBillsStartParam() === 'bills_pay' ? 'owe' : null
+    () => getStartParam() === 'bills_pay' ? 'owe' : null
   )
 
   const reload = useCallback(async () => {
@@ -926,7 +926,7 @@ export default function BillsPage() {
   useEffect(() => {
     if (deepLinkConsumed.current) return
 
-    const raw = getBillsStartParam()
+    const raw = getStartParam()
     if (raw === 'bills_details') {
       deepLinkConsumed.current = true
       setShowPaymentDetails(true)

@@ -1,0 +1,22 @@
+import { useEffect, useRef } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { getStartParam } from '../startParam'
+
+export default function AppDeepLinkGate() {
+  const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const consumed = useRef(false)
+
+  useEffect(() => {
+    if (consumed.current) return
+    const param = getStartParam()
+    let target
+    if (param === 'belarus') target = '/belarus'
+    else if (/^(?:bill_\d+|bills_(?:pay|details))$/.test(param)) target = '/bills'
+    else return
+    consumed.current = true
+    if (pathname !== target) navigate(target, { replace: true })
+  }, [navigate, pathname])
+
+  return null
+}
