@@ -905,8 +905,6 @@ function GameTable({ state, send, userId, onLeave }) {
     return () => clearTimeout(actionTimerRef.current)
   }, [actionKey])
 
-  if (!state) return null
-
   const { phase, community, pot, pots, myHand, currentBet, dealerIndex, currentIndex, myIndex,
     smallBlindIndex, bigBlindIndex, myCards, players, actions, results, lastAction, handNum,
     callAmount, minRaiseTo, readyPlayers, smallBlind, bigBlind, blindIncreaseEnabled, blindLevel,
@@ -1457,8 +1455,6 @@ export default function PokerPage() {
   const wsRef = useRef(null)
   const reconnectTimer = useRef(null)
 
-  const effectiveId = userId || Math.floor(Math.random() * 900000) + 100000
-
   const send = useCallback((msg) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify(msg))
@@ -1466,12 +1462,12 @@ export default function PokerPage() {
   }, [])
 
   useEffect(() => {
-    if (effectiveId && view === 'lobby') {
-      api.get(`/api/poker/stats/${effectiveId}`)
+    if (userId && view === 'lobby') {
+      api.get(`/api/poker/stats/${userId}`)
         .then(data => { if (data) setPokerStats(data) })
         .catch(() => {})
     }
-  }, [effectiveId, view])
+  }, [userId, view])
 
   const connect = useCallback(() => {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -1479,12 +1475,14 @@ export default function PokerPage() {
     wsRef.current = ws
 
     ws.onopen = () => {
+      if (wsRef.current !== ws) return
       setConnected(true)
       ws.send(JSON.stringify({ type: 'auth', initData }))
       ws.send(JSON.stringify({ type: 'list_rooms' }))
     }
 
     ws.onmessage = (e) => {
+      if (wsRef.current !== ws) return
       const data = JSON.parse(e.data)
       switch (data.type) {
         case 'authed':
@@ -1522,8 +1520,7 @@ export default function PokerPage() {
           break
         case 'reconnected':
           setRoom(data.room)
-          if (data.room.started) setView('game')
-          else setView('waiting')
+          if (!data.room.started) setView('waiting')
           break
         case 'left_room':
           setRoom(null)
@@ -1546,18 +1543,24 @@ export default function PokerPage() {
     }
 
     ws.onclose = () => {
+      if (wsRef.current !== ws) return
+      setRoom(null)
+      setGameState(null)
+      setView('lobby')
       setConnected(false)
       reconnectTimer.current = setTimeout(connect, 2000)
     }
 
     ws.onerror = () => ws.close()
-  }, [effectiveId, initData])
+  }, [initData, send])
 
   useEffect(() => {
     connect()
     return () => {
       clearTimeout(reconnectTimer.current)
-      wsRef.current?.close()
+      const ws = wsRef.current
+      wsRef.current = null
+      ws?.close()
     }
   }, [connect])
 
@@ -1593,12 +1596,12 @@ export default function PokerPage() {
       </AnimatePresence>
 
       {connected && view === 'lobby' && (
-        <Lobby rooms={rooms} send={send} userId={effectiveId} pokerStats={pokerStats} monkeyBalance={monkeyBalance} />
+        <Lobby rooms={rooms} send={send} userId={userId} pokerStats={pokerStats} monkeyBalance={monkeyBalance} />
       )}
       {connected && view === 'waiting' && (
-        <WaitingRoom room={room} send={send} userId={effectiveId} monkeyBalance={monkeyBalance} />
+        <WaitingRoom room={room} send={send} userId={userId} monkeyBalance={monkeyBalance} />
       )}
-      {connected && view === 'game' && <GameTable state={gameState} send={send} userId={effectiveId} onLeave={handleLeave} />}
+      {connected && view === 'game' && gameState && <GameTable state={gameState} send={send} userId={userId} onLeave={handleLeave} />}
     </motion.div>
   )
 }

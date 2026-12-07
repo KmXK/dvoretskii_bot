@@ -256,7 +256,7 @@ class BoardRoom:
 
     def cancel_grace(self, uid: int):
         task = self.grace_tasks.pop(uid, None)
-        if task and not task.done():
+        if task and task is not asyncio.current_task() and not task.done():
             task.cancel()
 
     def _public_players(self) -> list[dict]:
@@ -335,7 +335,7 @@ class BoardRoom:
             finished=self.finished,
             winner=self.winner,
             last_move=self.last_move,
-            board=self._serialize_board(),
+            board=self._serialize_board() if self.started else {},
             legal_moves=self._legal_moves_for_uid(uid),
             bets=[
                 {
@@ -347,26 +347,6 @@ class BoardRoom:
                 for b in self.bets.values()
             ],
         ).to_dict()
-
-    async def broadcast(self, msg: dict) -> set[int]:
-        payload = json.dumps(msg, ensure_ascii=False)
-        dead_uids: set[int] = set()
-        for uid, ws in list(self.connections.items()):
-            try:
-                await ws.send_str(payload)
-            except Exception:
-                dead_uids.add(uid)
-        return dead_uids
-
-    async def send_states(self) -> set[int]:
-        dead_uids: set[int] = set()
-        for uid, ws in list(self.connections.items()):
-            try:
-                st = self.state_for(uid)
-                await ws.send_str(json.dumps({"type": "room_state", "state": st}, ensure_ascii=False))
-            except Exception:
-                dead_uids.add(uid)
-        return dead_uids
 
     def _toggle_turn(self):
         self.turn = "black" if self.turn == "white" else "white"
@@ -490,7 +470,7 @@ class BoardRoom:
         if self._bot_task and not self._bot_task.done():
             self._bot_task.cancel()
         for task in list(self.grace_tasks.values()):
-            if task and not task.done():
+            if task is not asyncio.current_task() and not task.done():
                 task.cancel()
         self.grace_tasks.clear()
 
@@ -532,8 +512,6 @@ class BoardRoomManager:
         bot_side: str | None,
         bot_difficulty: str,
     ) -> BoardRoom:
-        if len(self.rooms) >= MAX_ROOMS:
-            self.rooms.pop(next(iter(self.rooms)))
         rid = uuid.uuid4().hex[:8]
         room = BoardRoom(
             rid,
@@ -553,6 +531,9 @@ class BoardRoomManager:
         if room is None:
             return
         room.cancel_tasks()
+        for uid in room.player_names:
+            if self.player_rooms.get(uid) == room_id:
+                self.player_rooms.pop(uid)
         del self.rooms[room_id]
 
 
@@ -568,12 +549,14 @@ def _remove_uid_from_room(room: BoardRoom, uid: int):
     for side in ("white", "black"):
         if room.players.get(side) == uid:
             room.players[side] = None
+    if uid == room.creator_id and not room.started and room.connections:
+        players = (p for p in room.players.values() if p is not None)
+        room.creator_id = next(players, next(iter(room.connections)))
 
 
 def _handle_dead_uid(room: BoardRoom, uid: int):
     """Сокет uid мёртв. Активному игроку запускаем grace, остальных отпускаем."""
     room.connections.pop(uid, None)
-    _manager.lobby_connections.pop(uid, None)
     is_player = room._viewer_role(uid) in ALLOWED_SIDES
     if room.started and not room.finished and is_player:
         room.offline.add(uid)
@@ -581,12 +564,6 @@ def _handle_dead_uid(room: BoardRoom, uid: int):
     else:
         _remove_uid_from_room(room, uid)
         _manager.player_rooms.pop(uid, None)
-
-
-def _cleanup_dead_room_connections(room: BoardRoom):
-    stale = [uid for uid, ws in list(room.connections.items()) if ws.closed]
-    for uid in stale:
-        _handle_dead_uid(room, uid)
 
 
 def _start_grace(room: BoardRoom, uid: int):
@@ -602,7 +579,11 @@ def _start_grace(room: BoardRoom, uid: int):
             async with room.lock:
                 if uid in room.connections:
                     return
-                if room.finished or not room.started:
+                if room.finished:
+                    _remove_uid_from_room(room, uid)
+                    _manager.player_rooms.pop(uid, None)
+                    if not room.connections:
+                        _manager.cleanup_room(room.id)
                     return
                 await _resolve_abandon(room, uid)
         except asyncio.CancelledError:
@@ -610,7 +591,8 @@ def _start_grace(room: BoardRoom, uid: int):
         except Exception:
             logger.exception("grace resolve failed room=%s uid=%s", room.id, uid)
         finally:
-            room.grace_tasks.pop(uid, None)
+            if room.grace_tasks.get(uid) is asyncio.current_task():
+                room.grace_tasks.pop(uid, None)
 
     room.grace_tasks[uid] = asyncio.create_task(_run())
 
@@ -645,8 +627,6 @@ async def _resolve_abandon(room: BoardRoom, uid: int):
     _manager.player_rooms.pop(uid, None)
     await _send_room_update(room)
     await _manager.broadcast_rooms()
-    if not room.connections:
-        _manager.cleanup_room(room.id)
 
 
 async def _refund_room(repository: Repository, room: BoardRoom):
@@ -666,37 +646,18 @@ async def _on_connection_lost(room: BoardRoom, uid: int, ws: web.WebSocketRespon
     if room.connections.get(uid) is not ws:
         # Этот сокет уже заменён более свежим соединением (реконнект) — не трогаем.
         return
-    room.connections.pop(uid, None)
-    is_player = room._viewer_role(uid) in ALLOWED_SIDES
-    if room.started and not room.finished and is_player:
-        room.offline.add(uid)
-        _start_grace(room, uid)
-        await _send_room_update(room)
-        await _manager.broadcast_rooms()
-        return
-    _remove_uid_from_room(room, uid)
-    _manager.player_rooms.pop(uid, None)
-    if room.connections:
-        await _send_room_update(room)
-        await _manager.broadcast_rooms()
-    else:
-        _manager.cleanup_room(room.id)
-        await _manager.broadcast_rooms()
+    _handle_dead_uid(room, uid)
+    await _send_room_update(room)
+    await _manager.broadcast_rooms()
 
 
 async def _resume_or_lobby(ws: web.WebSocketResponse, user_id: int, user_name: str) -> BoardRoom | None:
     """После аутентификации: вернуть игрока в его активную партию либо в лобби."""
     rid = _manager.player_rooms.get(user_id)
     room = _manager.get_room(rid) if rid else None
-    if (
-        room is not None
-        and room.started
-        and not room.finished
-        and room._viewer_role(user_id) in ALLOWED_SIDES
-    ):
+    if room is not None:
         async with room.lock:
-            # Перепроверяем под локом: grace-таймер мог завершить партию.
-            if room.started and not room.finished and room._viewer_role(user_id) in ALLOWED_SIDES:
+            if _manager.get_room(rid) is room and (user_id in room.connections or user_id in room.offline):
                 room.cancel_grace(user_id)
                 room.offline.discard(user_id)
                 room.player_names[user_id] = user_name
@@ -710,7 +671,7 @@ async def _resume_or_lobby(ws: web.WebSocketResponse, user_id: int, user_name: s
                 await _send_room_update(room)
                 await _manager.broadcast_rooms()
                 return room
-    if rid and (room is None or room.finished):
+    if rid and _manager.player_rooms.get(user_id) == rid:
         _manager.player_rooms.pop(user_id, None)
     _manager.lobby_connections[user_id] = ws
     await ws.send_str(json.dumps({"type": "authed"}))
@@ -884,11 +845,17 @@ async def _maybe_bot_move(room: BoardRoom):
 
 
 async def _send_room_update(room: BoardRoom):
-    dead_uids = await room.broadcast({"type": "room_updated", "room": room.to_dict()})
-    dead_uids.update(await room.send_states())
-    for uid in dead_uids:
-        _handle_dead_uid(room, uid)
-    _cleanup_dead_room_connections(room)
+    update = json.dumps({"type": "room_updated", "room": room.to_dict()}, ensure_ascii=False)
+    for uid, ws in list(room.connections.items()):
+        state = json.dumps({"type": "room_state", "state": room.state_for(uid)}, ensure_ascii=False)
+        try:
+            await ws.send_str(update)
+            await ws.send_str(state)
+        except (ConnectionError, RuntimeError):
+            if room.connections.get(uid) is ws:
+                _handle_dead_uid(room, uid)
+    if not room.connections and (not room.offline or room.finished):
+        _manager.cleanup_room(room.id)
 
 
 async def boardgames_ws_handler(request: web.Request):
@@ -905,11 +872,10 @@ async def boardgames_ws_handler(request: web.Request):
     current_room: BoardRoom | None = None
 
     cookie_auth = ws_session_user(request)
-    if cookie_auth:
-        user_id, user_name = cookie_auth
-        current_room = await _resume_or_lobby(ws, user_id, user_name)
-
     try:
+        if cookie_auth:
+            user_id, user_name = cookie_auth
+            current_room = await _resume_or_lobby(ws, user_id, user_name)
         async for msg in ws:
             if msg.type != web.WSMsgType.TEXT:
                 continue
@@ -920,6 +886,8 @@ async def boardgames_ws_handler(request: web.Request):
             if not isinstance(data, dict):
                 continue
             t = data.get("type")
+            if current_room is not None and current_room.connections.get(user_id) is not ws:
+                break
 
             if t == "auth":
                 if user_id is not None:
@@ -927,7 +895,7 @@ async def boardgames_ws_handler(request: web.Request):
                     # сидим в партии (например, восстановлено по cookie) — отдаём
                     # её состояние, иначе лобби.
                     await ws.send_str(json.dumps({"type": "authed"}))
-                    if current_room is not None and not current_room.finished:
+                    if current_room is not None:
                         await ws.send_str(json.dumps(
                             {"type": "room_joined", "room": current_room.to_dict(), "role": current_room._viewer_role(user_id)},
                             ensure_ascii=False,
@@ -979,6 +947,9 @@ async def boardgames_ws_handler(request: web.Request):
                 if bot_difficulty not in chess_logic.BOT_DIFFICULTIES:
                     bot_difficulty = chess_logic.BOT_MEDIUM
 
+                if len(_manager.rooms) >= MAX_ROOMS:
+                    await ws.send_str(json.dumps({"type": "error", "message": "Room limit reached"}))
+                    continue
                 name = str(data.get("name", "")).strip()[:50] or ("Шахматы" if game_type == GAME_CHESS else "Шашки")
                 room = _manager.create_room(
                     name,
@@ -999,6 +970,7 @@ async def boardgames_ws_handler(request: web.Request):
                 _manager.lobby_connections.pop(user_id, None)
                 current_room = room
                 await ws.send_str(json.dumps({"type": "room_joined", "room": room.to_dict()}, ensure_ascii=False))
+                await _send_room_update(room)
                 await _manager.broadcast_rooms()
 
             elif t == "join_room":
@@ -1036,6 +1008,8 @@ async def boardgames_ws_handler(request: web.Request):
                     continue
                 room = current_room
                 async with room.lock:
+                    if room.connections.get(user_id) is not ws:
+                        break
                     is_active_player = (
                         room.started
                         and not room.finished
@@ -1050,10 +1024,7 @@ async def boardgames_ws_handler(request: web.Request):
                     else:
                         _remove_uid_from_room(room, user_id)
                         _manager.player_rooms.pop(user_id, None)
-                        if room.connections:
-                            await _send_room_update(room)
-                        else:
-                            _manager.cleanup_room(room.id)
+                        await _send_room_update(room)
                 _manager.lobby_connections[user_id] = ws
                 await ws.send_str(json.dumps({"type": "left_room"}))
                 current_room = None
@@ -1067,6 +1038,8 @@ async def boardgames_ws_handler(request: web.Request):
                     continue
 
                 async with current_room.lock:
+                    if current_room.connections.get(user_id) is not ws:
+                        break
                     if current_room.started:
                         await ws.send_str(json.dumps({"type": "error", "message": "Already started"}))
                         continue
@@ -1106,10 +1079,11 @@ async def boardgames_ws_handler(request: web.Request):
 
                     await _send_room_update(current_room)
                     await _manager.broadcast_rooms()
-                    await _maybe_bot_move(current_room)
-                    if current_room.finished:
-                        await _settle_room(repository, metrics, current_room)
-                    await _send_room_update(current_room)
+                    if current_room.turn == current_room.bot_side:
+                        await _maybe_bot_move(current_room)
+                        if current_room.finished:
+                            await _settle_room(repository, metrics, current_room)
+                        await _send_room_update(current_room)
 
             elif t == "move":
                 if not current_room or not user_id:
@@ -1118,12 +1092,15 @@ async def boardgames_ws_handler(request: web.Request):
                     await ws.send_str(json.dumps({"type": "error", "message": "Invalid move payload"}))
                     continue
                 async with current_room.lock:
+                    if current_room.connections.get(user_id) is not ws:
+                        break
                     ok, reason = current_room.make_move(user_id, data)
                     if not ok:
                         await ws.send_str(json.dumps({"type": "error", "message": reason}))
                         continue
-                    await _send_room_update(current_room)
-                    await _maybe_bot_move(current_room)
+                    if current_room.turn == current_room.bot_side and not current_room.finished:
+                        await _send_room_update(current_room)
+                        await _maybe_bot_move(current_room)
                     if current_room.finished:
                         await _settle_room(repository, metrics, current_room)
                     await _send_room_update(current_room)
@@ -1137,6 +1114,8 @@ async def boardgames_ws_handler(request: web.Request):
                 side = str(data.get("side", ""))
                 amount = _safe_int(data.get("amount", 0), 0)
                 async with current_room.lock:
+                    if current_room.connections.get(user_id) is not ws:
+                        break
                     if not current_room.started or current_room.finished:
                         await ws.send_str(json.dumps({"type": "error", "message": "Betting closed"}))
                         continue
@@ -1168,6 +1147,8 @@ async def boardgames_ws_handler(request: web.Request):
         if user_id:
             if _manager.lobby_connections.get(user_id) is ws:
                 _manager.lobby_connections.pop(user_id, None)
+            if current_room is None:
+                current_room = _manager.rooms.get(_manager.player_rooms.get(user_id))
             if current_room is not None:
                 async with current_room.lock:
                     await _on_connection_lost(current_room, user_id, ws)

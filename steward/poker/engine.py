@@ -170,6 +170,7 @@ class Player:
         self.all_in = False
         self.acted = False
         self.sitting_out = False
+        self.left_room = False
         self.is_bot = is_bot
 
     def reset_hand(self):
@@ -214,9 +215,16 @@ class PokerGame:
         self.last_action: dict | None = None
 
     def add_player(self, user_id, name, chips=None):
-        if any(p.user_id == user_id for p in self.players):
-            return False
         c = chips if chips is not None else self.start_chips
+        for p in self.players:
+            if p.user_id == user_id:
+                if not p.left_room:
+                    return False
+                # Preserve the bets and indexes of the current hand until it ends.
+                p.left_room = False
+                p.name = name
+                p.chips = c
+                return True
         self.players.append(Player(user_id, name, c))
         return True
 
@@ -228,18 +236,26 @@ class PokerGame:
             return
         p = self.players[idx]
         if self.phase != PHASE_WAITING:
+            p.left_room = True
             p.folded = True
             p.sitting_out = True
-            if self.current_idx == idx:
-                self._advance()
-            elif self.current_idx > idx:
-                self.current_idx -= 1
+            if self.phase != PHASE_SHOWDOWN:
+                if len(self._active()) <= 1:
+                    self._finish_single()
+                elif self.current_idx == idx:
+                    self._advance()
         else:
             self.players.pop(idx)
             if self.dealer_idx > idx:
                 self.dealer_idx -= 1
             elif self.dealer_idx >= len(self.players):
                 self.dealer_idx = max(0, len(self.players) - 1)
+
+    def discard_departed(self):
+        # Between hands seat indexes can change. Preserve the dealer's position
+        # so the next deal passes to the next occupied seat.
+        self.dealer_idx -= sum(p.left_room for p in self.players[:self.dealer_idx + 1])
+        self.players = [p for p in self.players if not p.left_room]
 
     def _active(self):
         return [
@@ -281,6 +297,7 @@ class PokerGame:
             p.all_in = True
 
     def start_hand(self):
+        self.discard_departed()
         if len(self._seated_with_chips()) < 2:
             return False
 
