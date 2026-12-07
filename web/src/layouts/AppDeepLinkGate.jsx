@@ -12,6 +12,7 @@ export default function AppDeepLinkGate() {
     const param = getStartParam()
     let target
     if (param === 'belarus') target = '/belarus'
+    else if (/^duel_[A-Za-z0-9_-]{22}$/.test(param)) target = '/belarus?duel=' + param.slice(5)
     else if (/^(?:bill_\d+|bills_(?:pay|details))$/.test(param)) target = '/bills'
     else return
     consumed.current = true

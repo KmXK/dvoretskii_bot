@@ -29,3 +29,34 @@ class BelarusAttempt:
 class BelarusDay:
     rounds: list[BelarusLocation]
     attempts: dict[str, BelarusAttempt] = field(default_factory=dict)
+
+
+@dataclass
+class DuelPin:
+    lat: float
+    lon: float
+    revision: int
+
+
+@dataclass
+class BelarusDuel:
+    phase: str = "lobby"
+    number: int = 0
+    deadline: float = 0.0
+    host_hp: int = 6000
+    guest_hp: int = 6000
+    guesses: dict[str, BelarusGuess] = field(default_factory=dict)
+    pins: dict[str, DuelPin] = field(default_factory=dict)
+    damage: int = 0
+    hit: int | None = None
+    empty_rounds: int = 0
+
+
+@dataclass
+class BelarusMatch:
+    mode: str
+    created: str
+    host: int
+    board: BelarusDay
+    guest: int | None = None
+    duel: BelarusDuel | None = None

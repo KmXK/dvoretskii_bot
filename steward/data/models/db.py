@@ -35,7 +35,7 @@ from .bill_v2 import (
     BillV2,
     ChatNickname,
 )
-from .belarus import BelarusDay
+from .belarus import BelarusDay, BelarusMatch
 from .birthday import Birthday
 from .channel_subscription import ChannelSubscription
 from .chat import Chat
@@ -107,6 +107,7 @@ class Database:
     birthdays: list[Birthday] = field(default_factory=list)
     user_facts: list[UserFact] = field(default_factory=list)
     fuck_assets: list[FuckAsset] = field(default_factory=list)
+    belarus_matches: dict[str, BelarusMatch] = field(default_factory=dict)
     belarus_days: dict[str, BelarusDay] = field(default_factory=dict)
     tennis_sessions: list[TennisSession] = field(default_factory=list)
     incidents: list[Incident] = field(default_factory=list)
