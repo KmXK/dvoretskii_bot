@@ -37,6 +37,9 @@ _STD_LABELS = {"__name__", "chat_id", "chat_name", "user_id", "user_name", "inst
 _MAX_DIM_VALUES = 10
 
 _METRIC_META = {
+    "belarus_rounds_total": ("Беларусь дня: ответы", "📍"),
+    "belarus_games_total": ("Беларусь дня: завершённые игры", "🗺️"),
+    "belarus_monkeys_total": ("Беларусь дня: обезьянки", "🐵"),
     "bot_messages_total": ("Сообщения", "💬"),
     "bot_downloads_total": ("Скачивания", "🎬"),
     "bot_curse_words_total": ("Маты", "🤬"),

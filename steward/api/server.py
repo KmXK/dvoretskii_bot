@@ -3854,6 +3854,9 @@ async def start_api_server(repository: Repository, metrics: MetricsEngine, port:
     app.router.add_get("/ws/boardgames", boardgames_ws_handler)
     app.router.add_get("/ws/tennis", tennis_ws_handler)
 
+    from steward.api.belarus_routes import register_routes as register_belarus_routes
+    register_belarus_routes(app)
+
     from steward.api.crypto_routes import register_routes as register_crypto_routes
     register_crypto_routes(app)
 

@@ -13,6 +13,7 @@ import { cryptoTarget } from './crypto/startParam'
 import WatchApproveGate from './watch/WatchApproveGate'
 import BillsDeepLinkGate from './pages/BillsDeepLinkGate'
 
+const BelarusPage = lazy(() => import('./belarus/BelarusPage'))
 const ArmyPage = lazy(() => import('./pages/ArmyPage'))
 const BillsPage = lazy(() => import('./pages/BillsPage'))
 const BirthdaysPage = lazy(() => import('./pages/BirthdaysPage'))
@@ -59,6 +60,7 @@ export default function App() {
                     <Route path="/" element={<HomePage />} />
                     <Route path="/poker" element={<PokerPage />} />
                     <Route path="/blackjack" element={<BlackjackPage />} />
+                    <Route path="/belarus" element={<BelarusPage />} />
                     <Route path="/boardgames" element={<BoardGamesPage />} />
                     <Route path="/tennis" element={<TennisPage />} />
                     <Route path="/profile" element={<ProfilePage />} />
