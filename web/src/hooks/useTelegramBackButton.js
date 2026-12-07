@@ -10,15 +10,22 @@ export function useTelegramBackButton() {
     const btn = WebApp?.BackButton
     if (!btn) return
 
-    const handleBack = () => navigate(-1)
-
-    if (location.pathname !== '/') {
-      btn.show()
-      btn.onClick(handleBack)
-    } else {
+    if (location.pathname === '/') {
       btn.hide()
+      return
     }
 
-    return () => btn.offClick(handleBack)
+    const handleBack = () => {
+      // BrowserRouter starts at index zero, including on Telegram deep links.
+      if (window.history.state?.idx > 0) navigate(-1)
+      else navigate('/', { replace: true })
+    }
+
+    btn.onClick(handleBack)
+    btn.show()
+    return () => {
+      btn.offClick(handleBack)
+      btn.hide()
+    }
   }, [location.pathname, navigate])
 }

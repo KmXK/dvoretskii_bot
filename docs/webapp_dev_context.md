@@ -2,14 +2,7 @@
 
 ### Telegram Web App SDK
 
-В `index.html` подключён оригинальный скрипт Telegram:
-
-```html
-<meta name="telegram-web-app" content="true" />
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
-```
-
-Также установлен npm-пакет `@twa-dev/sdk` — его можно использовать вместо `window.Telegram.WebApp`:
+Вебап подключает Telegram SDK через npm-пакет `@twa-dev/sdk`. Он сам создаёт `window.Telegram.WebApp` и регистрирует обработчик событий от клиента Telegram.
 
 ```jsx
 import WebApp from '@twa-dev/sdk';
