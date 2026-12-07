@@ -16,3 +16,17 @@ class BelarusFeature(Feature):
             "📍 Беларусь дня · Угадай три места по панорамам.",
             keyboard=Keyboard.row(Button("Играть в «Беларусь дня»", url=url)),
         )
+
+    @subcommand("duel", description="Пригласить соперника в дуэль в этом чате")
+    async def invite(self, ctx: FeatureContext):
+        from steward.api.belarus_routes import game_for
+
+        mid, _ = await game_for(ctx.repository).open_match(ctx.repository, "duel", ctx.user_id)
+        url = get_webapp_deep_link(ctx.bot, "duel_" + mid)
+        if not url:
+            await ctx.reply("Ссылка на мини-приложение пока недоступна.")
+            return
+        await ctx.reply(
+            "📍 Дуэль по Беларуси! Заходите вдвоём. У каждого 6 000 здоровья и до минуты на раунд. Победитель получит 50 🐵.",
+            keyboard=Keyboard.row(Button("Открыть дуэль", url=url)),
+        )

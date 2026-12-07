@@ -38,6 +38,10 @@ def location_pools():
 
 def make_day(day: date) -> BelarusDay:
     rng = random.Random("belarus-day-v1/" + day.isoformat())
+    return draw_board(rng)
+
+
+def draw_board(rng: random.Random) -> BelarusDay:
     pools = location_pools()
     # Pick a feasible assignment uniformly, independent of the number of pictures in an oblast.
     combinations = [(a, b, c) for a in pools["city"] for b in pools["town"]

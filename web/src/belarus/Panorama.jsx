@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Maximize, Minimize } from 'lucide-react'
 import { useAuth } from '../context/useAuth'
-import { loadYandex } from './maps'
+import { locatePanorama, withYandex } from './maps'
 
-export default function Panorama({ round, mapsKey, onGuess }) {
+export default function Panorama({ round, mapsKey, keyCount, onGuess, countdown }) {
   const box = useRef(null)
   const frame = useRef(null)
   const viewport = useRef(null)
@@ -18,25 +18,19 @@ export default function Panorama({ round, mapsKey, onGuess }) {
     if (widget) return
     let disposed = false
     let player
-    const timer = setTimeout(() => setWidget(true), 17000)
-    async function open() {
-      const maps = await loadYandex(mapsKey)
+    withYandex(mapsKey, keyCount, async (maps, markUnavailable) => {
+      const scene = await locatePanorama(maps, round.point)
       if (disposed) return
-      if (!maps.panorama.isSupported()) throw new Error()
-      const [scene] = await maps.panorama.locate(round.point)
-      if (disposed) return
-      if (!scene || maps.coordSystem.geo.getDistance(round.point, scene.getPosition().slice(0, 2)) > 100) {
-        throw new Error()
-      }
+      if (!scene) { setWidget(true); return }
       player = new maps.panorama.Player(box.current, scene, {
         controls: ['zoomControl'], suppressMapOpenBlock: true,
       })
-      clearTimeout(timer)
-      player.events.add('error', () => { if (!disposed) setWidget(true) })
-    }
-    open().catch(() => { if (!disposed) setWidget(true) })
-    return () => { disposed = true; clearTimeout(timer); player?.destroy() }
-  }, [round, mapsKey, widget, retry])
+      player.events.add('error', () => {
+        if (!disposed) { markUnavailable(); setRetry(value => value + 1) }
+      })
+    }, () => disposed).catch(() => { if (!disposed) setWidget(true) })
+    return () => { disposed = true; player?.destroy() }
+  }, [round, mapsKey, keyCount, widget, retry])
 
   useEffect(() => {
     if (!widget) return
@@ -114,7 +108,8 @@ export default function Panorama({ round, mapsKey, onGuess }) {
           </button>
         </div>
       </div>
-      {expanded && <div className="flex justify-center bg-spotify-dark p-2">
+      {expanded && <div className="flex items-center justify-center gap-4 bg-spotify-dark p-2">
+        {countdown != null && <span role="timer" className="tabular-nums">{countdown} с</span>}
         <button type="button" onClick={onGuess} className="rounded-xl bg-gold px-5 py-3 font-bold text-black">Указать на карте</button>
       </div>}
     </div>

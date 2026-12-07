@@ -1,21 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import { countryBounds, loadYandex } from './maps'
+import { countryBounds, withYandex } from './maps'
 
 const markers = { guess: '#5948b8', target: '#197642', friend: '#b04e17' }
 
 function resultPoints(answer, friend) {
   if (!answer) return []
   const points = [
-    { position: [answer.lat, answer.lon], role: 'guess', name: 'Твоя метка' },
     { position: answer.target, role: 'target', name: 'Место съёмки' },
   ]
-  if (friend) points.push({ position: [friend.lat, friend.lon], role: 'friend', name: 'Метка друга' })
+  if (answer.lat != null) points.unshift({ position: [answer.lat, answer.lon], role: 'guess', name: 'Твоя метка' })
+  if (friend) points.push({ position: [friend.lat, friend.lon], role: 'friend', name: 'Вторая метка' })
   return points
 }
 
-function leafletMap(box, answer, friend, onSelect) {
+function leafletMap(box, answer, friend, onSelect, initialPin) {
   const map = L.map(box, { minZoom: 4, maxZoom: 19, worldCopyJump: true })
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19,
@@ -33,7 +33,7 @@ function leafletMap(box, answer, friend, onSelect) {
     if (p.role !== 'target') L.polyline([p.position, answer.target], { color: markers[p.role], dashArray: '5 5' }).addTo(map)
   }
   for (const p of points) mark(p.position, p.role, p.name)
-  let pin
+  let pin = initialPin && mark(initialPin, 'guess', 'Твоя метка')
   function select(latlng) {
     const { lat, lng } = latlng.wrap()
     if (pin) pin.setLatLng([lat, lng])
@@ -49,7 +49,7 @@ function leafletMap(box, answer, friend, onSelect) {
   return () => { observer.disconnect(); map.remove() }
 }
 
-function yandexMap(maps, box, answer, friend, onSelect) {
+function yandexMap(maps, box, answer, friend, onSelect, initialPin) {
   const map = new maps.Map(box, { center: [53.7, 28], zoom: 6, controls: ['zoomControl'] },
     { maxZoom: answer ? 16 : 19 })
   const points = resultPoints(answer, friend)
@@ -64,7 +64,7 @@ function yandexMap(maps, box, answer, friend, onSelect) {
     if (p.role !== 'target') map.geoObjects.add(new maps.Polyline([p.position, answer.target], {}, { strokeColor: markers[p.role], strokeWidth: 3 }))
   }
   for (const p of points) mark(p.position, p.role, p.name)
-  let pin
+  let pin = initialPin && mark(initialPin, 'guess', 'Твоя метка')
   const select = position => {
     if (pin) pin.geometry.setCoordinates(position)
     else pin = mark(position, 'guess', 'Твоя метка')
@@ -76,8 +76,9 @@ function yandexMap(maps, box, answer, friend, onSelect) {
   return () => { box.removeEventListener('keydown', keydown); map.destroy() }
 }
 
-export default function GuessMap({ mapsKey, answer, friend, onSelect }) {
+export default function GuessMap({ mapsKey, keyCount, answer, friend, onSelect, defaultPin }) {
   const box = useRef(null)
+  const initialPin = useRef(defaultPin)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     let dispose, cancelled = false
@@ -85,16 +86,16 @@ export default function GuessMap({ mapsKey, answer, friend, onSelect }) {
     async function mount() {
       if (mapsKey) {
         try {
-          const maps = await loadYandex(mapsKey)
-          if (!cancelled) dispose = yandexMap(maps, node, answer, friend, onSelect)
+          dispose = await withYandex(mapsKey, keyCount, maps => yandexMap(maps, node, answer, friend, onSelect, initialPin.current), () => cancelled)
+          if (cancelled) dispose?.()
           return
         } catch { /* The same independently sourced game points work on the fallback map. */ }
       }
-      if (!cancelled) dispose = leafletMap(node, answer, friend, onSelect)
+      if (!cancelled) dispose = leafletMap(node, answer, friend, onSelect, initialPin.current)
     }
     mount().catch(() => { if (!cancelled) setFailed(true) })
     return () => { cancelled = true; dispose?.() }
-  }, [mapsKey, answer, friend, onSelect])
+  }, [mapsKey, keyCount, answer, friend, onSelect])
   return <>
     <div ref={box} tabIndex={0} aria-label="Карта Беларуси"
       className="relative isolate h-[45svh] min-h-64 max-h-[32rem] w-full overflow-hidden rounded-2xl bg-spotify-gray" />

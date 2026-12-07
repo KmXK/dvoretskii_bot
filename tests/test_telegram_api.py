@@ -45,6 +45,16 @@ class TestTelegramApiCalls:
         button, = markup.inline_keyboard[0]
         assert button.url == "https://t.me/testbot/test_app?startapp=belarus"
 
+    async def test_belarus_duel_posts_joinable_link(self, bot_and_mock):
+        from steward.features.belarus import BelarusFeature
+
+        bot, _ = bot_and_mock
+        ctx = make_context("belarus", args="duel", bot=bot)
+        assert await BelarusFeature().chat(ctx)
+        button = ctx.message.reply_text.await_args.kwargs["reply_markup"].inline_keyboard[0][0]
+        mid = button.url.split("?startapp=duel_")[1]
+        assert ctx.repository.db.belarus_matches[mid].mode == "duel"
+
     async def test_bot_can_send_message(self, bot_and_mock):
         """Verify bot.send_message reaches the mock API with correct params."""
         bot, mock = bot_and_mock
