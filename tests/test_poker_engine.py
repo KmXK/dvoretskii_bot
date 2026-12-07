@@ -76,3 +76,41 @@ def test_busted_player_does_not_inject_phantom_chips():
     assert _chip_total(game) == expected
     assert busted.total_bet == 0
     assert busted.all_in is False
+
+
+def test_player_leaving_out_of_turn_preserves_next_actor_and_awards_pot():
+    game = PokerGame()
+    for uid in (1, 2, 3):
+        game.add_player(uid, str(uid))
+    game.start_hand()
+    assert game.action(1, "call")[0]
+    game.remove_player(1)
+    assert game.players[game.current_idx].user_id == 2
+    game.remove_player(3)
+    assert game.phase == PHASE_SHOWDOWN
+    assert game.players[1].chips == 1040
+    results = game.results.copy()
+    game.remove_player(2)
+    assert game.results == results
+
+
+def test_rejoin_during_hand_preserves_bets_until_next_deal():
+    game = PokerGame()
+    for uid in (1, 2, 3, 4):
+        game.add_player(uid, str(uid))
+    game.start_hand()
+    small_blind = game.players[game.sb_idx]
+    original_index = game.sb_idx
+    game.remove_player(small_blind.user_id)
+    assert game.add_player(small_blind.user_id, "back", 500)
+    assert game.players[original_index] is small_blind
+    assert small_blind.sitting_out and small_blind.folded
+    assert small_blind.total_bet == game.small_blind
+    assert small_blind.chips == 500
+    while game.phase != PHASE_SHOWDOWN:
+        assert game.action(game.players[game.current_idx].user_id, "fold")[0]
+    game.remove_player(1)
+    small_blind.sitting_out = False
+    assert game.start_hand()
+    assert [p.user_id for p in game.players] == [2, 3, 4]
+    assert len(small_blind.hole_cards) == 2

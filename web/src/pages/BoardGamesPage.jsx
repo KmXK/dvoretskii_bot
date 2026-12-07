@@ -335,6 +335,7 @@ export default function BoardGamesPage() {
     const ws = new WebSocket(`${protocol}//${window.location.host}/ws/boardgames`)
     wsRef.current = ws
     ws.onopen = () => {
+      if (wsRef.current !== ws) return
       setConnected(true)
       ws.send(JSON.stringify({ type: 'auth', initData }))
       ws.send(JSON.stringify({ type: 'list_rooms' }))
@@ -342,6 +343,7 @@ export default function BoardGamesPage() {
       fetchStats()
     }
     ws.onmessage = (event) => {
+      if (wsRef.current !== ws) return
       const data = JSON.parse(event.data)
       if (data.type === 'rooms_list') setRooms(data.rooms || [])
       if (data.type === 'room_joined') { setRoom(data.room); setState(null) }
@@ -367,6 +369,8 @@ export default function BoardGamesPage() {
       // Игнорируем закрытие сокета, который уже заменён более новым.
       if (wsRef.current !== ws) return
       setConnected(false)
+      setRoom(null)
+      setState(null)
       // Не переподключаемся, если компонент размонтирован (намеренное закрытие).
       if (!closingRef.current) reconnectRef.current = setTimeout(() => connectRef.current?.(), 2000)
     }
@@ -381,7 +385,9 @@ export default function BoardGamesPage() {
     return () => {
       closingRef.current = true
       clearTimeout(reconnectRef.current)
-      wsRef.current?.close()
+      const ws = wsRef.current
+      wsRef.current = null
+      ws?.close()
     }
   }, [connect])
 

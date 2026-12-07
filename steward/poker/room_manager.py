@@ -67,7 +67,7 @@ class Room:
         self._bot_task: asyncio.Task | None = None
         self._blind_task: asyncio.Task | None = None
         self._turn_task: asyncio.Task | None = None
-        self._turn_key: tuple[int, int] | None = None
+        self._turn_key: tuple[int, str, int] | None = None
         self._turn_deadline: float | None = None
         self.ready_players: set[int] = set()
         self.chip_bank: dict[int, int] = {}
@@ -91,7 +91,7 @@ class Room:
         return len([p for p in self.game.players if not p.is_bot])
 
     def _total_players(self):
-        return len(self.game.players)
+        return sum(not p.left_room for p in self.game.players)
 
     def to_dict(self):
         human_players = [
@@ -189,12 +189,13 @@ class Room:
         await asyncio.sleep(_NEXT_HAND_DELAY)
         if not self.started:
             return
+        self._next_hand_task = None
         logger.info("room=%s auto-starting next hand after %ds", self.id, _NEXT_HAND_DELAY)
         await self._try_next_hand()
 
     async def _try_next_hand(self):
         humans_connected = len(self.connections)
-        if not self.started or humans_connected == 0:
+        if not self.started or self.game.phase != PHASE_SHOWDOWN or humans_connected == 0:
             logger.info(
                 "room=%s _try_next_hand skipped: started=%s connections=%d",
                 self.id, self.started, humans_connected,
@@ -202,10 +203,7 @@ class Room:
             return
 
         for p in self.game.players:
-            if p.user_id in self.connections:
-                p.sitting_out = False
-            if p.is_bot:
-                p.sitting_out = False
+            p.sitting_out = not p.is_bot and p.user_id not in self.connections
 
         seated = [p for p in self.game.players if not p.sitting_out and p.chips > 0]
         logger.info("room=%s _try_next_hand: seated=%d", self.id, len(seated))
@@ -233,24 +231,27 @@ class Room:
                 self._schedule_bot_if_needed()
         else:
             logger.info("room=%s game over, not enough players with chips", self.id)
-            if self._metrics:
-                self.emit_game_over(self._metrics)
-            self.started = False
-            self.game.phase = PHASE_WAITING
-            if self._blind_task and not self._blind_task.done():
-                self._blind_task.cancel()
-            self._blind_start_time = None
-            self.blind_level = 0
-            self.small_blind = self.base_small_blind
-            self.big_blind = self.base_big_blind
-            self.game.small_blind = self.small_blind
-            self.game.big_blind = self.big_blind
-            self.remove_all_bots()
-            self.game.players = [
-                p for p in self.game.players
-                if p.user_id in self.connections
-            ]
-            await self.broadcast({"type": "game_over"})
+            await self.end_game()
+            await self.broadcast({"type": "room_updated", "room": self.to_dict()})
+
+    async def end_game(self):
+        if self._metrics:
+            self.emit_game_over(self._metrics)
+        self.started = False
+        self.game.phase = PHASE_WAITING
+        if self._blind_task and not self._blind_task.done():
+            self._blind_task.cancel()
+        self._blind_start_time = None
+        self.blind_level = 0
+        self.small_blind = self.game.small_blind = self.base_small_blind
+        self.big_blind = self.game.big_blind = self.base_big_blind
+        self.game.discard_departed()
+        self.remove_all_bots()
+        self.bot_count = min(self.bot_count, 8 - self._human_count())
+        self.add_bots(self.bot_count)
+        if self.creator_id not in self.connections:
+            self.transfer_ownership()
+        await self.broadcast({"type": "game_over"})
 
     def queue_next_hand(self):
         if self._next_hand_task and not self._next_hand_task.done():
@@ -326,15 +327,15 @@ class Room:
     def _cancel_turn_timer(self):
         self._turn_key = None
         self._turn_deadline = None
-        if self._turn_task and not self._turn_task.done():
-            self._turn_task.cancel()
+        task, self._turn_task = self._turn_task, None
+        if task and task is not asyncio.current_task() and not task.done():
+            task.cancel()
 
     def _arm_turn_timer(self):
-        """Запускает таймер хода для текущего живого игрока-человека.
+        """Запускает таймер хода для текущего игрока-человека.
 
-        Боты ходят по собственному таймеру, отключившиеся авто-фолдятся при
-        разрыве — для них таймер не нужен. Если ход того же игрока уже идёт,
-        отсчёт не сбрасывается.
+        Боты ходят по собственному таймеру. Повторная рассылка состояния
+        в рамках того же хода сохраняет срок.
         """
         g = self.game
         if g.phase in (PHASE_WAITING, PHASE_SHOWDOWN):
@@ -345,10 +346,10 @@ class Room:
             self._cancel_turn_timer()
             return
         p = g.players[idx]
-        if p.is_bot or p.user_id not in self.connections:
+        if p.is_bot:
             self._cancel_turn_timer()
             return
-        key = (g.hand_num, idx)
+        key = (g.hand_num, g.phase, idx)
         if key == self._turn_key and self._turn_task and not self._turn_task.done():
             return
         self._cancel_turn_timer()
@@ -356,14 +357,14 @@ class Room:
         self._turn_deadline = time.time() + _TURN_TIMEOUT
         self._turn_task = asyncio.create_task(self._turn_timeout_fire(key))
 
-    async def _turn_timeout_fire(self, key: tuple[int, int]):
+    async def _turn_timeout_fire(self, key: tuple[int, str, int]):
         try:
             delay = max(0.0, (self._turn_deadline or time.time()) - time.time())
             await asyncio.sleep(delay)
             g = self.game
             if g.phase in (PHASE_WAITING, PHASE_SHOWDOWN):
                 return
-            if (g.hand_num, g.current_idx) != key:
+            if (g.hand_num, g.phase, g.current_idx) != key:
                 return
             await self._auto_act_current()
         except asyncio.CancelledError:
@@ -691,45 +692,24 @@ async def _leave(user_id: int, room: Room, metrics=None, repository: Repository 
             ]
             humans_with_chips = [p for p in active_with_chips if not p.is_bot]
 
-            if len(active_with_chips) < 2 or len(humans_with_chips) == 0:
+            if room.game.phase == PHASE_SHOWDOWN and (len(active_with_chips) < 2 or not humans_with_chips):
                 logger.info("room=%s not enough players after leave, ending game", room.id)
-                if room.game.phase == PHASE_SHOWDOWN and metrics:
-                    try:
-                        room._emit_hand_metrics(metrics)
-                    except Exception:
-                        logger.exception("room=%s _emit_hand_metrics failed in _leave", room.id)
                 if metrics:
-                    room.emit_game_over(metrics)
-                room.started = False
-                room.game.phase = PHASE_WAITING
-                if room._blind_task and not room._blind_task.done():
-                    room._blind_task.cancel()
-                room._blind_start_time = None
-                room.blind_level = 0
-                room.small_blind = room.base_small_blind
-                room.big_blind = room.base_big_blind
-                room.game.small_blind = room.small_blind
-                room.game.big_blind = room.big_blind
-                room.remove_all_bots()
-                room.game.players = [
-                    p for p in room.game.players
-                    if p.user_id in room.connections
-                ]
-                await room.broadcast({"type": "game_over"})
-            else:
+                    room._emit_hand_metrics(metrics)
+                await room.end_game()
+            elif room.game.phase == PHASE_SHOWDOWN:
+                await room._check_all_ready()
                 if room.game.phase == PHASE_SHOWDOWN:
-                    await room._check_all_ready()
-                    if room.game.phase != PHASE_SHOWDOWN:
-                        pass
-                    else:
-                        await room.send_states()
-                else:
+                    if not room._next_hand_task or room._next_hand_task.done():
+                        room.queue_next_hand()
                     await room.send_states()
-                    room._schedule_bot_if_needed()
+            else:
+                await room.send_states()
+                room._schedule_bot_if_needed()
 
         await room.broadcast({"type": "room_updated", "room": room.to_dict()})
-    else:
-        logger.info("room=%s no connections left, cleaning up", room.id)
+    elif not any(not p.is_bot and not p.left_room for p in room.game.players):
+        logger.info("room=%s last player left, cleaning up", room.id)
         _manager.cleanup_room(room.id)
 
     if room.play_for_monkeys and repository is not None:
@@ -750,6 +730,26 @@ async def _delayed_leave(user_id: int, room: Room, metrics=None, repository: Rep
         pass
 
 
+async def _resume_or_lobby(ws, user_id: int) -> Room | None:
+    room = _manager.get_room(_manager.player_rooms.get(user_id))
+    if room is None:
+        _manager.player_rooms.pop(user_id, None)
+        _manager.lobby_connections[user_id] = ws
+        await ws.send_str(json.dumps({"type": "authed"}))
+        return None
+
+    _manager.cancel_disconnect_timer(user_id)
+    room.connections[user_id] = ws
+    if not any(p.user_id == room.creator_id and not p.left_room for p in room.game.players):
+        room.creator_id = user_id
+    await ws.send_str(json.dumps({"type": "reconnected", "room": room.to_dict()}, ensure_ascii=False))
+    if room.started:
+        await room.send_states()
+        if room.game.phase == PHASE_SHOWDOWN and (not room._next_hand_task or room._next_hand_task.done()):
+            room.queue_next_hand()
+    return room
+
+
 async def poker_ws_handler(request: web.Request):
     from steward.api.auth import ws_session_user
     ws = web.WebSocketResponse()
@@ -762,31 +762,10 @@ async def poker_ws_handler(request: web.Request):
     current_room: Room | None = None
 
     cookie_auth = ws_session_user(request)
-    if cookie_auth:
-        user_id, user_name = cookie_auth
-        if user_id in _manager.player_rooms:
-            rid = _manager.player_rooms[user_id]
-            room = _manager.get_room(rid)
-            if room:
-                _manager.cancel_disconnect_timer(user_id)
-                current_room = room
-                room.connections[user_id] = ws
-                player = next((p for p in room.game.players if p.user_id == user_id), None)
-                if player:
-                    player.sitting_out = False
-                await ws.send_str(json.dumps({"type": "reconnected", "room": room.to_dict()}, ensure_ascii=False))
-                if room.started:
-                    state = room.game.state_for(user_id)
-                    state["readyPlayers"] = list(room.ready_players)
-                    room._inject_blind_info(state)
-                    await ws.send_str(json.dumps({"type": "game_state", "state": state}, ensure_ascii=False))
-                    if room.game.phase == PHASE_SHOWDOWN:
-                        room.queue_next_hand()
-        if not current_room:
-            _manager.lobby_connections[user_id] = ws
-            await ws.send_str(json.dumps({"type": "authed"}))
-
     try:
+        if cookie_auth:
+            user_id, user_name = cookie_auth
+            current_room = await _resume_or_lobby(ws, user_id)
         async for msg in ws:
             if msg.type == web.WSMsgType.TEXT:
                 try:
@@ -794,6 +773,10 @@ async def poker_ws_handler(request: web.Request):
                 except json.JSONDecodeError:
                     continue
 
+                if not isinstance(data, dict):
+                    continue
+                if current_room is not None and current_room.connections.get(user_id) is not ws:
+                    break
                 t = data.get("type")
 
                 if t == "auth":
@@ -812,29 +795,7 @@ async def poker_ws_handler(request: web.Request):
                         await ws.send_str(json.dumps({"type": "error", "message": "Telegram user required"}))
                         continue
 
-                    if user_id in _manager.player_rooms:
-                        rid = _manager.player_rooms[user_id]
-                        room = _manager.get_room(rid)
-                        if room:
-                            _manager.cancel_disconnect_timer(user_id)
-                            current_room = room
-                            room.connections[user_id] = ws
-                            player = next((p for p in room.game.players if p.user_id == user_id), None)
-                            if player:
-                                player.sitting_out = False
-                            logger.info("uid=%s reconnected to room=%s", user_id, rid)
-                            await ws.send_str(json.dumps({"type": "reconnected", "room": room.to_dict()}, ensure_ascii=False))
-                            if room.started:
-                                state = room.game.state_for(user_id)
-                                state["readyPlayers"] = list(room.ready_players)
-                                room._inject_blind_info(state)
-                                await ws.send_str(json.dumps({"type": "game_state", "state": state}, ensure_ascii=False))
-                                if room.game.phase == PHASE_SHOWDOWN:
-                                    room.queue_next_hand()
-                            continue
-
-                    _manager.lobby_connections[user_id] = ws
-                    await ws.send_str(json.dumps({"type": "authed"}))
+                    current_room = await _resume_or_lobby(ws, user_id)
 
                 elif t == "list_rooms":
                     await ws.send_str(json.dumps({"type": "rooms_list", "rooms": _manager.list_rooms()}, ensure_ascii=False))
@@ -970,34 +931,37 @@ async def poker_ws_handler(request: web.Request):
                         await ws.send_str(json.dumps({"type": "error", "message": "Only creator can start"}))
                         continue
 
-                    total = current_room._total_players()
-                    if total < 2:
+                    if current_room.started:
+                        await ws.send_str(json.dumps({"type": "error", "message": "Already started"}))
+                        continue
+                    participants = [
+                        p for p in current_room.game.players
+                        if p.is_bot or p.user_id in current_room.connections
+                    ]
+                    if len(participants) < 2:
                         await ws.send_str(json.dumps({"type": "error", "message": "Need 2+ players (including bots)"}))
                         continue
 
-                    current_room.game.players = [
-                        p for p in current_room.game.players
-                        if p.user_id in current_room.connections or p.is_bot
-                    ]
                     for p in current_room.game.players:
-                        p.chips = current_room.start_chips
-                        p.reset_hand()
-                        p.sitting_out = False
+                        p.sitting_out = p not in participants
+                        if not p.sitting_out and not current_room.play_for_monkeys:
+                            p.chips = current_room.start_chips
                     current_room.game.phase = PHASE_WAITING
                     current_room.game.results = None
                     current_room.game.last_action = None
+                    current_room._last_metrics_hand = 0
                     current_room.game.hand_num = 0
                     current_room.game.dealer_idx = -1
 
                     current_room.started = True
                     current_room.ready_players.clear()
                     current_room._metrics = metrics
-                    current_room.start_blind_timer()
                     ok = current_room.game.start_hand()
                     if not ok:
                         current_room.started = False
                         await ws.send_str(json.dumps({"type": "error", "message": "Cannot start game"}))
                         continue
+                    current_room.start_blind_timer()
                     logger.info("room=%s game started by uid=%s, hand #%d", current_room.id, user_id, current_room.game.hand_num)
                     if metrics:
                         current_room.emit_game_start(metrics)
@@ -1100,18 +1064,17 @@ async def poker_ws_handler(request: web.Request):
 
                     if bc is not None:
                         new_bc = max(0, min(7, int(bc)))
-                        current_room.bot_count = new_bc
                         current_room.remove_all_bots()
-                        if new_bc > 0:
-                            max_bots = 8 - len(current_room.connections)
-                            current_room.add_bots(min(new_bc, max_bots))
+                        current_room.bot_count = min(new_bc, 8 - current_room._human_count())
+                        current_room.add_bots(current_room.bot_count)
 
                     current_room.game.small_blind = current_room.small_blind
                     current_room.game.big_blind = current_room.big_blind
                     current_room.game.start_chips = current_room.start_chips
 
-                    for p in current_room.game.players:
-                        p.chips = current_room.start_chips
+                    if not current_room.play_for_monkeys:
+                        for p in current_room.game.players:
+                            p.chips = current_room.start_chips
 
                     await current_room.broadcast({"type": "room_updated", "room": current_room.to_dict()})
 
@@ -1120,45 +1083,24 @@ async def poker_ws_handler(request: web.Request):
     except Exception:
         logger.exception("poker ws error uid=%s", user_id)
     finally:
-        if user_id:
+        if _manager.lobby_connections.get(user_id) is ws:
             _manager.lobby_connections.pop(user_id, None)
-        if current_room and user_id:
+        if user_id is not None and current_room is None:
+            current_room = _manager.rooms.get(_manager.player_rooms.get(user_id))
+        if current_room and current_room.connections.get(user_id) is ws:
             current_room.connections.pop(user_id, None)
-
-            if current_room.started:
-                player = next((p for p in current_room.game.players if p.user_id == user_id), None)
-                if player:
-                    player.sitting_out = True
-
-                    idx = current_room.game.current_idx
-                    if (0 <= idx < len(current_room.game.players)
-                            and current_room.game.players[idx].user_id == user_id
-                            and current_room.game.phase not in (PHASE_WAITING, PHASE_SHOWDOWN)):
-                        try:
-                            current_room.game.action(user_id, "fold")
-                            await current_room.send_states()
-                            if current_room.game.phase == PHASE_SHOWDOWN:
-                                current_room.ready_players.clear()
-                                current_room._mark_bots_ready()
-                                current_room.ready_players.add(user_id)
-                                current_room.queue_next_hand()
-                            else:
-                                current_room._schedule_bot_if_needed()
-                        except Exception:
-                            logger.exception("room=%s auto-fold failed uid=%s", current_room.id, user_id)
-                    elif current_room.game.phase == PHASE_SHOWDOWN:
-                        current_room.ready_players.add(user_id)
-                        await current_room._check_all_ready()
-
-                try:
-                    await current_room.broadcast({"type": "room_updated", "room": current_room.to_dict()})
-                except Exception:
-                    pass
 
             _manager.cancel_disconnect_timer(user_id)
             _manager._disconnect_timers[user_id] = asyncio.create_task(
                 _delayed_leave(user_id, current_room, metrics, repository)
             )
             logger.info("uid=%s disconnected from room=%s, grace=%ds", user_id, current_room.id, _DISCONNECT_GRACE)
+
+            if current_room.started:
+                # Keep the existing turn deadline during reconnect, including all-in hands.
+                if current_room.game.phase == PHASE_SHOWDOWN:
+                    current_room.ready_players.add(user_id)
+                    await current_room._check_all_ready()
+                await current_room.broadcast({"type": "room_updated", "room": current_room.to_dict()})
 
     return ws
