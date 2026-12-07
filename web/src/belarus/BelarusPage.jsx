@@ -128,7 +128,7 @@ export default function BelarusPage() {
       {(screen === 'panorama' || screen === 'guess') && day.current && <section className="space-y-3">
         <div className="flex justify-between font-semibold"><span>Раунд {day.current.number} из 3</span><span className="text-gold">{day.score} очк.</span></div>
         {screen === 'panorama' ? <>
-          <Panorama key={day.date + day.current.number} round={day.current} mapsKey={day.maps_key} />
+          <Panorama key={day.date + day.current.number} round={day.current} mapsKey={day.maps_key} onGuess={() => setScreen('guess')} />
           <button className={primary} onClick={() => setScreen('guess')}>Указать на карте</button>
         </> : <>
           <GuessMap mapsKey={day.maps_key} onSelect={setGuess} />

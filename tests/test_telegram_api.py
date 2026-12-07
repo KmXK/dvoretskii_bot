@@ -33,6 +33,18 @@ class TestTelegramApiCalls:
         # by verifying bot.username was resolved correctly via getMe
         assert any(ep == "getMe" for ep, _ in mock.calls)
 
+    @pytest.mark.parametrize("chat_id", [12345, -100123456789])
+    async def test_belarus_command_opens_game_in_telegram(self, bot_and_mock, monkeypatch, chat_id):
+        from steward.features.belarus import BelarusFeature
+
+        bot, _ = bot_and_mock
+        monkeypatch.setenv("WEB_APP_SHORT_NAME", "test_app")
+        ctx = make_context("belarus", bot=bot, chat_id=chat_id)
+        assert await BelarusFeature().chat(ctx)
+        markup = ctx.message.reply_text.await_args.kwargs["reply_markup"]
+        button, = markup.inline_keyboard[0]
+        assert button.url == "https://t.me/testbot/test_app?startapp=belarus"
+
     async def test_bot_can_send_message(self, bot_and_mock):
         """Verify bot.send_message reaches the mock API with correct params."""
         bot, mock = bot_and_mock

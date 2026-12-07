@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 
-export default function Dropdown({ value, onChange, options, placeholder, className = '', compact = false }) {
+export default function Dropdown({ value, onChange, options, placeholder, ariaLabel, className = '', compact = false }) {
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
   const current = options.find(f => String(f.value) === String(value))
@@ -16,13 +16,16 @@ export default function Dropdown({ value, onChange, options, placeholder, classN
   return (
     <div ref={ref} className={`relative ${className}`}>
       <button
+        type="button"
+        aria-label={ariaLabel ? `${ariaLabel}: ${current?.label || placeholder || 'Выберите'}` : undefined}
+        aria-expanded={open}
         onClick={() => setOpen(o => !o)}
         className={`w-full bg-spotify-gray rounded-lg text-sm text-left flex items-center justify-between
           outline-none focus:ring-2 focus:ring-gold/50 ${
           compact ? 'px-2.5 py-1.5 text-xs' : 'px-4 py-2.5'
         } ${current ? 'text-white' : 'text-spotify-text'}`}
       >
-        {current?.label || placeholder || 'Выберите'}
+        <span className="truncate">{current?.label || placeholder || 'Выберите'}</span>
         <svg className={`w-4 h-4 text-zinc-400 transition-transform shrink-0 ml-1.5 ${open ? 'rotate-180' : ''}`}
           viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <path d="M6 9l6 6 6-6" />
@@ -39,6 +42,7 @@ export default function Dropdown({ value, onChange, options, placeholder, classN
           >
             {options.map(f => (
               <button
+                type="button"
                 key={f.value}
                 onClick={() => { onChange(f.value); setOpen(false) }}
                 className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${

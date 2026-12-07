@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Trophy } from 'lucide-react'
+import Dropdown from '../components/Dropdown'
 import { api } from '../api/client'
 import { useAuth } from '../context/useAuth'
 
@@ -33,12 +34,11 @@ export default function Leaderboard({ gameDate, completed }) {
   return <section className="space-y-3 rounded-2xl bg-spotify-gray p-4">
     <h2 className="flex items-center gap-2 font-bold"><Trophy size={18} className="text-gold" />Рейтинг чата</h2>
     {error ? <p>{error}</p> : !chat ? <p className="text-sm text-spotify-text">Рейтинг доступен участникам общих чатов Дворецкого.</p> : <>
-      <div className="flex flex-wrap gap-2">
-        <select aria-label="Чат для рейтинга" value={chat} onChange={e => setChat(e.target.value)}
-          className="max-w-full rounded-lg bg-spotify-dark p-2 text-sm">{chats.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
-        <select aria-label="Период рейтинга" value={period} onChange={e => setPeriod(e.target.value)} className="rounded-lg bg-spotify-dark p-2 text-sm">
-          <option value="day">Сегодня</option><option value="week">С понедельника</option>
-        </select>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <Dropdown ariaLabel="Чат для рейтинга" value={chat} onChange={setChat}
+          options={chats.map(c => ({ value: String(c.id), label: c.name }))} />
+        <Dropdown ariaLabel="Период рейтинга" value={period} onChange={setPeriod}
+          options={[{ value: 'day', label: 'Сегодня' }, { value: 'week', label: 'С понедельника' }]} />
       </div>
       {!current ? <p className="text-sm text-spotify-text">Загрузка…</p>
         : current.error ? <p role="alert">{current.error}</p>
