@@ -154,6 +154,7 @@ class FeatureContext:
         html: bool = False,
         markdown: bool = True,
         reply_to_message_id: int | None = None,
+        disable_web_page_preview: bool | None = None,
     ) -> Message:
         markup = keyboard.to_markup() if keyboard is not None else None
         parse_mode: str | None = None
@@ -167,6 +168,7 @@ class FeatureContext:
             reply_markup=markup,
             parse_mode=parse_mode,
             reply_to_message_id=reply_to_message_id,
+            disable_web_page_preview=disable_web_page_preview,
         )
 
     async def send_documents(self, chat_id: int, files: dict[str, bytes]):

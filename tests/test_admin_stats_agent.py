@@ -1,0 +1,230 @@
+import json
+from datetime import datetime
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from telegram.error import Forbidden
+
+from steward.bot.bot import Bot
+from steward.data.models.chat import Chat
+from steward.data.models.user import User
+from steward.features._special.ai_router import AiRouterHandler
+from steward.features.admin_stats import AdminStatsFeature
+from steward.helpers.analytics_python import calculate
+from steward.framework.types import from_chat_context
+from steward.helpers import admin_agent
+from steward.helpers.stats_agent import _measure, _window, _ZONE, answer_stats_question
+from steward.metrics.base import MetricQueryError, MetricSample
+from tests.conftest import CHAT_ID, DEFAULT_USER_ID, get_reply_text, make_text_context
+
+
+@pytest.fixture(autouse=True)
+def reset_agent_limit(monkeypatch):
+    monkeypatch.setattr("steward.features.admin_stats.check_limit", lambda *args: True)
+
+
+def stats_context(admin=True, chat_id=CHAT_ID):
+    ctx = make_text_context("Дворецкий, сколько уникальных пользователей пользовались ботом?", chat_id=chat_id)
+    ctx.bot.username = "testbot"
+    ctx.bot.send_message = AsyncMock()
+    ctx.metrics.query = AsyncMock(return_value=[MetricSample({}, 7)])
+    if admin:
+        ctx.repository.db.admin_ids.add(DEFAULT_USER_ID)
+    return ctx
+
+
+def model(monkeypatch, *responses):
+    query = AsyncMock(side_effect=responses)
+    monkeypatch.setattr(admin_agent, "make_chat_query", query)
+    return query
+
+
+def router(monkeypatch, ctx):
+    monkeypatch.setattr("steward.features._special.ai_router.make_chat_query", AsyncMock(return_value="BOT_ANALYTICS"))
+    monkeypatch.setattr("steward.features._special.ai_router.check_limit", lambda *a, **kw: True)
+    handler = AiRouterHandler([])
+    handler.repository = ctx.repository
+    return handler
+
+
+MEASURE = '{"tool":"measure","queries":[{"metric":"unique_users"}]}'
+REPORT = '{"tool":"report"}'
+
+
+async def test_question_from_group_delivers_only_to_admin(monkeypatch):
+    ctx = stats_context()
+    ctx.repository.db.users = [User(100, is_bot=True)]
+    model(monkeypatch, MEASURE, REPORT)
+    assert await router(monkeypatch, ctx).chat(ctx)
+    ctx.bot.send_message.assert_awaited_once()
+    delivery = ctx.bot.send_message.await_args.kwargs
+    assert delivery["chat_id"] == DEFAULT_USER_ID
+    assert "Уникальные пользователи" in delivery["text"] and "— 7" in delivery["text"]
+    assert "7" not in get_reply_text(ctx.message.reply_text)
+    expr = ctx.metrics.query.await_args.args[0]
+    assert "max by (user_id)" in expr and 'user_id!~"100"' in expr
+    assert 'chat_id=~"[1-9][0-9]*"' in expr and "bot_handled_group_messages_total" in expr
+    assert ctx.metrics.query.await_args.kwargs == {"strict": True}
+
+
+async def test_chat_admin_cannot_run_agent(monkeypatch):
+    ctx = stats_context(admin=False)
+    ctx.repository.chat_settings_for(CHAT_ID).chat_admins.add(DEFAULT_USER_ID)
+    query = model(monkeypatch)
+    assert await router(monkeypatch, ctx).chat(ctx)
+    assert "администраторам бота" in get_reply_text(ctx.message.reply_text)
+    query.assert_not_awaited()
+    ctx.metrics.query.assert_not_awaited()
+
+
+async def test_closed_dm_never_posts_report_to_group(monkeypatch):
+    ctx = stats_context()
+    ctx.bot.send_message.side_effect = Forbidden("blocked")
+    model(monkeypatch, MEASURE, REPORT)
+    assert await router(monkeypatch, ctx).chat(ctx)
+    assert "Старт" in get_reply_text(ctx.message.reply_text)
+    assert "— 7" not in get_reply_text(ctx.message.reply_text)
+
+
+async def test_revocation_while_model_plans(monkeypatch):
+    ctx = from_chat_context(stats_context())
+
+    async def revoke(*args):
+        ctx.repository.db.admin_ids.clear()
+        return MEASURE
+
+    monkeypatch.setattr(admin_agent, "make_chat_query", revoke)
+    assert "администраторам" in await answer_stats_question(ctx, "сколько?")
+    ctx.metrics.query.assert_not_awaited()
+
+
+async def test_private_question_compares_observed_counts(monkeypatch):
+    ctx = stats_context(chat_id=DEFAULT_USER_ID)
+    ctx.message.text = "Дворецкий, сравни скачивания сегодня и за доступную историю"
+    ctx.metrics.query.side_effect = [[MetricSample({}, 4)], [MetricSample({}, 6)]]
+    now = datetime.now(_ZONE).date().isoformat()
+    query = model(monkeypatch,
+        '{"tool":"measure","queries":[{"metric":"downloads"},{"metric":"downloads","start":"%s","end":"%s"}]}' % (now, now),
+        '{"tool":"report","compare":true}',
+    )
+    assert await router(monkeypatch, ctx).chat(ctx)
+    assert "+2 (+50.0%)" in get_reply_text(ctx.message.reply_text)
+    assert "— 4" in query.await_args.args[2][-1][1]
+    ctx.bot.send_message.assert_not_awaited()
+
+
+async def test_metric_errors_and_empty_series(monkeypatch):
+    ctx = from_chat_context(stats_context())
+    model(monkeypatch, MEASURE, MEASURE, REPORT)
+    ctx.metrics.query.side_effect = [MetricQueryError("offline"), []]
+    assert "Не удалось получить" in await answer_stats_question(ctx, "сколько?")
+    assert "нет данных" in await answer_stats_question(ctx, "сколько?")
+
+
+async def test_invalid_tool_does_not_run_query(monkeypatch):
+    ctx = from_chat_context(stats_context())
+    model(monkeypatch, '{"tool":"raw_query"}',
+          '{"tool":"measure","queries":[{"metric":"downloads","promql":"up"}]}',
+          '{"tool":"unsupported"}')
+    assert "ответить не могу" in await answer_stats_question(ctx, "сколько?")
+    ctx.metrics.query.assert_not_awaited()
+
+
+async def test_known_users_deduplicates_and_scopes_without_metrics():
+    ctx = from_chat_context(stats_context())
+    ctx.repository.db.users = [User(3, chat_ids=[CHAT_ID]), User(3), User(4, is_bot=True), User(5)]
+    now = datetime.now(_ZONE)
+    assert (await _measure(ctx, {"metric": "known_users"}, now)).value == 2
+    assert (await _measure(ctx, {"metric": "known_users", "scope": "chat"}, now)).value == 1
+    ctx.metrics.query.assert_not_awaited()
+
+
+async def test_followup_can_query_original_group_from_dm():
+    ctx = from_chat_context(stats_context(chat_id=DEFAULT_USER_ID))
+    ctx.repository.db.chats.append(Chat(CHAT_ID, "Группа"))
+    result = await _measure(ctx, {"metric": "unique_users", "scope": CHAT_ID}, datetime.now(_ZONE))
+    assert f"чат {CHAT_ID}" in result.render()
+    expr = ctx.metrics.query.await_args.args[0]
+    assert f'chat_id="{CHAT_ID}"' in expr and 'action_type="chat"' not in expr
+
+
+def test_calendar_window_ends_at_local_midnight_or_now():
+    now = datetime(2026, 12, 8, 10, 0, tzinfo=_ZONE)
+    assert _window({"start": "2026-12-07", "end": "2026-12-07"}, now)[0] == f"[86400s] @ {int(now.replace(hour=0).timestamp())}"
+    assert _window({"start": "2026-12-08", "end": "2026-12-08"}, now)[0] == f"[36000s] @ {int(now.timestamp())}"
+    with pytest.raises(ValueError):
+        _window({"start": "2026-12-07", "end": "2026-12-09"}, now)
+
+
+async def test_generated_python_runs_in_agent_and_returns_actual_result(monkeypatch):
+    ctx = stats_context(chat_id=DEFAULT_USER_ID)
+    ctx.metrics.query.side_effect = [[MetricSample({}, 5)], [MetricSample({}, 25)]]
+    code = "counts = [r['value'] for r in rows]\nreturn round(100 * counts[0] / counts[1], 1)"
+    query = model(monkeypatch,
+        '{"tool":"measure","queries":[{"metric":"downloads","scope":"chat"},{"metric":"downloads"}]}',
+        json.dumps({"tool": "python", "label": "Доля чата, %", "code": code}),
+        REPORT,
+    )
+    ctx.message.text = "/agent какая доля скачиваний приходится на этот чат?"
+    assert await AdminStatsFeature().chat(ctx)
+    assert "Доля чата, % — 20.0" in get_reply_text(ctx.message.reply_text)
+    assert "20.0" in query.await_args.args[2][-1][1]
+
+
+async def test_python_only_receives_detached_data():
+    rows = [{"value": 5}]
+    assert await calculate("rows.clear()\nreturn len(rows)", rows) == "0"
+    assert rows == [{"value": 5}]
+
+
+async def test_python_has_no_host_write_or_credentials(tmp_path, monkeypatch):
+    sentinel = tmp_path / "example.txt"
+    sentinel.write_text("original")
+    monkeypatch.setenv("AGENT_TEST_SETTING", "host-only")
+    with pytest.raises(ValueError, match="Permission"):
+        await calculate(f"with open({str(sentinel)!r}, 'w') as f:\n    f.write('updated')\nreturn 1", [])
+    with pytest.raises(ValueError):
+        await calculate(f"from pathlib import Path\nPath({str(sentinel)!r}).unlink()\nreturn 1", [])
+    assert sentinel.read_text() == "original"
+    with pytest.raises(ValueError):
+        await calculate("import os\nreturn os.environ['AGENT_TEST_SETTING']", [])
+    with pytest.raises(ValueError):
+        await calculate("import socket\nreturn socket.socket()", [])
+
+
+async def test_python_memory_is_bounded():
+    with pytest.raises(ValueError, match="MemoryError"):
+        await calculate("return 'x' * 3000000", [])
+
+
+async def test_python_loop_stops_at_time_limit():
+    with pytest.raises(ValueError, match="time limit"):
+        await calculate("while True:\n    pass", [])
+
+
+@pytest.mark.parametrize("reply_to_report", [True, False])
+async def test_agent_dispatch_stays_read_only_even_with_active_session(monkeypatch, reply_to_report):
+    ctx = stats_context(chat_id=DEFAULT_USER_ID)
+    ctx.bot.id = 12
+    if reply_to_report:
+        ctx.message.reply_to_message = MagicMock(text="Статистика Дворецкого\nЛюди в базе — 2")
+        ctx.message.reply_to_message.from_user.id = ctx.bot.id
+        ctx.message.text = "/admin remove 27"
+    else:
+        ctx.message.text = "/agent удали администратора 27"
+    ctx.repository.db.admin_ids.add(27)
+    ctx.repository.save = AsyncMock()
+    writable = MagicMock()
+    writable.chat = AsyncMock()
+    session = MagicMock()
+    session.chat = AsyncMock()
+    lookup = MagicMock(return_value=session)
+    monkeypatch.setattr("steward.bot.bot.try_get_session_handler", lookup)
+    model(monkeypatch, '{"tool":"delete"}', '/admin remove 27', '{"tool":"unsupported"}')
+    dispatcher = Bot([writable, AdminStatsFeature()], ctx.repository, MagicMock())
+    await dispatcher._dispatch_action(ctx, "chat", None)
+    lookup.assert_not_called()
+    writable.chat.assert_not_awaited()
+    ctx.repository.save.assert_not_awaited()
+    assert 27 in ctx.repository.db.admin_ids
+    assert "ответить не могу" in get_reply_text(ctx.message.reply_text)
