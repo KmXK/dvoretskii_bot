@@ -23,6 +23,7 @@ NOW = datetime(2026, 12, 8, 15, 30, tzinfo=_ZONE)
 
 def setup():
     ctx = make_text_context("/agent Построй диаграмму участников")
+    ctx.message.reply_text.return_value = AsyncMock()
     ctx.repository.db.admin_ids.add(DEFAULT_USER_ID)
     ctx.repository.db.users = [
         User(1, first_name="Нина"),
@@ -165,6 +166,7 @@ async def test_chart_entry_delivery_followup_and_auth(monkeypatch):
     monkeypatch.setattr(admin_agent, "make_text_query", llm)
     monkeypatch.setattr("steward.features.admin_stats.check_limit", lambda *args: True)
     assert await AdminStatsFeature().chat(ctx)
+    ctx.message.reply_text.return_value.delete.assert_awaited_once()
     attachment = ctx.message.reply_photo.await_args.kwargs
     assert "Двойной баланс" in attachment["caption"] and "200" in attachment["caption"]
     assert attachment["photo"].startswith(b"\x89PNG")
@@ -223,7 +225,7 @@ async def test_named_results_join_across_independent_windows(monkeypatch):
     )
     monkeypatch.setattr("steward.features.admin_stats.check_limit", lambda *args: True)
     assert await AdminStatsFeature().chat(ctx)
-    assert "Лев" in ctx.message.reply_text.await_args.kwargs["text"]
+    assert "Лев" in ctx.message.reply_text.return_value.edit_text.await_args.args[0]
     assert ctx.metrics.query.await_count == 2
 
 
@@ -239,4 +241,4 @@ async def test_chart_rejected_by_telegram_still_delivers_report_in_chat(monkeypa
     monkeypatch.setattr("steward.features.admin_stats.check_limit", lambda *args: True)
     ctx.message.reply_photo.side_effect = BadRequest("Photo rejected")
     assert await AdminStatsFeature().chat(ctx)
-    assert prepared.text in ctx.message.reply_text.await_args.kwargs["text"]
+    assert prepared.text in ctx.message.reply_text.return_value.edit_text.await_args.args[0]

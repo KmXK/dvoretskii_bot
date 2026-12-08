@@ -22,6 +22,7 @@ from steward.handlers.handler import Handler
 from steward.helpers.ai import Model, get_prompt, make_text_query
 from steward.helpers.command_validation import ValidationArgumentsError
 from steward.helpers.limiter import Duration, check_limit
+from steward.helpers.tg_streaming import typing_status
 
 logger = logging.getLogger(__name__)
 
@@ -145,13 +146,14 @@ class AiRouterHandler(Feature):
             ai_input = f"Контекст сообщения: {reply_context}\n\nЗапрос: {user_request}"
 
         try:
-            response = await make_text_query(
-                ctx.user_id,
-                Model.SMART,
-                [("user", ai_input)],
-                prompt,
-                provider_timeout=20,
-            )
+            async with typing_status(ctx.message):
+                response = await make_text_query(
+                    ctx.user_id,
+                    Model.SMART,
+                    [("user", ai_input)],
+                    prompt,
+                    provider_timeout=20,
+                )
         except Exception as e:
             logger.exception("AI router query failed (all providers): %s", e)
             await ctx.reply("Не удалось обработать обращение. Попробуй чуть позже.", markdown=False)

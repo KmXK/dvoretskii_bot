@@ -4,6 +4,7 @@ from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from telegram.error import BadRequest
 
 from steward.bot.bot import Bot
 from steward.data.models.chat import Chat
@@ -25,6 +26,7 @@ def reset_agent_limit(monkeypatch):
 
 def stats_context(admin=True, chat_id=CHAT_ID):
     ctx = make_text_context("Дворецкий, сколько уникальных пользователей пользовались ботом?", chat_id=chat_id)
+    ctx.message.reply_text.return_value = AsyncMock()
     ctx.bot.username = "testbot"
     ctx.bot.send_message = AsyncMock()
     ctx.metrics.query = AsyncMock(return_value=[MetricSample({}, 7)])
@@ -57,13 +59,62 @@ async def test_question_from_group_replies_to_source_message(monkeypatch):
     model(monkeypatch, MEASURE, REPORT)
     assert await router(monkeypatch, ctx).chat(ctx)
     ctx.message.reply_text.assert_awaited_once()
-    report = get_reply_text(ctx.message.reply_text)
+    report = get_reply_text(ctx.message.reply_text.return_value.edit_text)
     assert "Уникальные пользователи" in report and "— 7" in report
     ctx.bot.send_message.assert_not_awaited()
     expr = ctx.metrics.query.await_args.args[0]
     assert "max by (user_id)" in expr and 'user_id!~"100"' in expr
     assert 'chat_id=~"[1-9][0-9]*"' in expr and "bot_handled_group_messages_total" in expr
     assert ctx.metrics.query.await_args.kwargs == {"strict": True}
+
+
+async def test_thinking_in_topic_until_report_is_ready(monkeypatch):
+    ctx = stats_context()
+    ctx.message.is_topic_message = True
+    ctx.message.message_thread_id = 42
+    ctx.message.chat_id = CHAT_ID
+    typing = AsyncMock()
+    ctx.message.get_bot.return_value.send_chat_action = typing
+    status = ctx.message.reply_text.return_value
+    pending = asyncio.Event()
+    release = asyncio.Event()
+
+    async def calculate_report(*args):
+        ctx.message.reply_text.assert_awaited_once()
+        assert get_reply_text(ctx.message.reply_text) == "<i>Думаю…</i>"
+        pending.set()
+        await release.wait()
+        return "Семь пользователей"
+
+    monkeypatch.setattr("steward.helpers.tg_streaming.random_phrase", lambda: "Думаю")
+    monkeypatch.setattr("steward.helpers.tg_streaming._TYPING_REFRESH", 0.001)
+    monkeypatch.setattr("steward.features.admin_stats.answer_stats_question", calculate_report)
+    task = asyncio.create_task(AdminStatsFeature().chat(ctx))
+    try:
+        async with asyncio.timeout(2):
+            await pending.wait()
+            while typing.await_count < 2:
+                await asyncio.sleep(0.001)
+        status.edit_text.assert_not_awaited()
+        assert typing.await_args.kwargs == dict(chat_id=CHAT_ID, action="typing", message_thread_id=42)
+    finally:
+        release.set()
+        await task
+    count = typing.await_count
+    await asyncio.sleep(0.01)
+    assert typing.await_count == count
+    assert "Семь пользователей" in get_reply_text(status.edit_text)
+    status.delete.assert_not_awaited()
+
+
+async def test_uneditable_status_delivers_separate_reply(monkeypatch):
+    ctx = stats_context()
+    status = ctx.message.reply_text.return_value
+    status.edit_text.side_effect = BadRequest("message to edit not found")
+    model(monkeypatch, MEASURE, REPORT)
+    assert await AdminStatsFeature().chat(ctx)
+    assert "— 7" in get_reply_text(ctx.message.reply_text)
+    status.delete.assert_awaited_once()
 
 
 @pytest.mark.parametrize("provider", ["nvidia", "openrouter", "failover"])
@@ -81,7 +132,7 @@ async def test_addressed_question_and_agent_share_ai_model(monkeypatch, provider
     handler.repository = ctx.repository
 
     assert await handler.chat(ctx)
-    assert "— 7" in get_reply_text(ctx.message.reply_text)
+    assert "— 7" in get_reply_text(ctx.message.reply_text.return_value.edit_text)
     for name, calls, count in [
         ("nvidia", nvidia.await_args_list, 0 if provider == "openrouter" else 3),
         ("openrouter", openrouter.await_args_list, 0 if provider == "nvidia" else 3),
@@ -171,7 +222,7 @@ async def test_private_question_compares_observed_counts(monkeypatch):
         '{"tool":"report","compare":true}',
     )
     assert await router(monkeypatch, ctx).chat(ctx)
-    assert "+2 (+50.0%)" in get_reply_text(ctx.message.reply_text)
+    assert "+2 (+50.0%)" in get_reply_text(ctx.message.reply_text.return_value.edit_text)
     assert "— 4" in query.await_args.args[2][-1][1]
     ctx.bot.send_message.assert_not_awaited()
 
@@ -230,7 +281,7 @@ async def test_generated_python_runs_in_agent_and_returns_actual_result(monkeypa
     )
     ctx.message.text = "/agent какая доля скачиваний приходится на этот чат?"
     assert await AdminStatsFeature().chat(ctx)
-    assert "Доля чата, % — 20.0" in get_reply_text(ctx.message.reply_text)
+    assert "Доля чата, % — 20.0" in get_reply_text(ctx.message.reply_text.return_value.edit_text)
     assert "20.0" in query.await_args.args[2][-1][1]
 
 
@@ -290,4 +341,4 @@ async def test_agent_dispatch_stays_read_only_even_with_active_session(monkeypat
     writable.chat.assert_not_awaited()
     ctx.repository.save.assert_not_awaited()
     assert 27 in ctx.repository.db.admin_ids
-    assert "ответить не могу" in get_reply_text(ctx.message.reply_text)
+    assert "ответить не могу" in get_reply_text(ctx.message.reply_text.return_value.edit_text)
