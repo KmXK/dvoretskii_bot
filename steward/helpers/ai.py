@@ -291,6 +291,9 @@ async def make_openrouter_query(
     _check_openrouter_limits(user_id)
     payload = _openrouter_payload(model, messages, system_prompt, max_tokens)
 
+    if timeout_seconds is not None:
+        client = client.with_options(timeout=timeout_seconds, max_retries=0)
+
     def _call():
         return client.chat.completions.create(**payload, stream=False)
 
@@ -426,8 +429,12 @@ async def make_nvidia_query(
     system_prompt: str = "",
     max_tokens: int = 1024,
     temperature: float = 0.2,
+    *,
+    timeout_seconds: float | None = None,
 ) -> str:
     client = _ensure_nvidia_client()
+    if timeout_seconds is not None:
+        client = client.with_options(timeout=timeout_seconds, max_retries=0)
     _check_nvidia_limits(user_id)
     payload = {
         "model": model,
@@ -444,25 +451,10 @@ async def make_nvidia_query(
     content = response.choices[0].message.content
     if not isinstance(content, str):
         raise RuntimeError(f"NVIDIA response is not a string: {type(content).__name__}")
-    return _clean_nvidia_text(content)
-
-
-async def make_chat_query(
-    user_id,
-    model: str,
-    messages: list[tuple[str, str]],
-    system_prompt: str = "",
-) -> str:
-    if nvidia_is_configured():
-        try:
-            return await make_nvidia_query(
-                user_id, resolve_model(model, "nvidia"), messages, system_prompt
-            )
-        except Exception as e:
-            logger.warning("chat_query: NVIDIA failed, falling back to Yandex: %s", e)
-    return await make_yandex_ai_query(
-        user_id, messages, system_prompt, resolve_model(model, "yandex")
-    )
+    text = _clean_nvidia_text(content)
+    if not text:
+        raise ValueError("NVIDIA returned an empty text response")
+    return text
 
 
 async def make_nvidia_stream(
@@ -545,16 +537,21 @@ async def make_text_query(
     model: str,
     messages: list[tuple[str, str]],
     system_prompt: str = "",
+    *,
+    provider_timeout: float | None = None,
 ) -> str:
     if nvidia_is_configured():
         try:
-            return await make_nvidia_query(
-                user_id, resolve_model(model, "nvidia"), messages, system_prompt
-            )
+            async with asyncio.timeout(provider_timeout):
+                return await make_nvidia_query(
+                    user_id, resolve_model(model, "nvidia"), messages, system_prompt,
+                    timeout_seconds=provider_timeout,
+                )
         except Exception as e:
             logger.warning("text_query: NVIDIA failed, falling back to OpenRouter: %s", e)
     return await make_openrouter_query(
-        user_id, resolve_model(model, "openrouter"), messages, system_prompt
+        user_id, resolve_model(model, "openrouter"), messages, system_prompt,
+        timeout_seconds=provider_timeout,
     )
 
 

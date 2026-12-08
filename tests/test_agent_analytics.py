@@ -162,7 +162,7 @@ async def test_chart_entry_delivery_followup_and_auth(monkeypatch):
         {"tool": "report", "chart": {"type": "donut", "x": "имя", "y": "всего"}},
     ]
     llm = AsyncMock(side_effect=[json.dumps(p) for p in plan])
-    monkeypatch.setattr(admin_agent, "make_chat_query", llm)
+    monkeypatch.setattr(admin_agent, "make_text_query", llm)
     monkeypatch.setattr("steward.features.admin_stats.check_limit", lambda *args: True)
     assert await AdminStatsFeature().chat(ctx)
     attachment = ctx.message.reply_photo.await_args.kwargs
@@ -219,7 +219,7 @@ async def test_named_results_join_across_independent_windows(monkeypatch):
         {"tool": "report"},
     ]
     monkeypatch.setattr(
-        admin_agent, "make_chat_query", AsyncMock(side_effect=[json.dumps(a) for a in actions])
+        admin_agent, "make_text_query", AsyncMock(side_effect=[json.dumps(a) for a in actions])
     )
     monkeypatch.setattr("steward.features.admin_stats.check_limit", lambda *args: True)
     assert await AdminStatsFeature().chat(ctx)
