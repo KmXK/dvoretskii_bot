@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Flag, MapPin, Share2, Users } from 'lucide-react'
+import { Flag, MapPin } from 'lucide-react'
 import { api } from '../api/client'
 import { useAuth } from '../context/useAuth'
 import Panorama from './Panorama'
+import DailyShare from './DailyShare'
 import DuelPage from './DuelPage'
 import GuessMap from './GuessMap'
 import Leaderboard from './Leaderboard'
@@ -34,6 +35,7 @@ function Game({ kind, id, code, navigate }) {
   const [screen, setScreen] = useState('intro')
   const [guess, setGuess] = useState(null)
   const [review, setReview] = useState(0)
+  const [panoramaOpen, setPanoramaOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [shareFallback, setShareFallback] = useState('')
@@ -46,6 +48,7 @@ function Game({ kind, id, code, navigate }) {
       const data = await api.get(path)
       if (!active.current || current !== generation.current) return
       setDay(data)
+      setPanoramaOpen(false)
       setScreen(data.answers?.length ? 'review' : 'intro')
       setReview(Math.max(0, (data.answers?.length || 0) - 1))
       setError('')
@@ -119,25 +122,6 @@ function Game({ kind, id, code, navigate }) {
       if (e.status === 409) await load()
       if (active.current) setError(e.message)
     } finally { if (active.current) setBusy(false) }
-  }
-
-  async function share(invite) {
-    const link = new URL('/belarus', window.location.origin)
-    if (invite) link.searchParams.set('challenge', day.share_code)
-    const best = Math.min(...day.answers.map(a => a.distance_m))
-    const text = invite ? 'Я прошёл «Беларусь дня». Сыграй сегодня и сравни наши метки.'
-      : 'Беларусь дня · ' + day.score + '/3000 · лучший раунд ' + distance(best) + ' 🐵'
-    if (mode === 'miniapp' && webApp?.openTelegramLink) {
-      webApp.openTelegramLink('https://t.me/share/url?' + new URLSearchParams({ url: link.href, text }))
-      return
-    }
-    try {
-      if (navigator.share) await navigator.share({ text, url: link.href })
-      else {
-        await navigator.clipboard.writeText(text + '\n' + link.href)
-        setShareFallback('Скопировано')
-      }
-    } catch (e) { if (e.name !== 'AbortError') setShareFallback(text + '\n' + link.href) }
   }
 
   async function startGame(nextKind) {
@@ -244,13 +228,16 @@ function Game({ kind, id, code, navigate }) {
         <p className="text-sm text-spotify-text">{answer.region} · Твоя ошибка {distance(answer.distance_m)} · {answer.points} очк.
           {friend && <> · У друга {distance(friend.distance_m)} и {friend.points} очк.</>}</p>
         <GuessMap mapsKey={day.maps_key} keyCount={day.maps_key_count} answer={answer} friend={friend} />
+        {daily && complete && <details className="rounded-xl bg-spotify-gray p-3"
+          onToggle={event => setPanoramaOpen(event.currentTarget.open)}>
+          <summary className="cursor-pointer py-1 font-semibold">Панорама раунда {review + 1}</summary>
+          {panoramaOpen && <div className="mt-3 space-y-2">
+            <Panorama key={review} round={answer} mapsKey={day.maps_key} keyCount={day.maps_key_count} />
+          </div>}
+        </details>}
         {day.current ? <button className={primary} onClick={seePanorama}>Следующий раунд</button> : !daily ? (
           !day.waiting_for_guest && <button className={primary} disabled={busy} onClick={() => startGame(kind)}>{duel ? 'Новая дуэль' : 'Играть ещё'}</button>
-        ) : <>
-          <div className="flex flex-wrap gap-2"><button className={primary} onClick={() => share(false)}><Share2 className="mr-2 inline" size={16} />Поделиться итогом</button>
-            <button className={secondary} onClick={() => share(true)}><Users className="mr-2 inline" size={16} />Сравнить игру дня</button></div>
-          {shareFallback && <p role="status" className="select-all break-all text-sm text-spotify-text">{shareFallback}</p>}
-        </>}
+        ) : <DailyShare key={day.date} day={day} />}
       </section>}
       {daily && <Leaderboard gameDate={stamp} completed={complete} />}
       <footer className="text-xs text-spotify-text"><a className="underline" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">Точки © OpenStreetMap</a>

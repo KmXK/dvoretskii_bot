@@ -12,9 +12,12 @@ from datetime import date, timedelta
 from weakref import WeakKeyDictionary
 
 from aiohttp import web
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InlineQueryResultCachedPhoto
+from telegram.error import TelegramError
 
 from steward.api.auth import require_user
 from steward.belarus import duel, game
+from steward.belarus.share_image import render_daily_result
 from steward.data.models.belarus import BelarusAttempt, BelarusDuel, BelarusMatch, DuelPin
 from steward.data.models.user import User
 from steward.helpers.webapp import get_webapp_deep_link
@@ -65,7 +68,7 @@ def settle_duel(repo, match):
 
 
 def result(round_, guess):
-    return {"target": [round_.lat, round_.lon], "settlement": round_.settlement,
+    return {"target": [round_.lat, round_.lon], "panorama": round_.panorama_url, "settlement": round_.settlement,
             "region": round_.region, **asdict(guess)}
 
 
@@ -362,6 +365,45 @@ class BelarusGame:
                             metrics.inc("belarus_duel_monkeys_total", {"user_id": player}, entry.reward)
             return response()
 
+    async def share_image(self, request):
+        uid = require_user(request)
+        async with self.lock:
+            key, day = await self.open_day(request.app["repository"])
+            if request.match_info["date"] != key:
+                raise web.HTTPConflict(text="Началось новое задание дня")
+            attempt = day.attempts.get(str(uid))
+            if not attempt or len(attempt.guesses) != len(day.rounds):
+                raise web.HTTPConflict(text="Сначала заверши игру дня")
+            guesses = tuple(attempt.guesses)
+            code = attempt.share_code
+
+        png = await asyncio.to_thread(render_daily_result, date.fromisoformat(key), guesses)
+        if request.method == "GET":
+            return web.Response(body=png, content_type="image/png", headers={"Cache-Control": "private, no-store"})
+
+        bot = request.app.get("bot")
+        compare = request.query.get("compare") == "1"
+        link = get_webapp_deep_link(bot, f"challenge_{code}" if compare else "belarus") if bot else None
+        if not link:
+            raise web.HTTPServiceUnavailable(text="Не удалось получить ссылку на игру")
+        caption = "Сыграй в «Беларусь дня» и сравни наши метки." if compare else "Мой результат в «Беларусь дня»"
+        try:
+            msg = await bot.send_photo(chat_id=uid, photo=png, disable_notification=True)
+            with suppress(TelegramError):
+                await bot.delete_message(chat_id=uid, message_id=msg.message_id)
+            result = InlineQueryResultCachedPhoto(
+                id=secrets.token_urlsafe(16), photo_file_id=msg.photo[-1].file_id, caption=caption,
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Открыть", url=link)]]),
+            )
+            prepared = await bot.save_prepared_inline_message(
+                uid, result, allow_user_chats=True, allow_group_chats=True,
+                allow_channel_chats=True, allow_bot_chats=False,
+            )
+        except TelegramError:
+            logging.getLogger(__name__).exception("Belarus daily share preparation failed")
+            raise web.HTTPBadGateway(text="Не удалось подготовить картинку для Telegram")
+        return web.json_response({"prepared_message_id": prepared.id})
+
     async def ranking(self, request):
         uid = require_user(request)
         repo = request.app["repository"]
@@ -426,6 +468,8 @@ def register_routes(app):
     handlers = game_for(app["repository"])
     app.cleanup_ctx.append(handlers.ticker)
     app.router.add_get("/api/belarus/today", handlers.today)
+    app.router.add_get("/api/belarus/daily/{date}/share-image", handlers.share_image, allow_head=False)
+    app.router.add_post("/api/belarus/daily/{date}/share-image", handlers.share_image)
     app.router.add_post("/api/belarus/guess", handlers.guess)
     app.router.add_get("/api/belarus/ranking/{chat_id}", handlers.ranking)
     app.router.add_get("/api/belarus/challenge/{code}", handlers.challenge)
