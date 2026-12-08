@@ -37,10 +37,15 @@ from telegram import (
     InlineQueryResult,
     InlineQueryResultArticle,
     InlineQueryResultCachedAudio,
+    InlineQueryResultCachedDocument,
+    InlineQueryResultCachedGif,
+    InlineQueryResultCachedMpeg4Gif,
     InlineQueryResultCachedPhoto,
     InlineQueryResultCachedVideo,
     InputFile,
+    InputMediaAnimation,
     InputMediaAudio,
+    InputMediaDocument,
     InputMediaPhoto,
     InputMediaVideo,
     InputMessageContent,
@@ -64,7 +69,8 @@ from steward.features.download.image_description import (
     append_image_description,
     describe_image_files,
 )
-from steward.features.download.video_cache import CachedMedia
+from steward.features.download.pinterest import prepare_pin_files, prepare_pin_video
+from steward.features.download.video_cache import CachedMedia, cached_animation
 from steward.helpers.photo_slideshow import build_photo_slideshow
 from steward.features.download.yt import (
     _TIKTOK_AUTO_LIMIT,
@@ -126,22 +132,36 @@ async def _delete_quietly(bot: ExtBot, msg: Message) -> None:
 # ── Загрузчики: url -> залитые в Telegram медиа ──────────────────────────────
 
 
+async def _upload_animation(path: Path, bot: ExtBot, caption: str | None) -> CachedMedia:
+    with path.open("rb") as file:
+        msg = await bot.send_animation(_upload_chat_id(), file, disable_notification=True)
+    await _delete_quietly(bot, msg)
+    if msg.animation is None:
+        raise RuntimeError("служебная загрузка вернула не анимацию")
+    return cached_animation(msg.animation, caption, thumbnail_id(msg), path.suffix)
+
+
 async def _upload_video(
     url: str,
     bot: ExtBot,
     video_format: str = "(bv+ba)/best",
     fallback_format: str | None = None,
+    type_name: str = "inline",
 ) -> list[CachedMedia]:
     with tempfile.TemporaryDirectory(prefix="inline_video_") as dir:
         info, filepath = await download_video_file(
             url,
             dir,
-            type_name="inline",
+            type_name=type_name,
             video_format=video_format,
             fallback_format=fallback_format,
         )
 
         caption = _make_caption(info)
+        if type_name == "pinterest":
+            pin = await prepare_pin_video(Path(filepath), info)
+            if pin.kind == "animation":
+                return [await _upload_animation(pin.path, bot, caption)]
         width = height = duration = None
         if isinstance(info, dict):
             width = info.get("width")
@@ -173,24 +193,40 @@ async def _upload_video(
     )]
 
 
-async def _upload_images(url: str, bot: ExtBot) -> list[CachedMedia]:
+async def _upload_images(url: str, bot: ExtBot, *, pinterest: bool = False) -> list[CachedMedia]:
     with tempfile.TemporaryDirectory(prefix="inline_images_") as dir:
         images, audios, metadata = await download_image_files(url, dir)
-        if not images and not audios:
+        if pinterest:
+            files = [(str(item.path), item.kind) for item in await prepare_pin_files(images, metadata)]
+        else:
+            files = [(path, "video" if is_video_file(path) else "photo") for path in images]
+        if not files and not audios:
             raise RuntimeError("gallery-dl не нашёл медиа")
         chat_id = _upload_chat_id()
         description = await describe_image_files(
-            [Path(path) for path in images if not is_video_file(path)]
+            [Path(path) for path, kind in files if kind != "video"]
         )
         caption = append_image_description(
             _make_caption(metadata, _IMAGE_POST_CAPTION_LIMIT),
             description,
         )
 
-        async def upload_media(path: str) -> CachedMedia:
-            is_video = is_video_file(path)
+        async def upload_media(path: str, kind: str) -> CachedMedia:
+            if kind == "animation":
+                return await _upload_animation(Path(path), bot, caption)
+            if kind == "document":
+                with open(path, "rb") as file:
+                    msg = await bot.send_document(
+                        chat_id, file, disable_content_type_detection=True, disable_notification=True,
+                    )
+                await _delete_quietly(bot, msg)
+                if msg.document is None:
+                    raise RuntimeError("служебная загрузка вернула не документ")
+                return CachedMedia(
+                    msg.document.file_id, kind="document", caption=caption, thumbnail_id=thumbnail_id(msg),
+                )
             with open(path, "rb") as file:
-                if is_video:
+                if kind == "video":
                     msg = await bot.send_video(
                         chat_id,
                         file,
@@ -204,7 +240,7 @@ async def _upload_images(url: str, bot: ExtBot) -> list[CachedMedia]:
                         disable_notification=True,
                     )
 
-            if is_video:
+            if kind == "video":
                 if msg.video is None:
                     raise RuntimeError("служебная загрузка вернула не видео")
                 media = CachedMedia(
@@ -239,7 +275,7 @@ async def _upload_images(url: str, bot: ExtBot) -> list[CachedMedia]:
             await _delete_quietly(bot, msg)
             return CachedMedia(file_id=msg.audio.file_id, kind="audio", thumbnail_id=thumbnail_id(msg))
 
-        tasks = [upload_media(p) for p in images[:_MEDIA_LIMIT]]
+        tasks = [upload_media(path, kind) for path, kind in files[:_MEDIA_LIMIT]]
         tasks += [upload_audio(p) for p in audios[:1]]
         return list(await asyncio.gather(*tasks))
 
@@ -371,6 +407,10 @@ async def _upload_yandex_audio(url: str, bot: ExtBot) -> list[CachedMedia]:
 
 # Зеркало build_dispatch из yt.py: на ключ — цепочка загрузчиков,
 # первый успешный побеждает.
+_PINTEREST_PLAN = [
+    partial(_upload_video, type_name="pinterest"),
+    partial(_upload_images, pinterest=True),
+]
 _PLANS = {
     "tiktok": [
         partial(
@@ -385,8 +425,8 @@ _PLANS = {
     "threads.net": [_upload_threads],
     "youtube.com": [_upload_video],
     "youtu.be": [_upload_video],
-    "pinterest.com": [_upload_video, _upload_images],
-    "pin.it": [_upload_video, _upload_images],
+    "pinterest.com": _PINTEREST_PLAN,
+    "pin.it": _PINTEREST_PLAN,
     "music.yandex": [_upload_yandex_audio],
 }
 
@@ -574,13 +614,12 @@ def _to_results(
         ))
     for m in medias:
         rid = uuid4().hex
+        options = dict(id=rid, caption=m.caption, parse_mode="HTML" if m.caption else None)
         if m.kind == "video":
             results.append(InlineQueryResultCachedVideo(
-                id=rid,
                 video_file_id=m.file_id,
                 title="Отправить видео",
-                caption=m.caption,
-                parse_mode="HTML" if m.caption else None,
+                **options,
                 reply_markup=_source_markup(url),
             ))
             if (
@@ -593,19 +632,28 @@ def _to_results(
                 _chosen_ctx[rid] = _ChosenCtx(
                     url=url, file_id=m.file_id, caption=m.caption
                 )
+        elif m.kind == "animation":
+            results.append(InlineQueryResultCachedGif(
+                gif_file_id=m.file_id, reply_markup=_source_markup(url), **options,
+            ))
+        elif m.kind == "mpeg4_gif":
+            results.append(InlineQueryResultCachedMpeg4Gif(
+                mpeg4_file_id=m.file_id, reply_markup=_source_markup(url), **options,
+            ))
+        elif m.kind == "document":
+            results.append(InlineQueryResultCachedDocument(
+                document_file_id=m.file_id, title="Скачать оригинал",
+                reply_markup=_source_markup(url), **options,
+            ))
         elif m.kind == "photo":
             results.append(InlineQueryResultCachedPhoto(
-                id=rid,
                 photo_file_id=m.file_id,
-                caption=m.caption,
-                parse_mode="HTML" if m.caption else None,
+                **options,
             ))
         else:
             results.append(InlineQueryResultCachedAudio(
-                id=rid,
                 audio_file_id=m.file_id,
-                caption=m.caption,
-                parse_mode="HTML" if m.caption else None,
+                **options,
             ))
     displayed = ([next(m for m in medias if m.kind == "photo")] if slideshow else []) + medias
     for result, media in zip(results, displayed):
@@ -807,6 +855,10 @@ async def _finish_pending_result(
             caption=media.caption,
             parse_mode=parse_mode,
         )
+    elif media.kind in {"animation", "mpeg4_gif"}:
+        input_media = InputMediaAnimation(media.file_id, caption=media.caption, parse_mode=parse_mode)
+    elif media.kind == "document":
+        input_media = InputMediaDocument(media.file_id, caption=media.caption, parse_mode=parse_mode)
     elif media.kind == "audio":
         input_media = InputMediaAudio(
             media.file_id,
