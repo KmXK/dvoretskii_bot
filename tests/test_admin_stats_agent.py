@@ -1,3 +1,4 @@
+import asyncio
 import json
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
@@ -11,7 +12,7 @@ from steward.features._special.ai_router import AiRouterHandler
 from steward.features.admin_stats import AdminStatsFeature
 from steward.helpers.analytics_python import calculate
 from steward.framework.types import from_chat_context
-from steward.helpers import admin_agent
+from steward.helpers import admin_agent, ai
 from steward.helpers.stats_agent import _measure, _window, _ZONE, answer_stats_question
 from steward.metrics.base import MetricQueryError, MetricSample
 from tests.conftest import CHAT_ID, DEFAULT_USER_ID, get_reply_text, make_text_context
@@ -34,12 +35,12 @@ def stats_context(admin=True, chat_id=CHAT_ID):
 
 def model(monkeypatch, *responses):
     query = AsyncMock(side_effect=responses)
-    monkeypatch.setattr(admin_agent, "make_chat_query", query)
+    monkeypatch.setattr(admin_agent, "make_text_query", query)
     return query
 
 
 def router(monkeypatch, ctx):
-    monkeypatch.setattr("steward.features._special.ai_router.make_chat_query", AsyncMock(return_value="BOT_ANALYTICS"))
+    monkeypatch.setattr("steward.features._special.ai_router.make_text_query", AsyncMock(return_value="BOT_ANALYTICS"))
     monkeypatch.setattr("steward.features._special.ai_router.check_limit", lambda *a, **kw: True)
     handler = AiRouterHandler([])
     handler.repository = ctx.repository
@@ -63,6 +64,66 @@ async def test_question_from_group_replies_to_source_message(monkeypatch):
     assert "max by (user_id)" in expr and 'user_id!~"100"' in expr
     assert 'chat_id=~"[1-9][0-9]*"' in expr and "bot_handled_group_messages_total" in expr
     assert ctx.metrics.query.await_args.kwargs == {"strict": True}
+
+
+@pytest.mark.parametrize("provider", ["nvidia", "openrouter", "failover"])
+async def test_addressed_question_and_agent_share_ai_model(monkeypatch, provider):
+    ctx = stats_context()
+    ctx.message.text = "Дворецкий, сравни аудиторию функций за неделю"
+    actions = ["BOT_ANALYTICS", MEASURE, REPORT]
+    nvidia = AsyncMock(side_effect=actions if provider == "nvidia" else RuntimeError("unavailable"))
+    openrouter = AsyncMock(side_effect=actions)
+    monkeypatch.setattr(ai, "nvidia_is_configured", lambda: provider != "openrouter")
+    monkeypatch.setattr(ai, "make_nvidia_query", nvidia)
+    monkeypatch.setattr(ai, "make_openrouter_query", openrouter)
+    monkeypatch.setattr("steward.features._special.ai_router.check_limit", lambda *a, **kw: True)
+    handler = AiRouterHandler([])
+    handler.repository = ctx.repository
+
+    assert await handler.chat(ctx)
+    assert "— 7" in get_reply_text(ctx.message.reply_text)
+    for name, calls, count in [
+        ("nvidia", nvidia.await_args_list, 0 if provider == "openrouter" else 3),
+        ("openrouter", openrouter.await_args_list, 0 if provider == "nvidia" else 3),
+    ]:
+        assert len(calls) == count
+        assert all(call.args[1] == ai.resolve_model(ai.Model.SMART, name) for call in calls)
+
+
+async def test_slow_nvidia_leaves_time_for_openrouter(monkeypatch):
+    async def stalled(*args, **kwargs):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(ai, "nvidia_is_configured", lambda: True)
+    monkeypatch.setattr(ai, "make_nvidia_query", stalled)
+    openrouter = AsyncMock(return_value=REPORT)
+    monkeypatch.setattr(ai, "make_openrouter_query", openrouter)
+    assert await ai.make_text_query(1, ai.Model.SMART, [], provider_timeout=0.01) == REPORT
+    openrouter.assert_awaited_once()
+
+
+async def test_empty_nvidia_completion_falls_back_to_grok(monkeypatch):
+    client = MagicMock()
+    choice = client.with_options.return_value.chat.completions.create.return_value.choices[0]
+    choice.message.content = "  "
+    monkeypatch.setattr(ai, "nvidia_is_configured", lambda: True)
+    monkeypatch.setattr(ai, "_ensure_nvidia_client", lambda: client)
+    monkeypatch.setattr(ai, "_check_nvidia_limits", lambda uid: None)
+    openrouter = AsyncMock(return_value=REPORT)
+    monkeypatch.setattr(ai, "make_openrouter_query", openrouter)
+    assert await ai.make_text_query(1, ai.Model.SMART, [], provider_timeout=20) == REPORT
+    assert openrouter.await_args.args[1] == ai.resolve_model(ai.Model.SMART, "openrouter")
+
+
+async def test_router_replies_in_chat_when_provider_fails(monkeypatch):
+    ctx = stats_context()
+    ctx.message.text = "Дворецкий, сравни аудиторию функций за неделю"
+    handler = router(monkeypatch, ctx)
+    monkeypatch.setattr("steward.features._special.ai_router.make_text_query", AsyncMock(side_effect=TimeoutError))
+    assert await handler.chat(ctx)
+    ctx.message.reply_text.assert_awaited_once()
+    assert "Попробуй чуть позже" in get_reply_text(ctx.message.reply_text)
+    ctx.metrics.query.assert_not_awaited()
 
 
 async def test_chat_admin_cannot_run_agent(monkeypatch):
@@ -91,11 +152,11 @@ async def test_group_member_cannot_continue_public_report(monkeypatch):
 async def test_revocation_while_model_plans(monkeypatch):
     ctx = from_chat_context(stats_context())
 
-    async def revoke(*args):
+    async def revoke(*args, **kwargs):
         ctx.repository.db.admin_ids.clear()
         return MEASURE
 
-    monkeypatch.setattr(admin_agent, "make_chat_query", revoke)
+    monkeypatch.setattr(admin_agent, "make_text_query", revoke)
     assert "администраторам" in await answer_stats_question(ctx, "сколько?")
     ctx.metrics.query.assert_not_awaited()
 

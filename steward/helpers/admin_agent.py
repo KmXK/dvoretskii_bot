@@ -1,4 +1,3 @@
-import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
@@ -7,7 +6,7 @@ from dataclasses import dataclass
 from pyrate_limiter import BucketFullException
 
 from steward.framework import FeatureContext
-from steward.helpers.ai import Model, make_chat_query
+from steward.helpers.ai import Model, make_text_query
 from steward.metrics.base import MetricQueryError
 
 logger = logging.getLogger(__name__)
@@ -29,7 +28,9 @@ async def run_admin_agent(
         if not ctx.repository.is_admin(ctx.user_id):
             return ADMIN_REQUIRED
         try:
-            raw = await asyncio.wait_for(make_chat_query(ctx.user_id, Model.SMART, history, prompt), 45)
+            raw = await make_text_query(
+                ctx.user_id, Model.SMART, history, prompt, provider_timeout=20,
+            )
         except BucketFullException:
             return "Слишком много запросов. Попробуй чуть позже."
         except Exception:
