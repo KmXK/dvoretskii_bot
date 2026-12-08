@@ -19,6 +19,7 @@ import html
 import inspect
 import logging
 import time
+from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Awaitable, Callable, TypeVar
 
 from telegram import Message
@@ -42,6 +43,16 @@ def _strip_trailing_dots(text: str) -> str:
     return text.rstrip("…").rstrip(".").rstrip()
 
 
+async def send_thinking_placeholder(target: Message, placeholder: str | None = None) -> Message:
+    if placeholder is None:
+        placeholder = random_phrase()
+    base = _strip_trailing_dots(placeholder) or placeholder
+    return await target.reply_text(
+        f"<i>{html.escape(base + _PLACEHOLDER_SUFFIX)}</i>",
+        parse_mode=ParseMode.HTML,
+    )
+
+
 async def _typing_progress(bot_message: Message, stop: asyncio.Event) -> None:
     """Keep a 'typing…' chat action alive until `stop` is set.
 
@@ -53,7 +64,10 @@ async def _typing_progress(bot_message: Message, stop: asyncio.Event) -> None:
     chat_id = bot_message.chat_id
     while not stop.is_set():
         try:
-            await bot.send_chat_action(chat_id=chat_id, action=ChatAction.TYPING)
+            await bot.send_chat_action(
+                chat_id=chat_id, action=ChatAction.TYPING,
+                message_thread_id=bot_message.message_thread_id if bot_message.is_topic_message else None,
+            )
         except RetryAfter as e:
             try:
                 await asyncio.wait_for(stop.wait(), timeout=float(e.retry_after))
@@ -67,6 +81,18 @@ async def _typing_progress(bot_message: Message, stop: asyncio.Event) -> None:
             return
         except asyncio.TimeoutError:
             pass
+
+
+@asynccontextmanager
+async def typing_status(message: Message):
+    stop = asyncio.Event()
+    task = asyncio.create_task(_typing_progress(message, stop))
+    try:
+        yield
+    finally:
+        stop.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 async def _upgrade_placeholder(
@@ -116,13 +142,7 @@ async def stream_reply(
 
     Returns the sent Message (with its final text applied).
     """
-    if placeholder is None:
-        placeholder = random_phrase()
-    base = _strip_trailing_dots(placeholder) or placeholder
-    bot_message = await target.reply_text(
-        f"<i>{html.escape(base + _PLACEHOLDER_SUFFIX)}</i>",
-        parse_mode=ParseMode.HTML,
-    )
+    bot_message = await send_thinking_placeholder(target, placeholder)
 
     stop_animation = asyncio.Event()
     animation_task = asyncio.create_task(
@@ -233,30 +253,14 @@ async def edit_with_animated_status(
     Exception, and must return `(text, keyboard, is_html)`. `keyboard` may be
     None or any object exposing `.to_markup()` (e.g. framework `Keyboard`).
     """
-    if placeholder is None:
-        placeholder = random_phrase()
-    base = _strip_trailing_dots(placeholder) or placeholder
-    bot_message = await target.reply_text(
-        f"<i>{html.escape(base + _PLACEHOLDER_SUFFIX)}</i>",
-        parse_mode=ParseMode.HTML,
-    )
-
-    stop_animation = asyncio.Event()
-    animation_task = asyncio.create_task(
-        _typing_progress(bot_message, stop_animation)
-    )
+    bot_message = await send_thinking_placeholder(target, placeholder)
 
     result: T | Exception
-    try:
-        result = await work
-    except Exception as e:
-        result = e
-    finally:
-        stop_animation.set()
+    async with typing_status(bot_message):
         try:
-            await animation_task
+            result = await work
         except Exception as e:
-            logger.debug("animation task ended with: %s", e)
+            result = e
 
     text, keyboard, is_html = renderer(result)
     markup = keyboard.to_markup() if keyboard is not None else None
