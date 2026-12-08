@@ -20,6 +20,7 @@ from aiohttp import web
 from steward.api.auth import session_user_id
 from steward.data.repository import Repository
 from steward.metrics.base import MetricsEngine
+from steward.metrics.catalog import METRIC_META, metric_meta
 
 logger = logging.getLogger(__name__)
 
@@ -35,33 +36,6 @@ _VALUE_RE = re.compile(r"^[\w .,:@/+-]{1,64}$")
 # Лейблы, которые не являются «измерениями» метрики
 _STD_LABELS = {"__name__", "chat_id", "chat_name", "user_id", "user_name", "instance", "job"}
 _MAX_DIM_VALUES = 10
-
-_METRIC_META = {
-    "belarus_solo_rounds_total": ("Свободная игра: ответы", "📍"),
-    "belarus_solo_games_total": ("Свободная игра: партии", "🗺️"),
-    "belarus_duel_rounds_total": ("Дуэли: ответы", "📍"),
-    "belarus_duel_games_total": ("Дуэли: завершённые попытки игроков", "🗺️"),
-    "belarus_duel_monkeys_total": ("Дуэли: приз победителю", "🐵"),
-    "belarus_rounds_total": ("Беларусь дня: ответы", "📍"),
-    "belarus_games_total": ("Беларусь дня: завершённые игры", "🗺️"),
-    "belarus_monkeys_total": ("Беларусь дня: обезьянки", "🐵"),
-    "bot_messages_total": ("Сообщения", "💬"),
-    "bot_downloads_total": ("Скачивания", "🎬"),
-    "bot_curse_words_total": ("Маты", "🤬"),
-    "bot_curse_punishment_done_total": ("Наказания", "👮"),
-    "poker_games_total": ("Покер: игры", "🃏"),
-    "poker_games_won_total": ("Покер: победы", "🏆"),
-    "poker_hands_total": ("Покер: руки", "🃏"),
-    "poker_combinations_total": ("Покер: комбинации", "🎴"),
-    "poker_combinations_won_total": ("Покер: победные комбо", "🎴"),
-    "poker_chips_won_total": ("Покер: фишки выиграно", "🪙"),
-    "poker_chips_lost_total": ("Покер: фишки проиграно", "🪙"),
-    "casino_games_total": ("Казино: игры", "🎰"),
-    "casino_monkeys_bet_total": ("Обезьянки: ставки", "🐵"),
-    "casino_monkeys_won_total": ("Обезьянки: выигрыши", "🐵"),
-    "casino_bonus_total": ("Казино: бонусы", "🎁"),
-    "bot_handler_calls_total": ("Вызовы хендлеров", "⚙️"),
-}
 
 # Известные значения лейблов-измерений: (метрика, лейбл, значение) -> (имя, эмодзи)
 _SUB_META = {
@@ -92,14 +66,6 @@ def _is_noise(name: str) -> bool:
         or name.startswith(_NOISE_PREFIXES)
         or name.endswith(_NOISE_SUFFIXES)
     )
-
-
-def _metric_meta(name: str) -> tuple[str, str, bool]:
-    if name in _METRIC_META:
-        label, emoji = _METRIC_META[name]
-        return label, emoji, True
-    pretty = name.removeprefix("bot_").removesuffix("_total").replace("_", " ").capitalize()
-    return pretty, "📊", False
 
 
 def _viewer_acl(repo: Repository, viewer_id: int) -> tuple[set[int], set[int], bool]:
@@ -189,10 +155,10 @@ async def handle_metrics_catalog(request: web.Request):
 
     info = _collect_metric_info(samples, chats, users, viewer_id, admin)
 
-    known_order = {name: i for i, name in enumerate(_METRIC_META)}
+    known_order = {name: i for i, name in enumerate(METRIC_META)}
     items = []
     for name in sorted(info, key=lambda n: (known_order.get(n, len(known_order)), n)):
-        label, emoji, known = _metric_meta(name)
+        label, emoji, known = metric_meta(name)
         base = {
             "name": name,
             "known": known,
@@ -462,7 +428,7 @@ async def handle_metrics_range(request: web.Request):
     chat_names = {str(c.id): c.name for c in repository.db.chats}
     merged: dict[str, dict] = {}
     for mid, base, extra, series_list in results:
-        base_label, base_emoji, _ = _metric_meta(base)
+        base_label, base_emoji, _ = metric_meta(base)
         if extra and (base, extra[0], extra[1]) in _SUB_META:
             m_label, m_emoji = _SUB_META[(base, extra[0], extra[1])]
         elif extra:

@@ -1,4 +1,5 @@
 import asyncio
+import re
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta
 from math import isfinite
@@ -7,8 +8,11 @@ from zoneinfo import ZoneInfo
 from steward.framework import FeatureContext
 from steward.helpers.admin_agent import ADMIN_REQUIRED, AgentTool, run_admin_agent
 from steward.helpers.ai import get_prompt
+from steward.helpers.analytics_chart import ChartReport, render_chart
 from steward.helpers.analytics_python import calculate
+from steward.helpers.analytics_tables import QueryResult, SCHEMA_DESCRIPTION, query_tables
 from steward.metrics.base import MetricQueryError
+from steward.metrics.catalog import metric_meta
 
 _ZONE = ZoneInfo("Europe/Minsk")
 _HISTORY = timedelta(days=540)
@@ -131,15 +135,53 @@ def _report(results: list[Measurement], compare: bool) -> str:
     return "\n".join(lines)
 
 
-async def answer_stats_question(ctx: FeatureContext, question: str) -> str:
+async def answer_stats_question(ctx: FeatureContext, question: str) -> str | ChartReport:
     now = datetime.now(_ZONE)
-    prompt = _PROMPT.replace("{today}", now.date().isoformat())
+    prompt = (_PROMPT.replace("{today}", now.date().isoformat())
+              .replace("{schema}", SCHEMA_DESCRIPTION).replace("{chat_id}", str(ctx.chat_id)))
     results: list[Measurement] = []
     remaining = _MAX_READS
     calculation = ""
+    dataset: QueryResult | None = None
+    image: bytes | None = None
+    saved: dict[str, QueryResult] = {}
+
+    async def catalog(args: dict) -> str:
+        if args.keys() == {"metric"} and isinstance(args["metric"], str):
+            labels = await ctx.metrics.metric_labels(args["metric"])
+            return ", ".join(labels) or "За доступный период метки не найдены"
+        search = args.get("search", "")
+        if args.keys() - {"search"} or not isinstance(search, str):
+            raise ValueError("search — необязательная часть имени метрики")
+        names = []
+        for name in await ctx.metrics.metric_names():
+            title, _, known = metric_meta(name)
+            item = f"{name} ({title})" if known else name
+            if search.casefold() in item.casefold():
+                names.append(item)
+        if len(names) > 160:
+            return ", ".join(names[:160]) + f" … Всего {len(names)}. Уточни search."
+        return ", ".join(names) or "Совпадений нет"
+
+    async def query(args: dict) -> str:
+        nonlocal dataset, calculation
+        dataset = None
+        calculation = ""
+        results.clear()
+        alias = args.pop("save_as", None)
+        if alias is not None and (
+            not isinstance(alias, str) or not re.fullmatch(r"r_[a-z][a-z0-9_]{0,29}", alias)
+            or (alias not in saved and len(saved) >= 6)
+        ):
+            raise ValueError("save_as: имя r_name, до шести выборок на вопрос")
+        dataset = await query_tables(ctx, args, now, saved)
+        if alias:
+            saved[alias] = dataset
+        return dataset.render(limit=1800)
 
     async def measure(args: dict) -> str:
-        nonlocal remaining, calculation
+        nonlocal remaining, calculation, dataset
+        dataset = None
         queries = args.get("queries")
         if args.keys() != {"queries"} or not isinstance(queries, list) or not 1 <= len(queries) <= remaining:
             raise ValueError(f"Передай от 1 до {remaining} измерений в queries")
@@ -154,29 +196,52 @@ async def answer_stats_question(ctx: FeatureContext, question: str) -> str:
         return "\n".join(r.render() for r in results)
 
     async def python(args: dict) -> str:
-        nonlocal calculation
+        nonlocal calculation, dataset
         label = args.get("label")
-        if args.keys() != {"label", "code"} or not isinstance(label, str) or not 1 <= len(label) <= 100:
+        if args.keys() - {"label", "code", "output"} or "code" not in args or not isinstance(label, str) or not 1 <= len(label) <= 100:
             raise ValueError("Для расчёта нужны code и короткая подпись label")
-        if not results:
-            raise ValueError("Сначала получи данные через measure")
-        value = await calculate(args["code"], [asdict(r) for r in results])
+        rows = dataset.rows if dataset is not None else [asdict(r) for r in results]
+        if not rows:
+            raise ValueError("Сначала получи данные через query или measure")
+        mode = args.get("output", "scalar")
+        if mode not in ("scalar", "table"):
+            raise ValueError("output должен быть scalar или table")
+        value = await calculate(args["code"], rows, table=mode == "table")
+        if isinstance(value, list):
+            source = dataset.context if dataset else "; ".join(dict.fromkeys(r.scope + ", " + r.period for r in results))
+            dataset = QueryResult(label, source, list(value[0]), value)
+            calculation = ""
+            return dataset.render(limit=1800)
         calculation = f"{label} — {value}"
         return calculation
 
     async def report(args: dict) -> str:
-        if not results or args.keys() - {"compare"} or not isinstance(args.get("compare", False), bool):
-            raise ValueError("Для отчёта нужны измерения и необязательный флаг compare")
-        report_text = _report(results, args.get("compare", False))
+        nonlocal image
+        if args.keys() - {"compare", "chart"} or not isinstance(args.get("compare", False), bool):
+            raise ValueError("Для отчёта допустимы compare и chart")
+        if dataset is None and not results:
+            raise ValueError("Сначала получи данные")
+        if dataset is not None and args.get("compare"):
+            raise ValueError("Сравни строки query в SQL или Python")
+        report_text = dataset.render() if dataset is not None else _report(results, args.get("compare", False))
+        if "chart" in args:
+            chart_data = dataset or QueryResult(
+                "Статистика бота", results[0].scope, ["metric", "scope", "period", "value"],
+                [{**asdict(r), "metric": _LABELS[r.metric]} for r in results],
+            )
+            image = await asyncio.to_thread(render_chart, chart_data, args["chart"])
         return f"{report_text}\n{calculation}" if calculation else report_text
 
     async def unsupported(args: dict) -> str:
         return "По доступным показателям на этот вопрос ответить не могу."
 
     tools = {
+        "catalog": AgentTool(catalog),
+        "query": AgentTool(query),
         "measure": AgentTool(measure),
         "python": AgentTool(python),
         "report": AgentTool(report, final=True),
         "unsupported": AgentTool(unsupported, final=True),
     }
-    return await run_admin_agent(ctx, question, prompt, tools)
+    text = await run_admin_agent(ctx, question, prompt, tools)
+    return ChartReport(text, image) if image is not None else text

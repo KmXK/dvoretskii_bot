@@ -7,6 +7,7 @@ from telegram.error import TelegramError
 
 from steward.framework import Feature, FeatureContext, on_message
 from steward.helpers.admin_agent import ADMIN_REQUIRED
+from steward.helpers.analytics_chart import ChartReport
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.stats_agent import answer_stats_question
 
@@ -36,7 +37,22 @@ async def deliver_stats(ctx: FeatureContext, question: str) -> bool:
         if not ctx.repository.is_admin(ctx.user_id):
             await ctx.reply("Доступ к статистике отозван.", markdown=False)
             return True
-        await ctx.reply(_REPORT + report, markdown=False, disable_web_page_preview=True)
+        if isinstance(report, ChartReport):
+            text = _REPORT + report.text
+            short_caption = len(text.encode("utf-16-le")) // 2 <= 1024
+            caption = text if short_caption else _REPORT + "\n".join(report.text.splitlines()[:2])[:440]
+            try:
+                await ctx.reply_photo(report.png, caption)
+            except TelegramError:
+                logger.warning("Could not deliver analytics chart", exc_info=True)
+                text = _REPORT + "График не удалось отправить.\n" + report.text
+            else:
+                if short_caption:
+                    return True
+            if ctx.repository.is_admin(ctx.user_id):
+                await ctx.reply(text, markdown=False, disable_web_page_preview=True)
+        else:
+            await ctx.reply(_REPORT + report, markdown=False, disable_web_page_preview=True)
     except TelegramError:
         logger.exception("Could not deliver agent response")
     return True
@@ -46,11 +62,12 @@ def agent_question(msg, bot) -> str | None:
     if not msg or not msg.text:
         return None
     previous = msg.reply_to_message
+    quoted = (previous.text or previous.caption) if previous else None
     if (
         previous and previous.from_user and previous.from_user.id == bot.id
-        and isinstance(previous.text, str) and previous.text.startswith(_REPORT)
+        and isinstance(quoted, str) and quoted.startswith(_REPORT)
     ):
-        return f"Предыдущий отчёт: {previous.text}\nВопрос: {msg.text}"
+        return f"Предыдущий отчёт: {quoted}\nВопрос: {msg.text}"
     parts = msg.text.split(maxsplit=1)
     if not parts:
         return None
