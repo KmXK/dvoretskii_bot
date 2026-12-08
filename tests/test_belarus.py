@@ -1,6 +1,6 @@
 import asyncio
 from datetime import date, timedelta
-from unittest.mock import Mock, call
+from unittest.mock import AsyncMock, Mock, call
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
@@ -36,10 +36,16 @@ async def test_game_reward_replay_and_challenge(tmp_path, monkeypatch):
     app = web.Application(middlewares=[auth_middleware])
     app["repository"] = repo
     metrics = app["metrics"] = Mock()
+    monkeypatch.setenv("WEB_APP_SHORT_NAME", "test_app")
+    bot = app["bot"] = AsyncMock(username="testbot")
+    bot.send_photo.return_value = Mock(message_id=7, photo=[Mock(file_id="daily-photo")])
+    bot.save_prepared_inline_message.return_value = Mock(id="prepared")
     register_routes(app)
     prefix = "/api/belarus"
     async with TestClient(TestServer(app)) as client:
+        share_path = f"{prefix}/daily/{stamp}/share-image"
         assert (await client.get(prefix + "/today")).status == 401
+        assert (await client.post(share_path)).status == 401
         def login(uid):
             client.session.cookie_jar.update_cookies({SESSION_COOKIE: make_session_token(uid)})
         async def submit(number, lat, lon, day=stamp):
@@ -53,7 +59,10 @@ async def test_game_reward_replay_and_challenge(tmp_path, monkeypatch):
         assert (await submit(1, 100, 0)).status == 400
         assert (await submit(1, 0, 0, stamp - timedelta(days=1))).status == 409
         day = initial
+        played = []
         for n in range(1, 4):
+            played.append(day["current"])
+            assert (await client.post(share_path)).status == 409
             replies = await asyncio.gather(*(submit(n, *day["current"]["point"]) for _ in range(2)))
             day = await replies[0].json()
             assert day == await replies[1].json()
@@ -61,12 +70,29 @@ async def test_game_reward_replay_and_challenge(tmp_path, monkeypatch):
         assert repo.db.users[0].monkeys == 175
         assert metrics.inc.call_args_list.count(call("belarus_rounds_total", {"user_id": "1"})) == 3
         assert call("belarus_monkeys_total", {"user_id": "1"}, 75) in metrics.inc.call_args_list
+        reopened = await (await client.get(prefix + "/today")).json()
+        assert [(a["target"], a["panorama"]) for a in reopened["answers"]] == [
+            (r["point"], r["panorama"]) for r in played
+        ]
+        image = await client.get(share_path)
+        assert image.content_type == "image/png"
+        png = await image.read()
+        assert png.startswith(b"\x89PNG")
+        for query, start in [("", "belarus"), ("?compare=1", "challenge_" + day["share_code"])]:
+            assert await (await client.post(share_path + query)).json() == {"prepared_message_id": "prepared"}
+            assert bot.send_photo.await_args.kwargs["photo"] == png
+            assert bot.delete_message.await_args == call(chat_id=1, message_id=7)
+            uid, result = bot.save_prepared_inline_message.await_args.args
+            button, = result.reply_markup.inline_keyboard[0]
+            assert uid == 1 and result.photo_file_id == "daily-photo"
+            assert (button.text, button.url) == ("Открыть", f"https://t.me/testbot/test_app?startapp={start}")
         saved = Repository(SplitJsonStorage(tmp_path))
         await saved.migrate()
         assert saved.db.belarus_days == repo.db.belarus_days
         assert saved.db.users[0].monkeys == 175
         link = prefix + "/challenge/" + day["share_code"]
         login(2)
+        assert (await client.get(share_path)).status == 409
         assert await (await client.get(prefix + "/today")).json() == initial
         assert await (await client.get(link)).json() == {"answers": [], "own": False}
         for n in range(1, 4):
@@ -79,6 +105,7 @@ async def test_game_reward_replay_and_challenge(tmp_path, monkeypatch):
         login(3)
         assert (await client.get(prefix + "/ranking/-5")).status == 403
         monkeypatch.setattr(game, "today", lambda: stamp + timedelta(days=1))
+        assert (await client.post(share_path)).status == 409
         assert (await client.get(link)).status == 404
         assert (await (await client.get(prefix + "/today")).json())["current"]["number"] == 1
 

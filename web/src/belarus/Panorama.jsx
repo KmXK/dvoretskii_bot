@@ -19,7 +19,7 @@ export default function Panorama({ round, mapsKey, keyCount, onGuess, countdown 
     let disposed = false
     let player
     withYandex(mapsKey, keyCount, async (maps, markUnavailable) => {
-      const scene = await locatePanorama(maps, round.point)
+      const scene = await locatePanorama(maps, round.point ?? round.target)
       if (disposed) return
       if (!scene) { setWidget(true); return }
       player = new maps.panorama.Player(box.current, scene, {
@@ -108,13 +108,13 @@ export default function Panorama({ round, mapsKey, keyCount, onGuess, countdown 
           </button>
         </div>
       </div>
-      {expanded && <div className="flex items-center justify-center gap-4 bg-spotify-dark p-2">
+      {expanded && onGuess && <div className="flex items-center justify-center gap-4 bg-spotify-dark p-2">
         {countdown != null && <span role="timer" className="tabular-nums">{countdown} с</span>}
         <button type="button" onClick={onGuess} className="rounded-xl bg-gold px-5 py-3 font-bold text-black">Указать на карте</button>
       </div>}
     </div>
     <div className="flex items-center justify-between gap-3 text-xs text-spotify-text">
-      <span>Угадай, откуда начался обзор.</span>
+      {onGuess && <span>Угадай, откуда начался обзор.</span>}
       <button className="underline" onClick={() => { setWidget(!mapsKey); setRetry(v => v + 1) }}>Перезагрузить вид</button>
     </div>
   </>
