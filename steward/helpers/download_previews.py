@@ -11,7 +11,7 @@ def thumbnail_id(sent: Message | dict | None) -> str | None:
     data = sent.to_dict() if isinstance(sent, Message) else sent
     if not isinstance(data, dict):
         return None
-    for media in ("video", "audio"):
+    for media in ("video", "audio", "animation", "document"):
         thumb = (data.get(media) or {}).get("thumbnail")
         if thumb:
             return thumb["file_id"]

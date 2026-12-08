@@ -33,6 +33,7 @@ from yandex_music.exceptions import YandexMusicError
 from steward.helpers.download_previews import thumbnail_id
 from steward.data.repository import Repository
 from steward.features.download import video_cache
+from steward.features.download.pinterest import prepare_pin_files, prepare_pin_video, send_pin_files
 from steward.features.download.callbacks import (
     download_file,
     download_and_send_medias,
@@ -917,6 +918,22 @@ def make_video_loader(
                 await trim_video(Path(filepath), clip_path, *time_range)
                 filepath = str(clip_path)
 
+            pin = None
+            if type_name == "pinterest" and time_range is None:
+                pin = await prepare_pin_video(Path(filepath), info)
+            if pin and pin.kind == "animation":
+                caption = _make_caption(info)
+                with pin.path.open("rb") as file:
+                    sent = await message.reply_animation(
+                        file, caption=caption, parse_mode="HTML" if caption else None,
+                        allow_sending_without_reply=True,
+                    )
+                preview = thumbnail_id(sent)
+                if sent is not None and sent.animation:
+                    cached = video_cache.cached_animation(sent.animation, caption, preview, pin.path.suffix)
+                    video_cache.put(url, [cached])
+                return preview
+
             width: Any = None
             height: Any = None
             if isinstance(info, dict):
@@ -1117,9 +1134,19 @@ def make_images_loader(
                 cookie_file,
             )
 
+            pin_files = []
+            if type_name == "pinterest":
+                pin_files = await prepare_pin_files(images, metadata)
+                images = [str(media.path) for media in pin_files]
+                if not images and not audios:
+                    raise RuntimeError("Pinterest не вернул медиа")
+
             time_range = range_from_link_message(message, url)
             if time_range is not None:
-                videos = [path for path in images if is_video_file(path)]
+                if pin_files:
+                    videos = [str(media.path) for media in pin_files if media.kind in {"video", "animation"}]
+                else:
+                    videos = [path for path in images if is_video_file(path)]
                 if videos:
                     clips = []
                     for index, path in enumerate(videos):
@@ -1136,12 +1163,13 @@ def make_images_loader(
                 else:
                     raise ValueError("По ссылке нет видео или аудио для обрезки.")
 
-            preview = await send_media_files(
-                message,
-                images,
-                caption=_make_caption(metadata, _IMAGE_POST_CAPTION_LIMIT),
-                describe_images=True,
-            )
+            caption = _make_caption(metadata, _IMAGE_POST_CAPTION_LIMIT)
+            if pin_files:
+                preview = await send_pin_files(message, pin_files, caption)
+            elif images:
+                preview = await send_media_files(message, images, caption=caption, describe_images=True)
+            else:
+                preview = None
 
             if len(audios) > 0:
                 with open(audios[0], "rb") as file:

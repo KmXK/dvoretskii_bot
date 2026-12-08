@@ -934,6 +934,10 @@ class TunnelFeature(Feature):
             parse_mode = "HTML" if m.caption else None
             if m.kind == "photo":
                 await anchor.reply_photo(m.file_id, caption=m.caption, parse_mode=parse_mode)
+            elif m.kind in {"animation", "mpeg4_gif"}:
+                await anchor.reply_animation(m.file_id, caption=m.caption, parse_mode=parse_mode)
+            elif m.kind == "document":
+                await anchor.reply_document(m.file_id, caption=m.caption, parse_mode=parse_mode)
             elif m.kind == "audio":
                 await anchor.reply_audio(m.file_id, caption=m.caption, parse_mode=parse_mode)
             else:
