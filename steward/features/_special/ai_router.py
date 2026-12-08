@@ -7,6 +7,7 @@ from time import time
 from telegram import MessageEntity
 
 from steward.bot.context import ChatBotContext
+from steward.features.admin_stats import agent_question, deliver_stats
 from steward.features.remind import RemindFeature
 from steward.features.reminder_dialogue import SUMMARY_REQUEST
 from steward.framework import (
@@ -69,6 +70,9 @@ class AiRouterHandler(Feature):
         )
         if ctx.message is None:
             return False
+        question = agent_question(ctx.message, ctx.bot)
+        if question is not None:
+            return await deliver_stats(ctx, question)
         text = ctx.message.text or ctx.message.caption
         if not text or text.startswith("/"):
             return False
@@ -154,6 +158,9 @@ class AiRouterHandler(Feature):
         response = response.strip().strip("`")
         if response.startswith("```"):
             response = re.sub(r"```\w*\n?", "", response).strip()
+
+        if any(line.strip() == "BOT_ANALYTICS" for line in response.splitlines()):
+            return await deliver_stats(ctx, ai_input)
 
         commands: list[str] = []
         for line in response.split("\n"):
