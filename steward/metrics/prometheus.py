@@ -1,4 +1,6 @@
+import json
 import logging
+from time import time
 
 import aiohttp
 from prometheus_client import Counter, Gauge, Histogram, REGISTRY, start_http_server
@@ -47,6 +49,28 @@ class PrometheusMetricsEngine(MetricsEngine):
 
     def start_server(self, port: int) -> None:
         start_http_server(port, registry=REGISTRY)
+
+    async def metric_names(self) -> list[str]:
+        return await self._catalog("label/__name__/values", '{job="bot"}')
+
+    async def metric_labels(self, metric: str) -> list[str]:
+        return await self._catalog("labels", '{job="bot",__name__=' + json.dumps(metric) + '}')
+
+    async def _catalog(self, path: str, selector: str) -> list[str]:
+        if not self._vm_url:
+            raise MetricQueryError("VictoriaMetrics URL is not configured")
+        end = int(time())
+        params = {"match[]": selector, "start": end - 540 * 86400, "end": end}
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
+                async with session.get(f"{self._vm_url}/api/v1/{path}", params=params) as response:
+                    response.raise_for_status()
+                    payload = await response.json()
+                    if payload.get("status") != "success" or not isinstance(payload.get("data"), list):
+                        raise MetricQueryError("Invalid metric catalog")
+                    return sorted(payload["data"])
+        except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
+            raise MetricQueryError("Could not read metric catalog") from exc
 
     async def query(self, promql: str, *, strict: bool = False) -> list[MetricSample]:
         if not self._vm_url:
