@@ -3,7 +3,6 @@ from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from telegram.error import Forbidden
 
 from steward.bot.bot import Bot
 from steward.data.models.chat import Chat
@@ -51,16 +50,15 @@ MEASURE = '{"tool":"measure","queries":[{"metric":"unique_users"}]}'
 REPORT = '{"tool":"report"}'
 
 
-async def test_question_from_group_delivers_only_to_admin(monkeypatch):
+async def test_question_from_group_replies_to_source_message(monkeypatch):
     ctx = stats_context()
     ctx.repository.db.users = [User(100, is_bot=True)]
     model(monkeypatch, MEASURE, REPORT)
     assert await router(monkeypatch, ctx).chat(ctx)
-    ctx.bot.send_message.assert_awaited_once()
-    delivery = ctx.bot.send_message.await_args.kwargs
-    assert delivery["chat_id"] == DEFAULT_USER_ID
-    assert "Уникальные пользователи" in delivery["text"] and "— 7" in delivery["text"]
-    assert "7" not in get_reply_text(ctx.message.reply_text)
+    ctx.message.reply_text.assert_awaited_once()
+    report = get_reply_text(ctx.message.reply_text)
+    assert "Уникальные пользователи" in report and "— 7" in report
+    ctx.bot.send_message.assert_not_awaited()
     expr = ctx.metrics.query.await_args.args[0]
     assert "max by (user_id)" in expr and 'user_id!~"100"' in expr
     assert 'chat_id=~"[1-9][0-9]*"' in expr and "bot_handled_group_messages_total" in expr
@@ -77,13 +75,17 @@ async def test_chat_admin_cannot_run_agent(monkeypatch):
     ctx.metrics.query.assert_not_awaited()
 
 
-async def test_closed_dm_never_posts_report_to_group(monkeypatch):
-    ctx = stats_context()
-    ctx.bot.send_message.side_effect = Forbidden("blocked")
-    model(monkeypatch, MEASURE, REPORT)
-    assert await router(monkeypatch, ctx).chat(ctx)
-    assert "Старт" in get_reply_text(ctx.message.reply_text)
-    assert "— 7" not in get_reply_text(ctx.message.reply_text)
+async def test_group_member_cannot_continue_public_report(monkeypatch):
+    ctx = stats_context(admin=False)
+    ctx.bot.id = 12
+    ctx.message.reply_to_message = MagicMock(text="Статистика Дворецкого\nУникальные пользователи — 7")
+    ctx.message.reply_to_message.from_user.id = ctx.bot.id
+    ctx.message.text = "А за неделю?"
+    query = model(monkeypatch)
+    assert await AdminStatsFeature().chat(ctx)
+    assert "администраторам бота" in get_reply_text(ctx.message.reply_text)
+    query.assert_not_awaited()
+    ctx.metrics.query.assert_not_awaited()
 
 
 async def test_revocation_while_model_plans(monkeypatch):

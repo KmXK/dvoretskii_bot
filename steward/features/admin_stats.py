@@ -3,7 +3,7 @@ import logging
 import re
 
 from pyrate_limiter import BucketFullException
-from telegram.error import BadRequest, Forbidden, TelegramError
+from telegram.error import TelegramError
 
 from steward.framework import Feature, FeatureContext, on_message
 from steward.helpers.admin_agent import ADMIN_REQUIRED
@@ -36,15 +36,7 @@ async def deliver_stats(ctx: FeatureContext, question: str) -> bool:
         if not ctx.repository.is_admin(ctx.user_id):
             await ctx.reply("Доступ к статистике отозван.", markdown=False)
             return True
-        if ctx.chat_id == ctx.user_id:
-            await ctx.reply(_REPORT + report, markdown=False, disable_web_page_preview=True)
-        else:
-            try:
-                await ctx.send_to(ctx.user_id, _REPORT + report, markdown=False, disable_web_page_preview=True)
-            except (Forbidden, BadRequest):
-                await ctx.reply(_REPORT + "Открой личный чат со мной, нажми «Старт» и повтори вопрос.")
-            else:
-                await ctx.reply(_REPORT + "Отправил ответ в личные сообщения.")
+        await ctx.reply(_REPORT + report, markdown=False, disable_web_page_preview=True)
     except TelegramError:
         logger.exception("Could not deliver agent response")
     return True
