@@ -374,10 +374,11 @@ class BelarusGame:
             attempt = day.attempts.get(str(uid))
             if not attempt or len(attempt.guesses) != len(day.rounds):
                 raise web.HTTPConflict(text="Сначала заверши игру дня")
-            guesses = tuple(attempt.guesses)
+            score = total(attempt)
+            distances = tuple(guess.distance_m for guess in attempt.guesses)
             code = attempt.share_code
 
-        png = await asyncio.to_thread(render_daily_result, date.fromisoformat(key), guesses)
+        png = await asyncio.to_thread(render_daily_result, date.fromisoformat(key), score, distances)
         if request.method == "GET":
             return web.Response(body=png, content_type="image/png", headers={"Cache-Control": "private, no-store"})
 

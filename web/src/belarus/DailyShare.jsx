@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Share2, Users } from 'lucide-react'
+import { distance } from './distance'
 import { api } from '../api/client'
 import { useAuth } from '../context/useAuth'
 
@@ -15,8 +16,10 @@ export default function DailyShare({ day }) {
     if (pending) return
     const link = new URL('/belarus', window.location.origin)
     if (compare) link.searchParams.set('challenge', day.share_code)
-    const text = compare ? 'Сыграй в «Беларусь дня» и сравни наши метки.'
-      : 'Мой результат в «Беларусь дня» — ' + day.score + ' из 3 000 очков.'
+    const title = 'Беларусь дня · ' + day.score.toLocaleString('ru-RU') + ' из 3 000 очков'
+    const rounds = day.answers.map((answer, i) => 'Раунд ' + (i + 1) + ' — ' + distance(answer.distance_m))
+    const text = [title, 'Ошибка по раундам', ...rounds].join('\n') +
+      (compare ? '\nСыграй и сравни наши метки.' : '')
     setPending(compare ? 'compare' : 'result')
     setStatus('')
     setFallbackLink('')

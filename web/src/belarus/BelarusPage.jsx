@@ -5,16 +5,13 @@ import { api } from '../api/client'
 import { useAuth } from '../context/useAuth'
 import Panorama from './Panorama'
 import DailyShare from './DailyShare'
+import { distance } from './distance'
 import DuelPage from './DuelPage'
 import GuessMap from './GuessMap'
 import Leaderboard from './Leaderboard'
 
 const primary = 'rounded-xl bg-gold px-5 py-3 font-bold text-black disabled:opacity-45'
 const secondary = 'rounded-xl bg-spotify-gray px-4 py-3 font-semibold text-white'
-const fmt = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
-function distance(meters) {
-  return meters < 1000 ? meters + ' м' : fmt.format(meters / 1000) + ' км'
-}
 
 export default function BelarusPage() {
   const [params, setParams] = useSearchParams()
