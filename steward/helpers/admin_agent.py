@@ -25,7 +25,7 @@ async def run_admin_agent(
     ctx: FeatureContext, question: str, prompt: str, tools: dict[str, AgentTool],
 ) -> str:
     history = [("user", question)]
-    for _ in range(5):
+    for _ in range(8):
         if not ctx.repository.is_admin(ctx.user_id):
             return ADMIN_REQUIRED
         try:

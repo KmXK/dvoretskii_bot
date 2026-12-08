@@ -21,6 +21,7 @@ telethon
 async-lru
 openai
 pydantic-monty==1.7.0
+matplotlib>=3.9,<4
 elevenlabs
 httpx[socks]
 tzdata

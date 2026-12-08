@@ -103,6 +103,11 @@ class FeatureContext:
             disable_web_page_preview=disable_web_page_preview,
         )
 
+    async def reply_photo(self, png: bytes, caption: str) -> Message | None:
+        if self.message is None:
+            return None
+        return await self.message.reply_photo(photo=png, caption=caption)
+
     async def edit(
         self,
         text: str | None = None,

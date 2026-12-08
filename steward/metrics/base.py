@@ -36,6 +36,12 @@ class MetricsEngine(ABC):
     @abstractmethod
     async def query(self, promql: str, *, strict: bool = False) -> list[MetricSample]: ...
 
+    async def metric_names(self) -> list[str]:
+        raise MetricQueryError("Metrics catalog is unavailable")
+
+    async def metric_labels(self, metric: str) -> list[str]:
+        raise MetricQueryError("Metrics catalog is unavailable")
+
     @abstractmethod
     async def query_range(
         self,
@@ -64,6 +70,12 @@ class ContextMetrics:
 
     async def query(self, promql: str, *, strict: bool = False) -> list[MetricSample]:
         return await self._engine.query(promql, strict=strict)
+
+    async def metric_names(self) -> list[str]:
+        return await self._engine.metric_names()
+
+    async def metric_labels(self, metric: str) -> list[str]:
+        return await self._engine.metric_labels(metric)
 
     async def query_range(
         self,
