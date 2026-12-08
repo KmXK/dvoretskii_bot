@@ -35,7 +35,10 @@ from steward.bot.context import (
     ReactionBotContext,
 )
 from steward.avatar_watcher import AvatarWatcher
+from steward.features.admin_stats import AdminStatsFeature, agent_question
 from steward.features.ava_watch import GroupStoryCommand
+from steward.features.ban import BanEnforcerFeature
+from steward.features.silence import SilenceEnforcerFeature
 from steward.birthday_checker import BirthdayChecker
 from steward.joke_checker import JokeChecker
 from steward.api.server import start_api_server
@@ -494,24 +497,36 @@ class Bot:
         eff_chat = update.effective_chat
         chat_id_int = eff_chat.id if eff_chat else None
 
+        handlers = self.handlers
+        agent_mode = (
+            action == "chat" and isinstance(context, ChatBotContext)
+            and agent_question(context.message, context.bot) is not None
+        )
+        if agent_mode:
+            handlers = [
+                h for h in handlers
+                if isinstance(h, (BanEnforcerFeature, SilenceEnforcerFeature, AdminStatsFeature))
+            ]
+
         try:
-            session_handler = try_get_session_handler(update) if user_id is not None else None
+            session_handler = try_get_session_handler(update) if user_id is not None and not agent_mode else None
             if session_handler is not None:
                 if not self._validate_admin(session_handler, user_id, chat_id_int):
                     deactivate_session(update)
                     logger.warning("Dropped session for non-admin user %s", user_id)
                 elif hasattr(session_handler, action) and await getattr(session_handler, action)(context):
+                    self._count_group_usage(context, action)
                     if func is not None:
                         await _safe_post_action(func)
                     return
-            elif action == "chat" and chat_id_int is not None and has_active_session_in_chat(chat_id_int):
+            elif not agent_mode and action == "chat" and chat_id_int is not None and has_active_session_in_chat(chat_id_int):
                 return
         except UnsupportedUpdateType:
             pass
         except BaseException as e:
             logger.exception(e)
 
-        for handler in self.handlers:
+        for handler in handlers:
             logging.debug(f"Try handler {handler}")
             try:
                 if not self._validate_admin(handler, user_id, chat_id_int):
@@ -525,6 +540,7 @@ class Bot:
                 if hasattr(handler, action) and await getattr(handler, action)(context):
                     logging.debug(f"Used handler {handler}")
                     self.metrics.inc("bot_handler_calls_total", {"handler": handler.__class__.__name__})
+                    self._count_group_usage(context, action)
                     if func is not None:
                         await _safe_post_action(func)
                     break
@@ -542,6 +558,15 @@ class Bot:
                     await update.effective_message.reply_text("Слишком много запросов")
             except BaseException as e:
                 logging.exception(e)
+
+    @staticmethod
+    def _count_group_usage(context: BotActionContext, action: str) -> None:
+        if action != "chat":
+            return
+        chat = context.update.effective_chat
+        user = context.update.effective_user
+        if chat and chat.type in ("group", "supergroup") and user and not user.is_bot:
+            context.metrics.inc("bot_handled_group_messages_total")
 
     def _validate_admin(self, handler: Handler, user_id: int | None, chat_id: int | None = None):
         if handler.only_for_admin:

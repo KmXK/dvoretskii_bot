@@ -1,4 +1,5 @@
 from steward.features.admin import AdminFeature
+from steward.features.admin_stats import AdminStatsFeature
 from steward.features.ai import AIFeature
 from steward.features.alias import AliasFeature
 # SettingsFeature imported lazily inside helpers to avoid cycles
@@ -77,6 +78,7 @@ EARLY << [
     SilenceEnforcerFeature,
     BanFeature,
     BanEnforcerFeature,
+    AdminStatsFeature,
     AiRelatedFeature,
     ReactionCounterFeature,
     UserMemoryFeature,
