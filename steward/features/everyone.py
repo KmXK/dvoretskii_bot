@@ -1,14 +1,39 @@
-import random
+from html import escape
+
+from telegram.constants import MessageLimit
+from telegram.helpers import mention_html
 
 from steward.framework import Feature, FeatureContext, on_message
 
 
-def _user_name(user) -> str:
-    if user.username:
-        return user.username
-    if random.randint(1, 10) % 2 == 0:
-        return user.first_name
-    return "p1d0r4s"
+_MAX_USERS_PER_REPLY = 25  # Up to 50 mentions, including the letters in "allooo".
+
+
+def _mention_groups(users):
+    letters, tags = [], []
+    length = len("\n()")
+    for user in users:
+        letter = mention_html(user.id, "o")
+        tag = (
+            f"@{user.username}" if user.username
+            else mention_html(user.id, user.first_name or str(user.id))
+        )
+        # Two mentions per person. Keep complete HTML links in each reply,
+        # since the bot's global splitter counts the raw markup as well.
+        next_length = length + len(letter) + 1 + len(tag)
+        if tags and (len(tags) == _MAX_USERS_PER_REPLY or next_length > MessageLimit.MAX_TEXT_LENGTH):
+            yield "".join(letters), "(" + " ".join(tags) + ")"
+            letters, tags = [], []
+            length = len("\n()")
+        if tags:
+            length += 1  # Space between visible tags.
+        else:
+            letter = mention_html(user.id, "allo")
+        length += len(letter) + len(tag)
+        letters.append(letter)
+        tags.append(tag)
+    if tags:
+        yield "".join(letters), "(" + " ".join(tags) + ")"
 
 
 class EveryoneFeature(Feature):
@@ -53,12 +78,14 @@ class EveryoneFeature(Feature):
             for user in await ctx.client.get_participants(ctx.message.chat.id)
             if user.id != ctx.user_id and not user.bot
         ]
-        if not users:
-            return True
-        body = f"[allo](tg://user?id={users[0].id})"
-        for u in users[1:]:
-            body += f"[o](tg://user?id={u.id})"
-        if extra:
-            body += f" {extra}"
-        await ctx.message.reply_markdown(body)
+        for call, tags in _mention_groups(users):
+            body = f"{call} {escape(extra)}\n{tags}" if extra else f"{call}\n{tags}"
+            if len(body) <= MessageLimit.MAX_TEXT_LENGTH:
+                await ctx.reply(body, html=True)
+            else:
+                # The command text fits by itself but may fill the whole reply.
+                await ctx.reply(call, html=True)
+                await ctx.reply(extra, markdown=False)
+                await ctx.reply(tags, html=True)
+            extra = ""
         return True
