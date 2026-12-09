@@ -1,9 +1,11 @@
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from steward.bot.bot import Bot
 from steward.features import summarize
+from steward.features.admin_stats import AdminStatsFeature
 from tests.conftest import CHAT_ID, make_context
 
 
@@ -93,11 +95,16 @@ async def test_long_messages_split_without_truncation():
     assert "\n".join(text for _, text in batches).splitlines() == texts
 
 
-def test_command_can_start_on_a_bot_statistics_report():
-    from steward.features.admin_stats import agent_question
+async def test_command_can_start_on_a_bot_statistics_report_during_session(monkeypatch):
+    ctx, status, query = _command(monkeypatch, anchor_text="Статистика Дворецкого\nОтчёт за неделю")
+    ctx.message.reply_to_message.from_user = ctx.bot
+    ctx.repository.chat_settings_for(CHAT_ID).enabled_capabilities.add("ai")
+    lookup = MagicMock()
+    monkeypatch.setattr("steward.bot.bot.try_get_session_handler", lookup)
+    bot = Bot([AdminStatsFeature(), summarize.SummarizeFeature()], ctx.repository, MagicMock())
 
-    ctx = make_context("summarize")
-    ctx.message.reply_to_message = SimpleNamespace(
-        text="Статистика Дворецкого\nОтчёт за неделю", from_user=ctx.bot,
-    )
-    assert agent_question(ctx.message, ctx.bot) is None
+    await bot._dispatch_action(ctx, "chat", None)
+
+    lookup.assert_not_called()
+    query.assert_awaited_once()
+    assert "• Тема разговора" in status.edit_text.await_args.args[0]
