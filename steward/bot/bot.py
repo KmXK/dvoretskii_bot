@@ -39,6 +39,7 @@ from steward.features.admin_stats import AdminStatsFeature, agent_question
 from steward.features.ava_watch import GroupStoryCommand
 from steward.features.ban import BanEnforcerFeature
 from steward.features.silence import SilenceEnforcerFeature
+from steward.features.summarize import SummarizeFeature
 from steward.birthday_checker import BirthdayChecker
 from steward.joke_checker import JokeChecker
 from steward.api.server import start_api_server
@@ -48,7 +49,7 @@ from steward.bot.inline_hints_updater import InlineHintsUpdater
 from steward.data.repository import Repository
 from steward.features.crypto import CryptoFeature
 from steward.handlers.handler import Handler
-from steward.helpers.command_validation import ValidationArgumentsError
+from steward.helpers.command_validation import ValidationArgumentsError, validate_command_msg
 from steward.helpers.curse_debt import initialize_curse_debts, today_msk
 from steward.helpers.tg_update_helpers import UnsupportedUpdateType, get_from_user
 from steward.metrics import ContextMetrics, MetricsEngine
@@ -503,9 +504,14 @@ class Bot:
             and agent_question(context.message, context.bot) is not None
         )
         if agent_mode:
+            # Keep replies to reports isolated from sessions, including /summarize.
+            report_handler = (
+                SummarizeFeature if validate_command_msg(update, SummarizeFeature.command)
+                else AdminStatsFeature
+            )
             handlers = [
                 h for h in handlers
-                if isinstance(h, (BanEnforcerFeature, SilenceEnforcerFeature, AdminStatsFeature))
+                if isinstance(h, (BanEnforcerFeature, SilenceEnforcerFeature, report_handler))
             ]
 
         try:
@@ -604,7 +610,6 @@ class Bot:
             msg = context.update.effective_message
             command = getattr(handler, "command", None)
             if command and msg and msg.text:
-                from steward.helpers.command_validation import validate_command_msg
                 aliases = getattr(handler, "aliases", ()) or ()
                 names = [command, *aliases]
                 if validate_command_msg(context.update, names):
