@@ -1,0 +1,103 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from steward.features import summarize
+from tests.conftest import CHAT_ID, make_context
+
+
+async def _items(items):
+    for item in items:
+        yield item
+
+
+def _item(text, reply=None, chat_id=CHAT_ID):
+    return SimpleNamespace(raw_text=text, reply_to=reply, chat_id=chat_id)
+
+
+def _command(monkeypatch, items=(), anchor_text="Начало", topic=None):
+    ctx = make_context("summarize")
+    ctx.message.message_id = 50
+    ctx.message.is_topic_message = topic is not None
+    ctx.message.message_thread_id = topic
+    ctx.message.reply_to_message = SimpleNamespace(message_id=40, caption=anchor_text, text=None)
+    ctx.client.iter_messages.return_value = _items(items)
+    status = ctx.message.reply_text.return_value
+    status.edit_text = AsyncMock()
+    query = AsyncMock(return_value="• Тема разговора")
+    monkeypatch.setattr(summarize, "make_text_query", query)
+    return ctx, status, query
+
+
+@pytest.mark.parametrize("topic", [None, 17])
+async def test_reply_range_keeps_only_current_topic(monkeypatch, topic):
+    direct = SimpleNamespace(forum_topic=True, reply_to_top_id=None, reply_to_msg_id=17)
+    nested = SimpleNamespace(forum_topic=True, reply_to_top_id=17, reply_to_msg_id=41)
+    ctx, status, query = _command(monkeypatch, [
+        None, _item("   "), _item("Общая тема"), _item("Соседний чат", chat_id=12),
+        _item("Тема   форума", direct), _item("Тема форума", direct), _item("Итог", nested),
+    ], topic=topic)
+    assert await summarize.SummarizeFeature().chat(ctx)
+    ctx.client.iter_messages.assert_called_once_with(CHAT_ID, ids=range(41, 50))
+    text = "Начало\nОбщая тема" if topic is None else "Начало\nТема форума\nИтог"
+    query.assert_awaited_once_with(
+        ctx.update.effective_user.id, summarize.Model.SMART, [("user", text)],
+        summarize._PROMPT, max_tokens=384,
+    )
+    assert ctx.message.reply_text.await_args.kwargs["parse_mode"] == "HTML"
+    assert "• Тема разговора" in status.edit_text.await_args.args[0]
+
+
+async def test_without_reply_or_text(monkeypatch):
+    ctx, status, query = _command(monkeypatch, anchor_text=None)
+    assert await summarize.SummarizeFeature().chat(ctx)
+    assert "нет текста" in status.edit_text.await_args.args[0]
+    ctx.message.reply_to_message = None
+    ctx.client.iter_messages.reset_mock()
+    assert await summarize.SummarizeFeature().chat(ctx)
+    assert "/summarize" in ctx.message.reply_text.await_args.kwargs["text"]
+    ctx.client.iter_messages.assert_not_called()
+    query.assert_not_awaited()
+
+
+@pytest.mark.parametrize("second_fails", [False, True])
+async def test_thousand_message_pages_arrive_in_order(monkeypatch, second_fails):
+    ctx, status, query = _command(monkeypatch)
+    ctx.message.message_id = 1042
+
+    async def history():
+        for i in range(41, 1040):
+            yield _item(str(i))
+        assert "Сообщения 1–1000" in status.edit_text.await_args.args[0]
+        yield _item("Продолжение")
+        yield _item("Финал")
+
+    ctx.client.iter_messages.return_value = history()
+    query.side_effect = ["Первая тема", ValueError("unavailable") if second_fails else "Вторая тема"]
+    assert await summarize.SummarizeFeature().chat(ctx)
+    calls = query.await_args_list
+    assert len(calls) == 2
+    assert calls[0].args[2][0][1].splitlines() == ["Начало", *map(str, range(41, 1040))]
+    assert calls[1].args[2] == [("user", "Продолжение\nФинал")]
+    status.edit_text.assert_awaited_once()
+    last = ctx.message.reply_text.await_args.kwargs["text"]
+    assert ("Не удалось" if second_fails else "Сообщения 1001–1002\nВторая тема") in last
+
+
+async def test_long_messages_split_without_truncation():
+    texts = [str(i) * 4096 for i in range(7)]
+    batches = [batch async for batch in summarize._batches(_items(texts))]
+    assert len(batches) == 2
+    assert all(len(text) <= summarize._MAX_CHARS for _, text in batches)
+    assert "\n".join(text for _, text in batches).splitlines() == texts
+
+
+def test_command_can_start_on_a_bot_statistics_report():
+    from steward.features.admin_stats import agent_question
+
+    ctx = make_context("summarize")
+    ctx.message.reply_to_message = SimpleNamespace(
+        text="Статистика Дворецкого\nОтчёт за неделю", from_user=ctx.bot,
+    )
+    assert agent_question(ctx.message, ctx.bot) is None

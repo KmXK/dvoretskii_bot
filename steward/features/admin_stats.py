@@ -90,6 +90,15 @@ async def deliver_stats(ctx: FeatureContext, question: str) -> bool:
 def agent_question(msg, bot) -> str | None:
     if not msg or not msg.text:
         return None
+    parts = msg.text.split(maxsplit=1)
+    if not parts:
+        return None
+    name = parts[0].lower()
+    agent_command = name == "/agent" or (
+        name.startswith("/agent@") and name == f"/agent@{bot.username}".lower()
+    )
+    if name.startswith("/") and not agent_command:
+        return None
     previous = msg.reply_to_message
     quoted = (previous.text or previous.caption) if previous else None
     if (
@@ -97,11 +106,7 @@ def agent_question(msg, bot) -> str | None:
         and isinstance(quoted, str) and quoted.startswith(_REPORT)
     ):
         return f"Предыдущий отчёт: {quoted}\nВопрос: {msg.text}"
-    parts = msg.text.split(maxsplit=1)
-    if not parts:
-        return None
-    name = parts[0].lower()
-    if name == "/agent" or (name.startswith("/agent@") and name == f"/agent@{bot.username}".lower()):
+    if agent_command:
         return parts[1] if len(parts) == 2 else ""
     address = re.match(r"^(дворецкий|уважаемый|@\w+)[\s,:]+", msg.text, re.I)
     if not address:

@@ -427,7 +427,7 @@ async def make_nvidia_query(
     model: str,
     messages: list[tuple[str, str]],
     system_prompt: str = "",
-    max_tokens: int = 1024,
+    max_tokens: int | None = None,
     temperature: float = 0.2,
     *,
     timeout_seconds: float | None = None,
@@ -442,7 +442,7 @@ async def make_nvidia_query(
             {"role": "system", "content": system_prompt},
             *[{"role": role, "content": content} for role, content in messages],
         ],
-        "max_tokens": max_tokens,
+        "max_tokens": 1024 if max_tokens is None else max_tokens,
         "temperature": temperature,
     }
     response = await asyncio.to_thread(
@@ -539,19 +539,21 @@ async def make_text_query(
     system_prompt: str = "",
     *,
     provider_timeout: float | None = None,
+    max_tokens: int | None = None,
 ) -> str:
     if nvidia_is_configured():
         try:
             async with asyncio.timeout(provider_timeout):
                 return await make_nvidia_query(
                     user_id, resolve_model(model, "nvidia"), messages, system_prompt,
+                    max_tokens=max_tokens,
                     timeout_seconds=provider_timeout,
                 )
         except Exception as e:
             logger.warning("text_query: NVIDIA failed, falling back to OpenRouter: %s", e)
     return await make_openrouter_query(
         user_id, resolve_model(model, "openrouter"), messages, system_prompt,
-        timeout_seconds=provider_timeout,
+        max_tokens=max_tokens, timeout_seconds=provider_timeout,
     )
 
 
