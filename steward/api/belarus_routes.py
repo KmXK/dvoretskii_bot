@@ -18,7 +18,7 @@ from telegram.error import TelegramError
 from steward.api.auth import require_user
 from steward.belarus import duel, game
 from steward.belarus.share_image import render_daily_result
-from steward.data.models.belarus import BelarusAttempt, BelarusDuel, BelarusMatch, DuelPin
+from steward.data.models.belarus import BelarusAttempt, BelarusDuel, BelarusHistory, BelarusMatch, DuelPin
 from steward.data.models.user import User
 from steward.helpers.webapp import get_webapp_deep_link
 
@@ -146,8 +146,18 @@ class BelarusGame:
         date = game.today()
         key = date.isoformat()
         days = repo.db.belarus_days
+        history = repo.db.belarus_history
+        if history is None:
+            history = BelarusHistory()
+            for stamp in sorted(days):
+                game.remember_board(history, "daily", days[stamp])
+            for match in repo.db.belarus_matches.values():
+                if match.mode == "solo":
+                    game.remember_board(history, str(match.host), match.board)
+            repo.db.belarus_history = history
+            self.dirty = True
         if key not in days:
-            days[key] = game.make_day(date)
+            days[key] = game.make_day(date, history)
             cutoff = (date - timedelta(days=7)).isoformat()
             for old in list(days):
                 if old < cutoff:
@@ -226,7 +236,11 @@ class BelarusGame:
                 elif mode == "solo" or (match.guest is None and match.duel):
                     return mid, match
             mid = secrets.token_urlsafe(16)
-            board = game.draw_board(random.SystemRandom())
+            rng = random.SystemRandom()
+            if mode == "solo":
+                board = game.draw_unseen_board(rng, repo.db.belarus_history, str(uid))
+            else:
+                board = game.draw_board(rng)
             board.attempts[str(uid)] = BelarusAttempt()
             match = matches[mid] = BelarusMatch(mode, stamp, uid, board,
                                                duel=BelarusDuel() if mode == "duel" else None)

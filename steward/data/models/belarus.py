@@ -32,6 +32,19 @@ class BelarusDay:
 
 
 @dataclass
+class BelarusRotation:
+    seen: str = "0"
+    last: list[int] = field(default_factory=list)
+
+
+@dataclass
+class BelarusHistory:
+    # Permanent catalogue IDs acquire a shared bit position on first use.
+    slots: dict[str, int] = field(default_factory=dict)
+    rotations: dict[str, BelarusRotation] = field(default_factory=dict)
+
+
+@dataclass
 class DuelPin:
     lat: float
     lon: float
