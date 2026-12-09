@@ -51,6 +51,34 @@ export async function withYandex(firstKey, count = 1, operation, cancelled) {
   throw new Error('Яндекс Карты временно недоступны')
 }
 
+const preparedScenes = new WeakSet()
+
+function hideAddressLabels(scene) {
+  if (preparedScenes.has(scene)) return scene
+  preparedScenes.add(scene)
+
+  // House numbers and street names are text markers drawn into the panorama canvas.
+  const icons = scene.getMarkers().filter(marker => {
+    const style = marker.properties.get('style')
+    return style && style !== 'markerStyle'
+  })
+  scene.getMarkers = () => icons
+
+  const arrows = scene.getConnectionArrows()
+  const markers = scene.getConnectionMarkers()
+  for (const link of [...arrows, ...markers]) {
+    link.properties.set({ name: '', description: '' })
+  }
+
+  // The player loads adjacent scenes itself, including desktop click-to-jump targets.
+  const nodes = scene.getGraph()?.getNodes() ?? []
+  for (const link of [...arrows, ...markers, ...nodes]) {
+    const loadScene = link.getConnectedPanorama.bind(link)
+    link.getConnectedPanorama = () => loadScene().then(hideAddressLabels)
+  }
+  return scene
+}
+
 export async function locatePanorama(maps, point) {
   if (!maps.panorama.isSupported()) return null
   let timer
@@ -60,7 +88,7 @@ export async function locatePanorama(maps, point) {
       new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Таймаут панорамы')), 8000) }),
     ])
     if (!scene || maps.coordSystem.geo.getDistance(point, scene.getPosition().slice(0, 2)) > 100) return null
-    return scene
+    return hideAddressLabels(scene)
   } finally { clearTimeout(timer) }
 }
 
