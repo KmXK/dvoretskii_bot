@@ -51,6 +51,7 @@ from steward.features.silence import SilenceEnforcerFeature, SilenceFeature
 from steward.features.stands import StandsFeature
 from steward.features.stats import StatsFeature
 from steward.features.subscribe import SubscribeFeature
+from steward.features.summarize import SummarizeFeature
 from steward.features.tarot import TarotFeature
 from steward.features.tennis import TennisFeature
 from steward.features.timezone import TimezoneFeature
@@ -130,6 +131,7 @@ COMMANDS << [
     DianaFeature,
     BroadcastFeature,
     AIFeature,
+    SummarizeFeature,
     VoiceVideoFeature,
     TranscribeFeature,
     ShazamFeature,
@@ -164,7 +166,7 @@ def all_features() -> list[Handler]:
 # Логические группы: классы, которые тогглятся вместе (бан-команда + ban-enforcer
 # и т.п.). Первый класс группы — primary, по нему берётся slug, label, описание.
 CAPABILITIES_GROUPED: dict[str, list[list[type]]] = {
-    "ai":         [[AIFeature], [AiRelatedFeature], [PashaFeature], [DianaFeature], [TranslateFeature]],
+    "ai":         [[AIFeature], [SummarizeFeature], [AiRelatedFeature], [PashaFeature], [DianaFeature], [TranslateFeature]],
     "transcribe": [[TranscribeFeature], [AutoVideoTranscriptionFeature], [ShazamFeature],
                    [MultiplyFeature], [VoiceVideoFeature]],
     "rules":      [[RuleFeature, RuleAnswerFeature]],
