@@ -2,7 +2,7 @@ import json
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
 
-from steward.api import server
+from steward.features.bills import http as server
 from steward.data.models.bill_v2 import (
     BillItemAssignment,
     BillPaymentV2,

@@ -26,7 +26,7 @@ from telegram import Message
 from telegram.constants import ChatAction, ParseMode
 from telegram.error import BadRequest, RetryAfter
 
-from steward.helpers.md_to_html import md_to_html
+from steward.framework.text import markdown as md_to_html
 from steward.helpers.thinking import random_phrase
 
 T = TypeVar("T")

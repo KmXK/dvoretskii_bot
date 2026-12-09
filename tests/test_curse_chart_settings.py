@@ -2,7 +2,7 @@ import json
 from datetime import date, datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
 
-from steward.api import settings_routes
+from steward.features.settings import http as settings_routes
 from steward.data.models.chat_settings import ChatSettings
 from steward.data.models.curse import CurseParticipant
 from steward.data.models.user import User
@@ -173,3 +173,45 @@ async def test_daily_chart_requires_explicit_chat_setting():
     await _broadcast_curse_report(context, chart_day=date(2026, 8, 22))
 
     bot.send_photo.assert_not_awaited()
+
+
+async def test_feature_change_is_shared_idempotent_and_preserves_other_groups(monkeypatch):
+    from steward.features.settings.service import feature_keys
+
+    repo = make_repository()
+    repo.db.admin_ids = {DEFAULT_USER_ID}
+    monkeypatch.setattr(settings_routes, "require_user", lambda _: DEFAULT_USER_ID)
+    change = {"change": {"category": "transcribe", "feature": "autovideo", "enabled": True}}
+    settings = repo.chat_settings_for(CHAT_ID)
+    settings.enabled_capabilities.add("fun")
+    for _ in range(2):
+        response = await settings_routes.handle_chat_settings_patch(_settings_request(repo, change))
+        assert response.status == 200
+        assert settings.enabled_capabilities == {"transcribe", "fun"}
+        assert settings.disabled_features == feature_keys("transcribe") - {"autovideo"}
+
+    through_telegram = make_repository()
+    through_telegram.db.admin_ids = {DEFAULT_USER_ID}
+    second = through_telegram.chat_settings_for(CHAT_ID)
+    second.enabled_capabilities.add("fun")
+    handler = SettingsFeature()
+    handler.repository = through_telegram
+    handler.paginate = AsyncMock()
+    ctx = MagicMock(repository=through_telegram, user_id=DEFAULT_USER_ID)
+    await handler.cb_feat_toggle(ctx, CHAT_ID, "transcribe", "autovideo")
+    assert second == settings
+
+
+async def test_invalid_settings_patch_cannot_partially_apply(monkeypatch):
+    repo = make_repository()
+    repo.db.admin_ids = {DEFAULT_USER_ID}
+    monkeypatch.setattr(settings_routes, "require_user", lambda _: DEFAULT_USER_ID)
+    for patch in (
+        {"enabled_capabilities": ["fun"], "curse_daily_chart_enabled": "no"},
+        {"change": {"category": "fun", "feature": "autovideo", "enabled": True}},
+        {"change": {"category": "fun", "enabled": "true"}},
+        {"change": {"category": "fun", "enabled": True}, "enabled_capabilities": []},
+    ):
+        response = await settings_routes.handle_chat_settings_patch(_settings_request(repo, patch))
+        assert response.status == 400
+        assert not repo.chat_settings_for(CHAT_ID).enabled_capabilities

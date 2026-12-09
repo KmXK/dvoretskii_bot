@@ -7,7 +7,8 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from steward.api.auth import SESSION_COOKIE, auth_middleware, make_session_token
-from steward.api.belarus_routes import BelarusGame, register_routes
+from steward.belarus.http import register_routes
+from steward.belarus.service import BelarusGame
 from steward.belarus import duel, game
 from steward.data.models.belarus import BelarusHistory
 from steward.data.models.user import User

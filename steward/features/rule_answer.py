@@ -11,6 +11,8 @@ logger = logging.getLogger(__name__)
 
 
 class RuleAnswerFeature(Feature):
+    """Проверяет оставшиеся сообщения на совпадение с правилами чата."""
+
     rules = collection("rules")
 
     _AI_TRIGGERS = ["дворецкий", "уважаемый"]

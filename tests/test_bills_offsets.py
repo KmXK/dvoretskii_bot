@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from steward.api import server
+from steward.features.bills import http as server
 from steward.data.models.bill_v2 import BillPerson, PaymentStatus
 from steward.features.bills.payments import find_debt_bill_ids, settle_debt_offsets, settle_payment
 from steward.helpers.bills_history import build_debt_history

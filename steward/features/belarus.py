@@ -1,3 +1,4 @@
+from steward.belarus.service import game_for
 from steward.framework import Button, Feature, FeatureContext, Keyboard, subcommand
 from steward.helpers.webapp import get_webapp_deep_link
 
@@ -19,8 +20,6 @@ class BelarusFeature(Feature):
 
     @subcommand("duel", description="Пригласить соперника в дуэль в этом чате")
     async def invite(self, ctx: FeatureContext):
-        from steward.api.belarus_routes import game_for
-
         mid, _ = await game_for(ctx.repository).open_match(ctx.repository, "duel", ctx.user_id)
         url = get_webapp_deep_link(ctx.bot, "duel_" + mid)
         if not url:

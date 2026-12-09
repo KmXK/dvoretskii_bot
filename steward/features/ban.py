@@ -92,6 +92,8 @@ class BanFeature(Feature):
 
 
 class BanEnforcerFeature(Feature):
+    """Применяет действующие ограничения к сообщениям заблокированных пользователей."""
+
     banned = collection("banned_users")
 
     @on_message

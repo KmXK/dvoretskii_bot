@@ -84,14 +84,14 @@ BASELINE: dict[str, set[str]] = {
     "multiply.py": {"raw_telegram_send"},
     "newtext.py": {"raw_telegram_send"},
     "tarot.py": {"raw_telegram_send"},
-    "watch.py": {"raw_telegram_send"},
+    "watch/__init__.py": {"raw_telegram_send"},
     "miniapp.py": {"raw_telegram_send"},
     "react.py": {"raw_telegram_send"},
     "rule_answer.py": {"raw_telegram_send"},
     "message_info.py": {"raw_telegram_send"},
     "id.py": {"raw_telegram_send"},
     "reward.py": {"raw_telegram_send"},
-    "todo.py": {"raw_telegram_send"},
+    "todo/__init__.py": {"raw_telegram_send"},
 
     # transcribe.py — custom Step для wait-media сессии.
     "transcribe.py": {"raw_telegram_send", "raw_session_import"},

@@ -16,17 +16,18 @@ from telegram import InlineQueryResultCachedPhoto
 from steward.api.auth import require_user
 from steward.data.models.tennis import TennisMatch, TennisSession
 from steward.data.repository import Repository
+from steward.framework.share import prepare_share, upload_share_image
 from steward.tennis.engine import (
     SIDE_A,
     SIDE_B,
     aggregate_session_matches,
     is_padel,
+    is_valid_party_score,
     normalize_sport,
     player_stats,
     session_wins,
     sport_meta,
 )
-from steward.tennis.engine import is_valid_party_score
 from steward.tennis.import_parser import BulkEntry, parse_bulk_history
 from steward.tennis.room_manager import _iso_utc, can_edit_matches, get_manager
 from steward.tennis.tts import synthesize as tts_synthesize
@@ -223,29 +224,13 @@ async def share_session(request: web.Request) -> web.Response:
         duration=duration,
     )
     try:
-        message = await bot.send_photo(
-            chat_id=user_id,
-            photo=png,
-            disable_notification=True,
-        )
-        file_id = message.photo[-1].file_id
-        try:
-            await bot.delete_message(chat_id=user_id, message_id=message.message_id)
-        except Exception:
-            pass
+        file_id = await upload_share_image(bot, user_id, png)
         result = InlineQueryResultCachedPhoto(
             id=uuid.uuid4().hex,
             photo_file_id=file_id,
             caption=f"🏓 Сессия #{session.id}: {name_a} {wins_a}:{wins_b} {name_b}",
         )
-        prepared = await bot.save_prepared_inline_message(
-            user_id,
-            result,
-            allow_user_chats=True,
-            allow_group_chats=True,
-            allow_channel_chats=True,
-            allow_bot_chats=False,
-        )
+        prepared = await prepare_share(bot, user_id, result)
     except Exception as error:
         logger.warning("tennis share preparation failed session=%s: %s", sid, error)
         return web.json_response({"error": "не удалось подготовить картинку"}, status=502)
@@ -802,6 +787,9 @@ async def tts(request: web.Request) -> web.Response:
 
 
 def register_routes(app: web.Application) -> None:
+    from steward.tennis.room_manager import tennis_ws_handler
+
+    app.router.add_get("/ws/tennis", tennis_ws_handler)
     app.router.add_get("/api/tennis/active", get_active)
     app.router.add_get("/api/tennis/active-sessions", list_active)
     app.router.add_get("/api/tennis/sessions", list_sessions)

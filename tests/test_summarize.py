@@ -100,7 +100,7 @@ async def test_command_can_start_on_a_bot_statistics_report_during_session(monke
     ctx.message.reply_to_message.from_user = ctx.bot
     ctx.repository.chat_settings_for(CHAT_ID).enabled_capabilities.add("ai")
     lookup = MagicMock()
-    monkeypatch.setattr("steward.bot.bot.try_get_session_handler", lookup)
+    monkeypatch.setattr("steward.features.routing.try_get_session_handler", lookup)
     bot = Bot([AdminStatsFeature(), summarize.SummarizeFeature()], ctx.repository, MagicMock())
 
     await bot._dispatch_action(ctx, "chat", None)

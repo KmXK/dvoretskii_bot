@@ -4,21 +4,22 @@ import re
 from telegram import MessageEntity
 
 from steward.data.models.reward import Reward
+from steward.framework import text as tg_text
 from steward.helpers.validation import Error
 
 
 def format_reward_emoji(reward: Reward) -> str:
     if reward.custom_emoji_id:
-        return (
-            f'<tg-emoji emoji-id="{reward.custom_emoji_id}">'
+        return tg_text.Html(
+            f'<tg-emoji emoji-id="{html.escape(reward.custom_emoji_id, quote=True)}">'
             f"{html.escape(reward.emoji)}"
             f"</tg-emoji>"
         )
-    return html.escape(reward.emoji)
+    return tg_text.literal(reward.emoji)
 
 
 def format_reward_html(reward: Reward) -> str:
-    return f"{format_reward_emoji(reward)} — {html.escape(reward.name)}"
+    return tg_text.join(format_reward_emoji(reward), " — ", reward.name)
 
 
 def format_lined_list_html(items: list[tuple[int, str]], delimiter: str = ". ") -> str:

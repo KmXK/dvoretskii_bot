@@ -1,5 +1,8 @@
 # Dvoretskii Bot
 
+Для разработки фич открой [правила репозитория](CONTRIBUTING.md) или запусти `make context FEATURE=belarus`.
+
+
 ## Команда `/settings`
 
 Тонкая настройка бота по чатам: chat-admin'ы включают/выключают группы функций, global-admin'ы менеджат глобальные роли (см. `docs/settings.md`). Та же страница доступна в web — `/settings`.

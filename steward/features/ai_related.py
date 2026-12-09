@@ -9,6 +9,8 @@ from steward.helpers.ai_context import (
 
 
 class AiRelatedFeature(Feature):
+    """Продолжает цепочку ответов на сообщение AI через исходный обработчик."""
+
     @on_message
     async def reply_thread(self, ctx: FeatureContext) -> bool:
         if (

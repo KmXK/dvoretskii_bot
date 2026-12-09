@@ -2,11 +2,11 @@
 from unittest.mock import AsyncMock, MagicMock
 
 from steward.data.models.user import User
-from steward.features.stats import (
-    StatsFeature,
-    _monkey_leaderboard,
-    _Period,
-    _Scope,
+from steward.features.stats import StatsFeature
+from steward.features.stats.service import (
+    monkey_leaderboard,
+    Period,
+    Scope,
 )
 from steward.metrics.base import MetricSample
 from tests.conftest import CHAT_ID, invoke, make_repository
@@ -29,7 +29,7 @@ class TestStatsFeature:
             User(id=1, username="alice", monkeys=500, chat_ids=[CHAT_ID]),
             User(id=2, username="bob", monkeys=200, chat_ids=[CHAT_ID]),
         ]
-        entries = _monkey_leaderboard(repo, _Scope.CHAT, CHAT_ID, top_n=3)
+        entries = monkey_leaderboard(repo, Scope.CHAT, CHAT_ID, top_n=3)
         assert len(entries) == 2
         assert entries[0] == ("alice", 500)
         assert entries[1] == ("bob", 200)
@@ -57,7 +57,7 @@ class TestStatsFeature:
         ctx.metrics = metrics
         ctx.repository = repo
         text, _ = await feature._build_detail(
-            ctx, _Scope.CHAT, _Period.DAY, 2, CHAT_ID
+            ctx, Scope.CHAT, Period.DAY, 2, CHAT_ID
         )
 
         assert "🤬 Топ по мату" in text

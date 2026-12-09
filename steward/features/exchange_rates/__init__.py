@@ -1,11 +1,7 @@
 import logging
 import re
-from dataclasses import dataclass
-from typing import Any, Callable
 
-from aiohttp import ClientSession
-from yarl import Query
-
+from steward.features.exchange_rates.service import exchange_rate
 from steward.framework import Feature, FeatureContext, subcommand
 from steward.helpers.command_validation import ValidationArgumentsError
 from steward.helpers.limiter import Duration, check_limit
@@ -16,22 +12,6 @@ logger = logging.getLogger(__name__)
 _PATTERN = re.compile(
     r"((?P<amount>[0-9]+(\.[0-9]+)?) )?((?P<from_currency>[a-zA-Z]+) )?(?P<to_currency>[a-zA-Z]+)"
 )
-
-
-@dataclass
-class _ApiData:
-    api: str
-    params: Query
-    get_func: Callable[[dict], Any]
-
-    async def fetch(self) -> float | None:
-        async with ClientSession() as session:
-            async with session.get(self.api, params=self.params) as response:
-                data = await response.json()
-                try:
-                    return float(self.get_func(data))
-                except Exception:
-                    return None
 
 
 class ExchangeRateFeature(Feature):
@@ -62,28 +42,9 @@ class ExchangeRateFeature(Feature):
 
         check_limit(self, 10, Duration.MINUTE, name=str(ctx.user_id))
 
-        apis = [
-            _ApiData(
-                api="https://api.coinbase.com/v2/exchange-rates",
-                params={"currency": from_currency},
-                get_func=lambda j: j["data"]["rates"][to_currency],
-            ),
-            _ApiData(
-                api="https://data-api.binance.vision/api/v3/avgPrice",
-                params={
-                    "symbol": f"{'USDT' if from_currency == 'USD' else from_currency}"
-                    f"{'USDT' if to_currency == 'USD' else to_currency}"
-                },
-                get_func=lambda j: j["price"],
-            ),
-        ]
-
-        for api in apis:
-            rate = await api.fetch()
-            if rate:
-                await ctx.reply(
-                    f"{amount} {from_currency} = {rate * amount} {to_currency}"
-                )
-                return
+        rate = await exchange_rate(from_currency, to_currency)
+        if rate:
+            await ctx.reply(f"{amount} {from_currency} = {rate * amount} {to_currency}")
+            return
 
         await ctx.reply(f"Конвертация {from_currency} в {to_currency} невозможна")

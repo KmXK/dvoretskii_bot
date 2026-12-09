@@ -1,7 +1,7 @@
 """Shared bill-collection pipeline (positions + participants, no distribution).
 
 Used by both the chat wizard (`session.py`) and the web create flow
-(`api/server.py`). Runs the slim `bill_collect` prompt over accumulated context
+(`steward/features/bills/http.py`). Runs the slim `bill_collect` prompt over accumulated context
 items, extracts positions and the guest list, and resolves names against the bill
 persons directory. Distribution by person is NOT done here — it happens on the web
 board.

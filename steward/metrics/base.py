@@ -87,3 +87,7 @@ class ContextMetrics:
         strict: bool = False,
     ) -> list[MetricSeries]:
         return await self._engine.query_range(promql, start, end, step, strict=strict)
+
+
+def first_value(samples: list[MetricSample]) -> int:
+    return int(samples[0].value) if samples and samples[0].value else 0

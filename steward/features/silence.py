@@ -59,6 +59,8 @@ class SilenceFeature(Feature):
 
 
 class SilenceEnforcerFeature(Feature):
+    """Применяет включённый в чате режим тишины."""
+
     silenced = collection("silenced_chats")
 
     @on_message

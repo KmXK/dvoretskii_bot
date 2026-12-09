@@ -119,6 +119,8 @@ def agent_question(msg, bot) -> str | None:
 
 
 class AdminStatsFeature(Feature):
+    """Обрабатывает запрос администратора к аналитике и продолжение отчёта."""
+
     excluded_from_ai_router = True
 
     @on_message

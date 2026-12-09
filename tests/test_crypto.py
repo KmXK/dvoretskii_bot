@@ -426,7 +426,7 @@ async def test_market_catalog_search_and_alternative_quote(monkeypatch, snapshot
 async def test_search_updates_original_chart_and_persists(tmp_path, monkeypatch, snapshot, kind):
     from dataclasses import replace
     from aiohttp import web
-    from steward.api import crypto_routes
+    from steward.features.crypto import http as crypto_routes
     from steward.features.crypto import market
 
     repo = Repository(JsonFileStorage(str(tmp_path / "db.json")))
@@ -478,7 +478,7 @@ async def test_search_updates_original_chart_and_persists(tmp_path, monkeypatch,
 
 async def test_group_search_requires_current_member_and_registered_target(monkeypatch):
     from aiohttp import web
-    from steward.api import crypto_routes
+    from steward.features.crypto import http as crypto_routes
 
     repo = make_repository()
     token = "p" + "0" * 24

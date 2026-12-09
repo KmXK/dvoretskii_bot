@@ -1,6 +1,9 @@
-# План: фича `/settings` — тонкая настройка бота по чатам + роли
+# Исходный план: фича `/settings` — тонкая настройка бота по чатам + роли
 
-> **Status: implemented (v33)** — реализация в `steward/features/settings.py`, миграция в `Repository._migrate` (32→33), API в `steward/api/settings_routes.py`, UI в `web/src/pages/SettingsPage.jsx`. Документ оставлен как референс архитектуры.
+Актуальное устройство и команды проверки описаны в [правилах разработки](../CONTRIBUTING.md). Список фич и групп собирается из `steward/features/catalog.py`, переключения из Telegram и Mini App проходят через `steward/features/settings/service.py`. Ниже сохранён проект первоначальной реализации.
+
+
+> **Status: implemented (v33)** — реализация в `steward/features/settings/__init__.py`, миграция в `Repository._migrate` (32→33), API в `steward/features/settings/http.py`, UI в `web/src/pages/SettingsPage.jsx`. Документ оставлен как референс архитектуры.
 
 Документ описывает реализацию команды `/settings`, по-чатных тумблеров фич, флага `chat_admin` и глобальной системы ролей с permissions. Самодостаточный — реализатор не должен догадываться о контексте, всё необходимое здесь.
 
@@ -710,7 +713,7 @@ Auth: на `/api/chats/*` — caller должен быть chat_admin или glo
 
 ### Этап 4 — `SettingsFeature` v1: функции + чат-админы
 
-Создать `steward/features/settings.py`:
+Создать `steward/features/settings/__init__.py`:
 - `SettingsFeature(Feature)` с `command="settings"`.
 - Подкоманда `""` — корневое сообщение.
 - 4 paginated: `caps_l1`, `caps_l2`, `chat_admins`, (роли в Этапе 6).
@@ -802,7 +805,7 @@ Auth: на `/api/chats/*` — caller должен быть chat_admin или glo
 Новые:
 - `steward/data/models/role.py`
 - `steward/data/models/chat_settings.py`
-- `steward/features/settings.py`
+- `steward/features/settings/__init__.py`
 - `web/src/pages/SettingsPage.jsx`
 - `tests/test_migration_v31.py`
 - `tests/test_capability_enforcement.py`

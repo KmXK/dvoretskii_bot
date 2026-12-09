@@ -101,7 +101,7 @@ Handoff-документ по системе совместных счетов (
 ## 4. Бэкенд
 
 Файлы: `steward/features/bills/{__init__.py, session.py, parse.py, fmt.py}`,
-`steward/helpers/{bills_money.py, webapp.py}`, `steward/api/server.py`.
+`steward/helpers/{bills_money.py, webapp.py}`, `steward/features/bills/http.py`.
 
 ### Сбор (чат)
 - `/bills add <name>` → сессия `naming → collect` (фото OCR / голос / текст в

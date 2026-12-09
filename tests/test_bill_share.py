@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from PIL import Image, ImageDraw
 
-from steward.api import server
+from steward.features.bills import http as server
 from steward.data.models.bill_v2 import (
     BillItemAssignment,
     BillPerson,

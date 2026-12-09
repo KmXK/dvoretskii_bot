@@ -20,6 +20,8 @@ def _chat_display_name(chat) -> str:
 
 
 class ChatCollectFeature(Feature):
+    """Обновляет участников, имена чатов, аватары и время последнего сообщения."""
+
     chats = collection("chats")
     users = collection("users")
 

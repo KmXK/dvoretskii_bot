@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, useCallback } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { useEffect, useMemo, useState, useCallback, useRef } from 'react'
+import { motion as Motion, AnimatePresence } from 'framer-motion'
 import { useParams, useNavigate } from 'react-router-dom'
 import {
   Bell, BellOff, CircleCheck, Circle, CircleMinus, ChevronUp, ChevronDown,
@@ -129,32 +129,13 @@ function FeaturesTab({ chatId, data, canEdit, refresh }) {
 
   const toggleCap = (cap) => {
     if (!canEdit) return
-    const e = new Set(enabled)
-    const d = new Set(disabled)
-    if (e.has(cap)) {
-      e.delete(cap)
-      for (const f of caps[cap].features) d.delete(f.slug)
-    } else {
-      e.add(cap)
-      for (const f of caps[cap].features) d.delete(f.slug)
-    }
-    persist({
-      enabled_capabilities: [...e],
-      disabled_features: [...d],
-    })
+    return persist({ change: { category: cap, enabled: !enabled.has(cap) } })
   }
 
   const toggleFeat = (cap, slug) => {
     if (!canEdit) return
-    const e = new Set(enabled)
-    const d = new Set(disabled)
-    if (!e.has(cap)) e.add(cap)
-    if (d.has(slug)) d.delete(slug)
-    else d.add(slug)
-    persist({
-      enabled_capabilities: [...e],
-      disabled_features: [...d],
-    })
+    const active = enabled.has(cap) && !disabled.has(slug)
+    return persist({ change: { category: cap, feature: slug, enabled: !active } })
   }
 
   const toggleCurseDailyChart = () => {
@@ -200,7 +181,7 @@ function FeaturesTab({ chatId, data, canEdit, refresh }) {
             </div>
             <AnimatePresence initial={false}>
               {isOpen && (
-                <motion.div
+                <Motion.div
                   initial={{ opacity: 0, height: 0 }}
                   animate={{ opacity: 1, height: 'auto' }}
                   exit={{ opacity: 0, height: 0 }}
@@ -263,7 +244,7 @@ function FeaturesTab({ chatId, data, canEdit, refresh }) {
                       )
                     })}
                   </div>
-                </motion.div>
+                </Motion.div>
               )}
             </AnimatePresence>
           </div>
@@ -454,7 +435,7 @@ function RolesTab() {
             </div>
             <AnimatePresence initial={false}>
               {open && (
-                <motion.div
+                <Motion.div
                   initial={{ height: 0, opacity: 0 }}
                   animate={{ height: 'auto', opacity: 1 }}
                   exit={{ height: 0, opacity: 0 }}
@@ -525,7 +506,7 @@ function RolesTab() {
                       </div>
                     </div>
                   </div>
-                </motion.div>
+                </Motion.div>
               )}
             </AnimatePresence>
           </div>
@@ -540,7 +521,9 @@ export default function SettingsPage() {
   const navigate = useNavigate()
   const [chats, setChats] = useState([])
   const [chatId, setChatId] = useState(chatIdParam ? Number(chatIdParam) : null)
-  const [data, setData] = useState(null)
+  const [settingsByChat, setSettingsByChat] = useState({})
+  const requestIds = useRef(new Map())
+  const data = settingsByChat[chatId]
   const [tab, setTab] = useState('features')
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState(null)
@@ -549,25 +532,28 @@ export default function SettingsPage() {
     api.get('/api/settings/chats')
       .then(r => {
         setChats(r.chats || [])
-        if (!chatId && r.chats && r.chats.length > 0) {
-          setChatId(r.chats[0].id)
-        }
+        setChatId(selected => selected ?? r.chats?.[0]?.id ?? null)
         setLoading(false)
       })
       .catch(e => { setErr(e.message); setLoading(false) })
   }, [])
 
-  const refresh = useCallback(async () => {
-    if (!chatId) return
-    const d = await api.get(`/api/chats/${chatId}/settings`)
-    setData(d)
+  const refresh = useCallback(() => {
+    const current = (requestIds.current.get(chatId) ?? 0) + 1
+    requestIds.current.set(chatId, current)
+    return api.get(`/api/chats/${chatId}/settings`).then(settings => {
+      if (requestIds.current.get(chatId) === current) {
+        setSettingsByChat(previous => ({ ...previous, [chatId]: settings }))
+      }
+    })
   }, [chatId])
 
   useEffect(() => {
     if (chatId) {
       navigate(`/settings/${chatId}`, { replace: true })
-      setData(null)
-      refresh().catch(e => setErr(e.message))
+      let active = true
+      refresh().catch(e => { if (active) setErr(e.message) })
+      return () => { active = false }
     }
   }, [chatId, refresh, navigate])
 
@@ -590,7 +576,7 @@ export default function SettingsPage() {
   }
 
   return (
-    <motion.div
+    <Motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       className="px-4 pt-6 pb-4 max-w-3xl mx-auto"
@@ -645,6 +631,6 @@ export default function SettingsPage() {
           {tab === 'roles' && data.is_global_admin && <RolesTab />}
         </>
       )}
-    </motion.div>
+    </Motion.div>
   )
 }
