@@ -1,4 +1,5 @@
 import asyncio
+import random
 from datetime import date, timedelta
 from unittest.mock import AsyncMock, Mock, call
 
@@ -6,8 +7,9 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from steward.api.auth import SESSION_COOKIE, auth_middleware, make_session_token
-from steward.api.belarus_routes import register_routes
+from steward.api.belarus_routes import BelarusGame, register_routes
 from steward.belarus import duel, game
+from steward.data.models.belarus import BelarusHistory
 from steward.data.models.user import User
 from steward.data.repository import Repository
 from steward.data.split_storage import SplitJsonStorage
@@ -16,13 +18,75 @@ from steward.data.split_storage import SplitJsonStorage
 def test_daily_selection():
     pools = game.location_pools()
     assert sum(len(items) for regions in pools.values() for items in regions.values()) == 5000
+    history, replay = BelarusHistory(), BelarusHistory()
+    seen = set()
     for offset in range(90):
         stamp = date(2026, 12, 1) + timedelta(days=offset)
-        day = game.make_day(stamp)
-        assert game.make_day(stamp) == day
+        day = game.make_day(stamp, history)
+        assert game.make_day(stamp, replay) == day
+        places = {p.panorama_url for p in day.rounds}
+        assert seen.isdisjoint(places)
+        seen.update(places)
         chosen = [(category, region) for category, regions in pools.items()
                   for region, locations in regions.items() if any(p in locations for p in day.rounds)]
         assert len(set(c for c, _ in chosen)) == len(set(r for _, r in chosen)) == 3
+
+
+def test_independent_solo_cycles(monkeypatch):
+    # Different category sizes force independent rollovers. The remaining
+    # fresh locations sometimes share a region.
+    sizes = dict(city=2, town=3, country=4)
+    pools, ids = game.location_catalog()
+    small = {kind: {region: group[:1] for region, group in list(pools[kind].items())[:size]}
+             for kind, size in sizes.items()}
+    monkeypatch.setattr(game, "location_catalog", lambda: (small, ids))
+    categories = {group[0].panorama_url: kind for kind, regions in small.items() for group in regions.values()}
+    history = BelarusHistory()
+    reference = BelarusHistory()
+    played = {kind: [] for kind in sizes}
+    for seed in range(24):
+        board = game.draw_unseen_board(random.Random(seed), history, "1")
+        for place in board.rounds:
+            played[categories[place.panorama_url]].append(place.panorama_url)
+        # Another player can see the same locations, with an independent cycle.
+        other = game.draw_unseen_board(random.Random(seed + 100), history, "2")
+        assert other == game.draw_unseen_board(random.Random(seed + 100), reference, "2")
+    for kind, places in played.items():
+        size = sizes[kind]
+        assert all(len(set(places[i:i + size])) == size for i in range(0, len(places), size))
+        assert all(a != b for a, b in zip(places, places[1:]))
+
+
+async def test_history_backfills_old_boards_and_survives_cleanup(tmp_path, monkeypatch):
+    stamp = date(2026, 12, 1)
+    monkeypatch.setattr(game, "today", lambda: stamp)
+    repo = Repository(SplitJsonStorage(tmp_path))
+    await repo.migrate()
+    handler = BelarusGame()
+    mid, solo = await handler.open_match(repo, "solo", 17)
+    key, daily = await handler.open_day(repo)
+    # Simulate the old on-disk schema, then open the same game after upgrade.
+    storage = SplitJsonStorage(tmp_path)
+    data = await storage.read_dict()
+    del data["belarus_history"]
+    await storage.write_dict(data)
+    reopened = Repository(SplitJsonStorage(tmp_path))
+    await reopened.migrate()
+    handler = BelarusGame()
+    assert await handler.open_match(reopened, "solo", 17) == (mid, solo)
+    assert await handler.open_day(reopened) == (key, daily)
+    history = reopened.db.belarus_history
+    assert {k: int(v.seen, 16).bit_count() for k, v in history.rotations.items()} == {"17": 3, "daily": 3}
+    stamp += timedelta(days=10)
+    games = await asyncio.gather(*(handler.open_match(reopened, "solo", 17) for _ in range(2)))
+    assert games[0] == games[1]
+    assert mid not in reopened.db.belarus_matches and key not in reopened.db.belarus_days
+    for old, new in [(solo.board, games[0][1].board), (daily, reopened.db.belarus_days[stamp.isoformat()])]:
+        assert {p.panorama_url for p in old.rounds}.isdisjoint(p.panorama_url for p in new.rounds)
+    saved = Repository(SplitJsonStorage(tmp_path))
+    await saved.migrate()
+    assert saved.db.belarus_history == history
+    assert all(int(v.seen, 16).bit_count() == 6 for v in history.rotations.values())
 
 
 async def test_game_reward_replay_and_challenge(tmp_path, monkeypatch):
