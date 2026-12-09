@@ -333,7 +333,7 @@ async def test_agent_dispatch_stays_read_only_even_with_active_session(monkeypat
     session = MagicMock()
     session.chat = AsyncMock()
     lookup = MagicMock(return_value=session)
-    monkeypatch.setattr("steward.bot.bot.try_get_session_handler", lookup)
+    monkeypatch.setattr("steward.features.routing.try_get_session_handler", lookup)
     model(monkeypatch, '{"tool":"delete"}', '/admin remove 27', '{"tool":"unsupported"}')
     dispatcher = Bot([writable, AdminStatsFeature()], ctx.repository, MagicMock())
     await dispatcher._dispatch_action(ctx, "chat", None)

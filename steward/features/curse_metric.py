@@ -11,6 +11,8 @@ def _message_text_or_caption(message) -> str | None:
 
 
 class CurseMetricFeature(Feature):
+    """Учитывает ругательства в тексте или подписи сообщения."""
+
     curse_words = collection("curse_words")
     curse_ignore_words = collection("curse_ignore_words")
 

@@ -18,6 +18,7 @@ from typing import Any
 from steward.data.models.bill_v2 import (
     BillItemSuggestion,
     BillPaymentV2,
+    BillPerson,
     BillV2,
     PaymentStatus,
     SuggestionStatus,

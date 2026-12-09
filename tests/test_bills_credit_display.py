@@ -128,7 +128,7 @@ def test_overview_shows_credit_without_bills():
 
 
 def test_closed_bill_serializer_keeps_credit_usage_and_debts():
-    from steward.api.server import _serialize_bill_v2
+    from steward.features.bills.http import _serialize_bill_v2
 
     bill, payments = make_closed_bill_and_payments()
 

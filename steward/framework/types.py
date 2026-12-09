@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from html import escape
+from steward.framework import text as tg_text
 
 from telegram import (
     CallbackQuery,
@@ -32,7 +32,7 @@ async def send_reply_prompt(bot, chat_id: int, user_id: int, message_id: int, *,
     return await bot.send_message(
         chat_id=chat_id, message_thread_id=thread_id,
         reply_parameters=ReplyParameters(message_id=message_id, allow_sending_without_reply=True),
-        text=f'<a href="tg://user?id={user_id}">{escape(question)}</a> {escape(hint)}',
+        text=tg_text.join(tg_text.mention(user_id, question), " ", hint),
         parse_mode="HTML", reply_markup=ForceReply(selective=True, input_field_placeholder=placeholder),
     )
 
@@ -83,11 +83,7 @@ class FeatureContext:
         disable_web_page_preview: bool | None = None,
     ) -> Message | None:
         markup = keyboard.to_markup() if keyboard is not None else None
-        parse_mode: str | None = None
-        if html:
-            parse_mode = "HTML"
-        elif markdown:
-            parse_mode = "Markdown"
+        parse_mode = tg_text.parse_mode(text, html=html, markdown=markdown)
 
         target = self.message
         if target is None and self.callback_query is not None:
@@ -119,11 +115,7 @@ class FeatureContext:
         if self.callback_query is None or self.callback_query.message is None:
             return
         markup = keyboard.to_markup() if keyboard is not None else None
-        parse_mode: str | None = None
-        if html:
-            parse_mode = "HTML"
-        elif markdown:
-            parse_mode = "Markdown"
+        parse_mode = tg_text.parse_mode(text, html=html, markdown=markdown)
 
         if text is None:
             await self.callback_query.edit_message_reply_markup(reply_markup=markup)
@@ -162,16 +154,8 @@ class FeatureContext:
         disable_web_page_preview: bool | None = None,
     ) -> Message:
         markup = keyboard.to_markup() if keyboard is not None else None
-        parse_mode: str | None = None
-        if html:
-            parse_mode = "HTML"
-        elif markdown:
-            parse_mode = "Markdown"
-        return await self.bot.send_message(
-            chat_id=chat_id,
-            text=text,
-            reply_markup=markup,
-            parse_mode=parse_mode,
+        return await tg_text.send_text(
+            self.bot, chat_id, text, html=html, markdown=markdown, reply_markup=markup,
             reply_to_message_id=reply_to_message_id,
             disable_web_page_preview=disable_web_page_preview,
         )

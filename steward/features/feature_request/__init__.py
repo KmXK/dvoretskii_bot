@@ -7,9 +7,9 @@ from telegram import ReactionTypeEmoji
 
 from steward.data.models.feature_request import (
     FeatureRequest,
-    FeatureRequestChange,
     FeatureRequestStatus,
 )
+from steward.features.feature_request.service import STATUS_LABELS, can_edit, set_status, set_vote
 from steward.framework import (
     Feature,
     FeatureContext,
@@ -28,14 +28,6 @@ _VOTE_EMOJIS = {"❤", "\U0001f44d", "\U0001f525"}
 def _strip_variation(s: str) -> str:
     return s.replace("\ufe0f", "")
 
-
-_STATUS_LABELS = {
-    FeatureRequestStatus.OPEN: "Открыт",
-    FeatureRequestStatus.DONE: "Завершён",
-    FeatureRequestStatus.DENIED: "Отклонён",
-    FeatureRequestStatus.IN_PROGRESS: "В работе",
-    FeatureRequestStatus.TESTING: "На тестировании",
-}
 
 _PRIORITY_EMOJI = {1: "🔴", 2: "🟠", 3: "🟡", 4: "🔵", 5: "⚪"}
 
@@ -386,12 +378,10 @@ class FeatureRequestFeature(Feature):
                 formatted.append((fid, "Фича-реквеста с таким номером не существует"))
                 continue
             fr = items[fid - 1]
-            if ctx.user_id in fr.votes:
-                fr.votes.discard(ctx.user_id)
-                formatted.append((fr.id, f"💔 ({len(fr.votes)})"))
-            else:
-                fr.votes.add(ctx.user_id)
-                formatted.append((fr.id, f"❤️ ({len(fr.votes)})"))
+            voted = ctx.user_id not in (fr.votes or ())
+            set_vote(fr, ctx.user_id, voted)
+            icon = "❤️" if voted else "💔"
+            formatted.append((fr.id, f"{icon} ({len(fr.votes)})"))
         await self.feature_requests.save()
         await ctx.reply(format_lined_list(formatted))
 
@@ -412,14 +402,7 @@ class FeatureRequestFeature(Feature):
             and _strip_variation(r.emoji) in _VOTE_EMOJIS
             for r in (mr.new_reaction or [])
         )
-        changed = False
-        if has_vote and user_id not in fr.votes:
-            fr.votes.add(user_id)
-            changed = True
-        elif not has_vote and user_id in fr.votes:
-            fr.votes.discard(user_id)
-            changed = True
-        if changed:
+        if set_vote(fr, user_id, has_vote):
             await self.feature_requests.save()
         return False
 
@@ -443,14 +426,7 @@ class FeatureRequestFeature(Feature):
             if err is not None:
                 results.append((fr.id, err, None))
                 continue
-            fr.history.append(
-                FeatureRequestChange(
-                    author_id=ctx.user_id,
-                    timestamp=datetime.datetime.now().timestamp(),
-                    message_id=ctx.message.message_id if ctx.message else 0,
-                    status=new_status,
-                )
-            )
+            set_status(fr, new_status, ctx.user_id, ctx.message.message_id if ctx.message else 0)
             results.append((fr.id, None, fr.text))
 
         await self.feature_requests.save()
@@ -478,14 +454,12 @@ class FeatureRequestFeature(Feature):
         for i, status in enumerate(statuses):
             if fr.status == status and messages[i] is not None:
                 return messages[i]
-        if fr.author_id != user_id and not self.repository.has_permission(
-            user_id, "feature_request.status"
-        ):
+        if not can_edit(self.repository, fr, user_id, "feature_request.status"):
             return "Вы не можете редактировать статус этого фича-реквеста"
         return None
 
     def _render_view(self, fr: FeatureRequest) -> str:
-        status_text = _STATUS_LABELS.get(fr.status, "Неизвестен")
+        status_text = STATUS_LABELS.get(fr.status, "Неизвестен")
         p_emoji = _PRIORITY_EMOJI.get(fr.priority, "⚪")
         text = re.sub(r"@[a-zA-Z0-9]+", lambda m: f"`{m.group(0)}`", escape_markdown(fr.text))
         author = escape_markdown(fr.author_name)
@@ -498,7 +472,7 @@ class FeatureRequestFeature(Feature):
             history_text = "\n\nИстория изменений:"
             for change in fr.history:
                 ch_dt = datetime.datetime.fromtimestamp(change.timestamp)
-                ch_status = _STATUS_LABELS.get(change.status, "Неизвестен")
+                ch_status = STATUS_LABELS.get(change.status, "Неизвестен")
                 history_text += f"\n• {ch_status} ({ch_dt.strftime('%d.%m.%Y %H:%M')})"
         notes_text = ""
         if fr.notes:

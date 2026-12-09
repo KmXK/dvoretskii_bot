@@ -1,13 +1,11 @@
 import re
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from steward.framework import Feature, FeatureContext, subcommand
+OFFSET_RE = re.compile(r"[+-]?\d{1,2}(?::(?:00|30|45))?")
 
-
-_OFFSET_RE = re.compile(r"[+-]?\d{1,2}(?::(?:00|30|45))?")
-
-_CITY_TIMEZONES: dict[str, str] = {
+CITY_TIMEZONES: dict[str, str] = {
     "москва": "Europe/Moscow",
     "санкт-петербург": "Europe/Moscow",
     "петербург": "Europe/Moscow",
@@ -109,12 +107,22 @@ def _format_offset(td: timedelta) -> str:
     return f"UTC{sign}{hours}"
 
 
-def _format_time(dt: datetime, label: str) -> str:
-    offset_str = _format_offset(dt.utcoffset())
-    return f"🕐 <b>{label}</b>\n{dt.strftime('%d.%m.%Y %H:%M:%S')} ({offset_str})"
+@dataclass(frozen=True)
+class LocalTime:
+    label: str
+    time: str
+    offset: str
 
 
-def _time_by_offset(offset_str: str) -> str | None:
+def local_time(dt: datetime, label: str) -> LocalTime:
+    return LocalTime(label, dt.strftime("%d.%m.%Y %H:%M:%S"), _format_offset(dt.utcoffset()))
+
+
+def utc_now() -> LocalTime:
+    return local_time(datetime.now(timezone.utc), "UTC")
+
+
+def time_by_offset(offset_str: str) -> LocalTime | None:
     s = offset_str.strip()
     if ":" in s:
         parts = s.replace("+", "").split(":")
@@ -127,44 +135,12 @@ def _time_by_offset(offset_str: str) -> str | None:
     if not (-12 <= hours <= 14):
         return None
     tz = timezone(timedelta(hours=hours, minutes=minutes))
-    return _format_time(datetime.now(tz), _format_offset(tz.utcoffset(None)))
+    return local_time(datetime.now(tz), _format_offset(tz.utcoffset(None)))
 
 
-def _time_by_city(city: str) -> str | None:
-    name = _CITY_TIMEZONES.get(city.lower())
+def time_by_city(city: str) -> LocalTime | None:
+    name = CITY_TIMEZONES.get(city.lower())
     if name is None:
         return None
     tz = ZoneInfo(name)
-    return _format_time(datetime.now(tz), f"{city.title()} ({name})")
-
-
-class TimezoneFeature(Feature):
-    command = "timezone"
-    description = "Время в часовых поясах"
-    help_examples = [
-        "«сколько времени в Москве» → /timezone москва",
-        "«время UTC+5» → /timezone +5",
-    ]
-
-    @subcommand("", description="Текущее UTC")
-    async def utc(self, ctx: FeatureContext):
-        await ctx.reply(_format_time(datetime.now(timezone.utc), "UTC"), html=True, markdown=False)
-
-    @subcommand("<query:rest>", description="По смещению (+5) или городу", catchall=True)
-    async def query(self, ctx: FeatureContext, query: str):
-        q = query.strip()
-        if _OFFSET_RE.fullmatch(q):
-            result = _time_by_offset(q)
-            if result is None:
-                await ctx.reply("Некорректное смещение (от -12 до +14)")
-                return
-            await ctx.reply(result, html=True, markdown=False)
-            return
-        result = _time_by_city(q)
-        if result is None:
-            await ctx.reply(
-                f"❌ Город «{q}» не найден.\n"
-                "Попробуй название по-английски или укажи смещение, например +3"
-            )
-            return
-        await ctx.reply(result, html=True, markdown=False)
+    return local_time(datetime.now(tz), f"{city.title()} ({name})")

@@ -1,6 +1,4 @@
 """Shared test fixtures and helpers."""
-# test_repository.py is stale (redacted real IDs, old schema assertions) — skip it
-collect_ignore = ["tests/test_repository.py"]
 
 import json
 import time

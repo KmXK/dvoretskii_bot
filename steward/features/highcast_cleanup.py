@@ -11,6 +11,8 @@ _SENT_TEXT = "✅ Отправлено!"
 
 
 class HighcastCleanupFeature(Feature):
+    """Убирает служебное подтверждение Highcast и ставит реакцию на исходное сообщение."""
+
     @on_message
     async def cleanup_sent(self, ctx: FeatureContext) -> bool:
         msg = ctx.message

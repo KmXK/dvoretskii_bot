@@ -184,7 +184,7 @@ async def test_reply_reminder_creation_and_delivery(command, source_text, captio
 
 
 async def test_mini_app_uses_same_date_and_rejects_leftover_text(monkeypatch):
-    from steward.api import server
+    from steward.features.remind import http as server
 
     repo = make_repository()
     request = MagicMock(app={"repository": repo})

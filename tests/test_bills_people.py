@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from steward.api import server
+from steward.features.bills import http as server
 from steward.data.models.bill_v2 import BillItemAssignment, BillPaymentV2, BillPerson, BillTransaction, BillV2, PaymentStatus
 from steward.data.models.user import User
 from tests.conftest import make_repository

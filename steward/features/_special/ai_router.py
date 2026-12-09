@@ -52,6 +52,8 @@ def _cleanup_pending():
 
 
 class AiRouterHandler(Feature):
+    """Выбирает доступное действие по обращению к Дворецкому обычным текстом."""
+
     excluded_from_ai_router = True
 
     def __init__(self, handlers: list[Handler]):

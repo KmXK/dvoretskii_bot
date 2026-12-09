@@ -1,81 +1,33 @@
-from steward.data.models.rule import Rule
-from steward.data.repository import Repository, Storage
+"""Round-trip the current on-disk database and upgrade a supported legacy snapshot."""
+import json
+
+from steward.data.models.db import Database
+from steward.data.models.user import User
+from steward.data.repository import Repository
+from steward.data.split_storage import SplitJsonStorage
 
 
-class InMemoryStorage(Storage):
-    def __init__(self, dict):
-        self.dict = dict
+async def test_user_round_trip(tmp_path):
+    repo = Repository(SplitJsonStorage(tmp_path))
+    await repo.migrate()
+    repo.db.users.append(User(42, username="test", chat_ids=[-100]))
+    await repo.save()
 
-    def read_dict(self):
-        return self.dict
-
-    def write_dict(self, data):
-        self.dict = data
-
-
-def test_initialization():
-    repository = Repository(InMemoryStorage({}))
-
-    repository.db.rules.append(
-        Rule(
-            from_users=[1, 2, 3], pattern="test", responses=["1", "2"], tags=["1", "2"]
-        )
-    )
-    repository.save()
-
-    data = repository._storage.read_dict()
-    print(data)
-
-    del data["version"]
-    del data["admin_ids"]
-    data["rules"] = [
-        {k: v for k, v in rule.items() if k != "id"} for rule in data["rules"]
-    ]
-
-    assert repository._storage.read_dict() == {
-        "rules": [
-            {
-                "from_users": [1, 2, 3],
-                "pattern": "test",
-                "responses": ["1", "2"],
-                "tags": ["1", "2"],
-            }
-        ],
-        "army": [],
-        "chats": [],
-    }
+    reopened = Repository(SplitJsonStorage(tmp_path))
+    await reopened.migrate()
+    assert reopened.db.users == repo.db.users
+    assert reopened.db.version == repo.db.version
 
 
-def test_migration_to_latest_version():
-    repository = Repository(
-        InMemoryStorage(
-            {
-                "AdminIds": [1, 2],
-                "rules": [
-                    {
-                        "id": "d1835cabdaf845c496aa4b3f30f30bb7",
-                        "from": 0,
-                        "text": "test_text",
-                        "response": "test_response",
-                        "case_flag": 1,
-                    }
-                ],
-                "version": 1,
-                "army": [{"name": "Test", "date": "17.10.2025"}],
-            }
-        )
-    )
-
-    print(repository.db)
-
-    assert repository.db.version == 2, "REWRITE TEST FOR NEW VERSION MIGRATION"
-    assert repository.db.admin_ids == {***REMOVED***, ***REMOVED***}
-    assert repository.db.rules[0].id == "d1835cabdaf845c496aa4b3f30f30bb7"
-    assert repository.db.rules[0].from_users == {0}
-    assert repository.db.rules[0].pattern.regex == "test_text"
-    assert repository.db.rules[0].pattern.ignore_case_flag == 1
-    assert repository.db.rules[0].tags == []
-    assert repository.db.rules[0].responses[0].text == "test_response"
-    assert repository.db.rules[0].responses[0].probability == 1
-    assert repository.db.army[0].name == "Test"
-    assert repository.db.army[0].date == "17.10.2025"
+async def test_legacy_admin_ids_survive_migration_and_restart(tmp_path):
+    source = tmp_path / "legacy.json"
+    source.write_text(json.dumps({"version": 45, "admin_ids": [123, 456]}))
+    directory = tmp_path / "database"
+    repo = Repository(SplitJsonStorage(directory, legacy=source))
+    await repo.migrate()
+    assert repo.db.version == Database().version
+    assert repo.is_admin(123) and repo.is_admin(456)
+    assert not repo.is_admin(42)
+    reopened = Repository(SplitJsonStorage(directory))
+    await reopened.migrate()
+    assert reopened.db.admin_ids == repo.db.admin_ids

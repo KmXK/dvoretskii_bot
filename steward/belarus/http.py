@@ -2,28 +2,36 @@ import asyncio
 import logging
 import math
 import os
-import random
 import re
 import secrets
 from collections import defaultdict
 from contextlib import suppress
 from dataclasses import asdict
 from datetime import date, timedelta
-from weakref import WeakKeyDictionary
 
 from aiohttp import web
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InlineQueryResultCachedPhoto
+from telegram import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    InlineQueryResultCachedPhoto,
+)
 from telegram.error import TelegramError
 
 from steward.api.auth import require_user
-from steward.belarus import duel, game
+from steward.belarus import duel
+from steward.belarus.service import (
+    BelarusGame,
+    InvalidRound,
+    PinUnavailable,
+    RoundUnavailable,
+    duel_finished,
+    game_for,
+    total,
+)
 from steward.belarus.share_image import render_daily_result
-from steward.data.models.belarus import BelarusAttempt, BelarusDuel, BelarusHistory, BelarusMatch, DuelPin
-from steward.data.models.user import User
+from steward.data.models.belarus import BelarusAttempt
+from steward.framework.share import prepare_share, upload_share_image
 from steward.helpers.webapp import get_webapp_deep_link
-
-
-DUEL_REWARD = 50
 
 
 def maps_keys():
@@ -32,39 +40,6 @@ def maps_keys():
                       if re.fullmatch(prefix + r"[1-9][0-9]*", name))
     values = [os.getenv(prefix, "").strip(), *(v for _, v in numbered)]
     return list(dict.fromkeys(v for v in values if v))
-
-
-def total(attempt):
-    return sum(g.points for g in attempt.guesses)
-
-
-def pay(repo, uid, attempt, amount):
-    user = next((u for u in repo.db.users if u.id == uid), None)
-    if user is None:
-        user = User(uid)
-        repo.db.users.append(user)
-    user.monkeys += amount
-    attempt.reward = amount
-
-
-def duel_finished(match):
-    if match.duel:
-        return match.duel.phase == "finished"
-    return match.guest is not None and all(
-        len(match.board.attempts[str(uid)].guesses) == len(match.board.rounds)
-        for uid in (match.host, match.guest)
-    )
-
-
-def settle_duel(repo, match):
-    if not duel_finished(match):
-        return
-    host, guest = (match.board.attempts[str(uid)] for uid in (match.host, match.guest))
-    margin = total(host) - total(guest)
-    if margin > 0:
-        pay(repo, match.host, host, DUEL_REWARD)
-    elif margin < 0:
-        pay(repo, match.guest, guest, DUEL_REWARD)
 
 
 def result(round_, guess):
@@ -87,36 +62,9 @@ def state(date_key, day, uid):
             "maps_key_count": len(keys)}
 
 
-class BelarusGame:
-    def __init__(self):
-        self.lobby_presence = {}
-        self.lock = asyncio.Lock()
-        self.dirty = False
-
-    async def flush(self, repo):
-        # If disk I/O fails, keep the answer and balance together, and retry
-        # persistence before serving any subsequent game request.
-        if self.dirty:
-            await repo.save()
-            self.dirty = False
-
-    def advance_duel(self, app, match, now):
-        live = match.duel
-        auto_guesses = tuple(live.pins) if live.phase == "round" and now >= live.deadline else ()
-        if not duel.advance(match, now):
-            return
-        self.dirty = True
-        for player in auto_guesses:
-            app["metrics"].inc("belarus_duel_rounds_total", {"user_id": player})
-        if live.phase != "finished":
-            return
-        metrics = app["metrics"]
-        for uid in (match.host, match.guest):
-            metrics.inc("belarus_duel_games_total", {"user_id": str(uid)})
-        if min(live.host_hp, live.guest_hp) == 0:
-            winner = match.host if live.host_hp else match.guest
-            pay(app["repository"], winner, match.board.attempts[str(winner)], DUEL_REWARD)
-            metrics.inc("belarus_duel_monkeys_total", {"user_id": str(winner)}, DUEL_REWARD)
+class BelarusRoutes:
+    def __init__(self, service: BelarusGame):
+        self.game = service
 
     async def ticker(self, app):
         repo = app["repository"]
@@ -125,12 +73,12 @@ class BelarusGame:
             while True:
                 await asyncio.sleep(1)
                 try:
-                    async with self.lock:
+                    async with self.game.lock:
                         now = duel.clock()
                         for match in repo.db.belarus_matches.values():
                             if match.duel and match.duel.phase in ("round", "review"):
-                                self.advance_duel(app, match, now)
-                        await self.flush(repo)
+                                self.game.advance_duel(repo, app["metrics"], match, now)
+                        await self.game.flush(repo)
                 except Exception:
                     logging.getLogger(__name__).exception("Belarus duel timer failed")
 
@@ -142,40 +90,11 @@ class BelarusGame:
             with suppress(asyncio.CancelledError):
                 await task
 
-    async def open_day(self, repo):
-        date = game.today()
-        key = date.isoformat()
-        days = repo.db.belarus_days
-        history = repo.db.belarus_history
-        if history is None:
-            history = BelarusHistory()
-            for stamp in sorted(days):
-                game.remember_board(history, "daily", days[stamp])
-            for match in repo.db.belarus_matches.values():
-                if match.mode == "solo":
-                    game.remember_board(history, str(match.host), match.board)
-            repo.db.belarus_history = history
-            self.dirty = True
-        if key not in days:
-            days[key] = game.make_day(date, history)
-            cutoff = (date - timedelta(days=7)).isoformat()
-            for old in list(days):
-                if old < cutoff:
-                    del days[old]
-            matches = repo.db.belarus_matches
-            for match_id in list(matches):
-                if matches[match_id].created <= cutoff:
-                    del matches[match_id]
-                    self.lobby_presence.pop(match_id, None)
-            self.dirty = True
-        await self.flush(repo)
-        return key, days[key]
-
     async def today(self, request):
         uid = require_user(request)
-        async with self.lock:
+        async with self.game.lock:
             repo = request.app["repository"]
-            key, day = await self.open_day(repo)
+            key, day = await self.game.open_day(repo)
             data = state(key, day, uid)
             data["duels"] = [
                 {"id": mid, "finished": duel_finished(m), "opponent": self.opponent_name(repo, m, uid)}
@@ -224,33 +143,9 @@ class BelarusGame:
                 data.update(opponent_score=total(rival), opponent_answers=[asdict(g) for g in rival.guesses])
         return data
 
-    async def open_match(self, repo, mode, uid):
-        async with self.lock:
-            stamp, _ = await self.open_day(repo)
-            matches = repo.db.belarus_matches
-            for mid, match in list(matches.items()):
-                if match.host != uid or match.mode != mode:
-                    continue
-                if mode == "solo" and len(match.board.attempts[str(uid)].guesses) == 3:
-                    del matches[mid]
-                elif mode == "solo" or (match.guest is None and match.duel):
-                    return mid, match
-            mid = secrets.token_urlsafe(16)
-            rng = random.SystemRandom()
-            if mode == "solo":
-                board = game.draw_unseen_board(rng, repo.db.belarus_history, str(uid))
-            else:
-                board = game.draw_board(rng)
-            board.attempts[str(uid)] = BelarusAttempt()
-            match = matches[mid] = BelarusMatch(mode, stamp, uid, board,
-                                               duel=BelarusDuel() if mode == "duel" else None)
-            self.dirty = True
-            await self.flush(repo)
-            return mid, match
-
     async def create_match(self, request):
         uid = require_user(request)
-        mid, match = await self.open_match(request.app["repository"], request.match_info["mode"], uid)
+        mid, match = await self.game.open_match(request.app["repository"], request.match_info["mode"], uid)
         return web.json_response(self.match_state(request, mid, match, uid))
 
     def find_match(self, request):
@@ -263,24 +158,12 @@ class BelarusGame:
     async def match(self, request):
         uid = require_user(request)
         repo = request.app["repository"]
-        async with self.lock:
-            await self.open_day(repo)
+        async with self.game.lock:
+            await self.game.open_day(repo)
             mid, match = self.find_match(request)
-            if request.method == "POST" and match.mode == "duel" and uid != match.host and match.guest is None:
-                match.guest = uid
-                match.board.attempts[str(uid)] = BelarusAttempt()
-                self.dirty = True
-            if match.duel and uid in (match.host, match.guest):
-                now = duel.clock()
-                if match.duel.phase == "lobby":
-                    seen = self.lobby_presence.setdefault(mid, {})
-                    seen[uid] = now
-                    if match.guest and all(now - seen.get(p, -math.inf) <= 8 for p in (match.host, match.guest)):
-                        duel.start_round(match, now)
-                        self.lobby_presence.pop(mid)
-                        self.dirty = True
-                self.advance_duel(request.app, match, now)
-            await self.flush(repo)
+            self.game.visit_match(repo, request.app["metrics"], match, mid, uid,
+                                        join=request.method == "POST")
+            await self.game.flush(repo)
             return web.json_response(self.match_state(request, mid, match, uid),
                                      headers={"Cache-Control": "private, no-store"})
 
@@ -311,8 +194,8 @@ class BelarusGame:
         for value, limit in ((lat, 90), (lon, 180)):
             if type(value) not in (int, float) or not -limit <= value <= limit or not math.isfinite(value):
                 raise web.HTTPBadRequest(text="Некорректные координаты")
-        async with self.lock:
-            key, day = await self.open_day(repo)
+        async with self.game.lock:
+            key, day = await self.game.open_day(repo)
             match = None
             if "mid" in request.match_info:
                 mid, match = self.find_match(request)
@@ -322,67 +205,22 @@ class BelarusGame:
             elif body.get("date") != key:
                 raise web.HTTPConflict(text="Началось новое задание дня")
 
-            def response():
-                data = self.match_state(request, mid, match, uid) if match else state(key, day, uid)
-                return web.json_response(data)
-
-            if match and match.duel:
-                now = duel.clock()
-                self.advance_duel(request.app, match, now)
-                live = match.duel
-                if live.phase == "round" and live.number == number and str(uid) not in live.guesses:
-                    if pin_request:
-                        prior = live.pins.get(str(uid))
-                        if prior is None or revision > prior.revision:
-                            live.pins[str(uid)] = DuelPin(lat, lon, revision)
-                            self.dirty = True
-                    else:
-                        duel.submit(match, uid, lat, lon, now)
-                        request.app["metrics"].inc("belarus_duel_rounds_total", {"user_id": str(uid)})
-                        self.dirty = True
-                        self.advance_duel(request.app, match, now)
-                await self.flush(repo)
-                if live.number != number or (str(uid) not in live.guesses and live.phase != "round"):
-                    raise web.HTTPConflict(text="Раунд уже недоступен")
-                return response()
-            if pin_request:
-                raise web.HTTPNotFound()
-            if number > 3:
-                raise web.HTTPBadRequest(text="Некорректный раунд")
-            attempt = day.attempts.get(str(uid), BelarusAttempt())
-            if number <= len(attempt.guesses):
-                return response()
-            if number != len(attempt.guesses) + 1:
-                raise web.HTTPConflict(text="Сначала заверши предыдущий раунд")
-            guess = game.score_guess(day.rounds[number - 1], lat, lon)
-            day.attempts[str(uid)] = attempt
-            attempt.guesses.append(guess)
-            if number == 3:
-                if match is None:
-                    pay(repo, uid, attempt, 5 * (5 + round(total(attempt) / 300)))
-                    attempt.share_code = secrets.token_urlsafe(16)
-                elif match.mode == "duel":
-                    settle_duel(repo, match)
-            self.dirty = True
-            await self.flush(repo)
-            metrics = request.app["metrics"]
-            labels = {"user_id": str(uid)}
-            prefix = "belarus" if match is None else "belarus_" + match.mode
-            metrics.inc(prefix + "_rounds_total", labels)
-            if number == 3:
-                metrics.inc(prefix + "_games_total", labels)
-                if match is None:
-                    metrics.inc("belarus_monkeys_total", labels, attempt.reward)
-                elif match.mode == "duel" and duel_finished(match):
-                    for player, entry in day.attempts.items():
-                        if entry.reward:
-                            metrics.inc("belarus_duel_monkeys_total", {"user_id": player}, entry.reward)
-            return response()
+            try:
+                await self.game.record_guess(repo, request.app["metrics"], match, day, uid, number,
+                                             lat, lon, pin=pin_request, revision=revision)
+            except RoundUnavailable as exc:
+                raise web.HTTPConflict(text=str(exc)) from exc
+            except InvalidRound as exc:
+                raise web.HTTPBadRequest(text=str(exc)) from exc
+            except PinUnavailable as exc:
+                raise web.HTTPNotFound() from exc
+            data = self.match_state(request, mid, match, uid) if match else state(key, day, uid)
+            return web.json_response(data)
 
     async def share_image(self, request):
         uid = require_user(request)
-        async with self.lock:
-            key, day = await self.open_day(request.app["repository"])
+        async with self.game.lock:
+            key, day = await self.game.open_day(request.app["repository"])
             if request.match_info["date"] != key:
                 raise web.HTTPConflict(text="Началось новое задание дня")
             attempt = day.attempts.get(str(uid))
@@ -403,17 +241,12 @@ class BelarusGame:
             raise web.HTTPServiceUnavailable(text="Не удалось получить ссылку на игру")
         caption = "Сыграй в «Беларусь дня» и сравни наши метки." if compare else "Мой результат в «Беларусь дня»"
         try:
-            msg = await bot.send_photo(chat_id=uid, photo=png, disable_notification=True)
-            with suppress(TelegramError):
-                await bot.delete_message(chat_id=uid, message_id=msg.message_id)
+            file_id = await upload_share_image(bot, uid, png)
             result = InlineQueryResultCachedPhoto(
-                id=secrets.token_urlsafe(16), photo_file_id=msg.photo[-1].file_id, caption=caption,
+                id=secrets.token_urlsafe(16), photo_file_id=file_id, caption=caption,
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Открыть", url=link)]]),
             )
-            prepared = await bot.save_prepared_inline_message(
-                uid, result, allow_user_chats=True, allow_group_chats=True,
-                allow_channel_chats=True, allow_bot_chats=False,
-            )
+            prepared = await prepare_share(bot, uid, result)
         except TelegramError:
             logging.getLogger(__name__).exception("Belarus daily share preparation failed")
             raise web.HTTPBadGateway(text="Не удалось подготовить картинку для Telegram")
@@ -431,8 +264,8 @@ class BelarusGame:
         period = request.query.get("period", "day")
         if period not in {"day", "week"}:
             raise web.HTTPBadRequest(text="Некорректный период")
-        async with self.lock:
-            key, _ = await self.open_day(repo)
+        async with self.game.lock:
+            key, _ = await self.game.open_day(repo)
             day_date = date.fromisoformat(key)
             start = (day_date - timedelta(days=day_date.weekday())).isoformat() if period == "week" else key
             members = {str(u.id): u for u in repo.users_in_chat(chat_id)}
@@ -456,8 +289,8 @@ class BelarusGame:
     async def challenge(self, request):
         uid = require_user(request)
         repo = request.app["repository"]
-        async with self.lock:
-            _, day = await self.open_day(repo)
+        async with self.game.lock:
+            _, day = await self.game.open_day(repo)
             code = request.match_info["code"]
             other = next((a for a in day.attempts.values() if a.share_code == code), None)
             if other is None:
@@ -469,18 +302,8 @@ class BelarusGame:
             return web.json_response({"answers": answers, "own": mine is other})
 
 
-# The bot command and HTTP endpoints share one lock for the same in-process repository.
-_games = WeakKeyDictionary()
-
-
-def game_for(repo):
-    if repo not in _games:
-        _games[repo] = BelarusGame()
-    return _games[repo]
-
-
 def register_routes(app):
-    handlers = game_for(app["repository"])
+    handlers = BelarusRoutes(game_for(app["repository"]))
     app.cleanup_ctx.append(handlers.ticker)
     app.router.add_get("/api/belarus/today", handlers.today)
     app.router.add_get("/api/belarus/daily/{date}/share-image", handlers.share_image, allow_head=False)

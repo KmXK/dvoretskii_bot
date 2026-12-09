@@ -20,5 +20,14 @@ logs-dev:
 	docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile metrics logs -f
 
 test:
-	docker compose -f docker-compose.test.yml --profile test run --rm test
+	docker compose -f docker-compose.test.yml --profile test run --build --rm test
 
+
+PYTHON ?= python3
+export FEATURE
+.PHONY: context check
+context:
+	@$(PYTHON) -m tools.feature context "$$FEATURE"
+
+check:
+	@$(PYTHON) -m tools.feature check "$$FEATURE"

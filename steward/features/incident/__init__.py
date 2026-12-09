@@ -8,6 +8,7 @@ from steward.data.models.incident import (
     INCIDENT_STATUS_RESOLVED,
     Incident,
 )
+from steward.features.incident.service import can_manage, set_status
 from steward.framework import (
     Feature,
     FeatureContext,
@@ -63,15 +64,10 @@ class IncidentFeature(Feature):
         if incident.status != INCIDENT_STATUS_OPEN:
             await ctx.reply("Инцидент уже закрыт")
             return
-        if (
-            incident.author_id != ctx.user_id
-            and ctx.user_id not in self.repository.db.admin_ids
-        ):
+        if not can_manage(incident, ctx.user_id, self.repository.db.admin_ids):
             await ctx.reply("Закрывать может только автор или админ")
             return
-        incident.status = INCIDENT_STATUS_RESOLVED
-        incident.closed_at = time.time()
-        incident.closed_by = ctx.user_id
+        set_status(incident, INCIDENT_STATUS_RESOLVED, ctx.user_id)
         await self.incidents.save()
         await ctx.reply(f"✅ Инцидент №{id} закрыт")
 
@@ -84,15 +80,10 @@ class IncidentFeature(Feature):
         if incident.status == INCIDENT_STATUS_OPEN:
             await ctx.reply("Инцидент и так открыт")
             return
-        if (
-            incident.author_id != ctx.user_id
-            and ctx.user_id not in self.repository.db.admin_ids
-        ):
+        if not can_manage(incident, ctx.user_id, self.repository.db.admin_ids):
             await ctx.reply("Переоткрывать может только автор или админ")
             return
-        incident.status = INCIDENT_STATUS_OPEN
-        incident.closed_at = None
-        incident.closed_by = None
+        set_status(incident, INCIDENT_STATUS_OPEN, ctx.user_id)
         await self.incidents.save()
         await ctx.reply(f"🔁 Инцидент №{id} переоткрыт")
 
@@ -102,10 +93,7 @@ class IncidentFeature(Feature):
         if incident is None:
             await ctx.reply("Инцидент не найден")
             return
-        if (
-            incident.author_id != ctx.user_id
-            and ctx.user_id not in self.repository.db.admin_ids
-        ):
+        if not can_manage(incident, ctx.user_id, self.repository.db.admin_ids):
             await ctx.reply("Удалять может только автор или админ")
             return
         self.incidents.remove(incident)

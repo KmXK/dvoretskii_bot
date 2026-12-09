@@ -27,6 +27,8 @@ _AI_TRIGGERS = ("дворецкий", "уважаемый")
 
 
 class DownloadFeature(Feature):
+    """Распознаёт ссылки и доставляет медиа в Telegram."""
+
     excluded_from_ai_router = True
 
     @on_message

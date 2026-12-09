@@ -1,5 +1,6 @@
 import logging
 
+from steward.features.settings.service import feature_keys, set_enabled
 from steward.data.models.chat_settings import ChatSettings
 from steward.data.models.role import Role, UserRole
 from steward.helpers.formats import escape_markdown
@@ -270,14 +271,7 @@ class SettingsFeature(Feature):
             await ctx.toast("Только chat-admin или global-admin")
             return
         settings = ctx.repository.chat_settings_for(chat_id)
-        if cap in settings.enabled_capabilities:
-            settings.enabled_capabilities.discard(cap)
-            for cls in _features_in(cap):
-                settings.disabled_features.discard(_slug(cls))
-        else:
-            settings.enabled_capabilities.add(cap)
-            for cls in _features_in(cap):
-                settings.disabled_features.discard(_slug(cls))
+        set_enabled(settings, cap, cap not in settings.enabled_capabilities)
         await self.chat_settings_col.save()
         await self.paginate(ctx, "caps", metadata=str(chat_id))
 
@@ -291,18 +285,8 @@ class SettingsFeature(Feature):
             await ctx.toast("Только chat-admin или global-admin")
             return
         settings = ctx.repository.chat_settings_for(chat_id)
-        if cap not in settings.enabled_capabilities:
-            # Группа была выключена целиком. Включаем группу, но гасим все
-            # ОСТАЛЬНЫЕ фичи, чтобы зажглась только та, по которой нажали,
-            # а не вся категория разом.
-            settings.enabled_capabilities.add(cap)
-            for cls in _features_in(cap):
-                settings.disabled_features.add(_slug(cls))
-            settings.disabled_features.discard(feat)
-        elif feat in settings.disabled_features:
-            settings.disabled_features.discard(feat)
-        else:
-            settings.disabled_features.add(feat)
+        enabled = cap not in settings.enabled_capabilities or feat in settings.disabled_features
+        set_enabled(settings, cap, enabled, feat)
         await self.chat_settings_col.save()
         await self.paginate(ctx, "feats", metadata=f"{chat_id}|{cap}")
 
@@ -312,9 +296,7 @@ class SettingsFeature(Feature):
             await ctx.toast("Только chat-admin или global-admin")
             return
         settings = ctx.repository.chat_settings_for(chat_id)
-        settings.enabled_capabilities.add(cap)
-        for cls in _features_in(cap):
-            settings.disabled_features.discard(_slug(cls))
+        set_enabled(settings, cap, True)
         await self.chat_settings_col.save()
         await self.paginate(ctx, "feats", metadata=f"{chat_id}|{cap}")
 
@@ -324,8 +306,7 @@ class SettingsFeature(Feature):
             await ctx.toast("Только chat-admin или global-admin")
             return
         settings = ctx.repository.chat_settings_for(chat_id)
-        for cls in _features_in(cap):
-            settings.disabled_features.add(_slug(cls))
+        settings.disabled_features.update(feature_keys(cap))
         await self.chat_settings_col.save()
         await self.paginate(ctx, "feats", metadata=f"{chat_id}|{cap}")
 

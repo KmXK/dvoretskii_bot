@@ -6,7 +6,8 @@ import logging
 
 from aiohttp import web
 
-from steward.api.auth import require_user, session_user_id
+from steward.features.settings.service import set_enabled
+from steward.api.auth import require_user
 from steward.data.models.chat_settings import ChatSettings
 from steward.data.models.role import Role, UserRole
 from steward.data.repository import Repository
@@ -111,32 +112,34 @@ async def handle_chat_settings_patch(request: web.Request):
     if not _can_manage_chat(repo, uid, chat_id):
         return web.json_response({"error": "forbidden"}, status=403)
     body = await request.json()
+    if not isinstance(body, dict):
+        return web.json_response({"error": "settings must be an object"}, status=400)
     settings = _settings_for(repo, chat_id)
-    from steward.features.registry import ALL_CAPABILITIES, CAPABILITIES, feature_slug
-
-    valid_slugs: set[str] = set()
-    for classes in CAPABILITIES.values():
-        for cls in classes:
-            valid_slugs.add(feature_slug(cls))
-
-    if "enabled_capabilities" in body:
-        caps = body["enabled_capabilities"]
-        if not isinstance(caps, list):
-            return web.json_response({"error": "enabled_capabilities must be list"}, status=400)
-        settings.enabled_capabilities = {c for c in caps if c in ALL_CAPABILITIES}
-    if "disabled_features" in body:
-        feats = body["disabled_features"]
-        if not isinstance(feats, list):
-            return web.json_response({"error": "disabled_features must be list"}, status=400)
-        settings.disabled_features = {f for f in feats if f in valid_slugs}
-    if "curse_daily_chart_enabled" in body:
-        chart_enabled = body["curse_daily_chart_enabled"]
-        if not isinstance(chart_enabled, bool):
-            return web.json_response(
-                {"error": "curse_daily_chart_enabled must be boolean"},
-                status=400,
-            )
-        settings.curse_daily_chart_enabled = chart_enabled
+    if "change" in body:
+        change = body["change"]
+        if (len(body) != 1 or not isinstance(change, dict) or type(change.get("enabled")) is not bool
+                or not isinstance(change.get("category"), str)
+                or ("feature" in change and not isinstance(change["feature"], str))):
+            return web.json_response({"error": "invalid settings change"}, status=400)
+        try:
+            set_enabled(settings, change["category"], change["enabled"], change.get("feature"))
+        except ValueError as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+    else:
+        # Older Mini Apps send complete sets, and chart preferences remain a scalar PATCH.
+        from steward.features.registry import ALL_CAPABILITIES, CAPABILITIES, feature_slug
+        for field in ("enabled_capabilities", "disabled_features"):
+            if field in body and not (isinstance(body[field], list) and all(isinstance(v, str) for v in body[field])):
+                return web.json_response({"error": f"{field} must be a list of strings"}, status=400)
+        if "curse_daily_chart_enabled" in body and not isinstance(body["curse_daily_chart_enabled"], bool):
+            return web.json_response({"error": "curse_daily_chart_enabled must be boolean"}, status=400)
+        if "enabled_capabilities" in body:
+            settings.enabled_capabilities = set(body["enabled_capabilities"]) & ALL_CAPABILITIES
+        if "disabled_features" in body:
+            valid = {feature_slug(cls) for classes in CAPABILITIES.values() for cls in classes}
+            settings.disabled_features = set(body["disabled_features"]) & valid
+        if "curse_daily_chart_enabled" in body:
+            settings.curse_daily_chart_enabled = body["curse_daily_chart_enabled"]
     await repo.save()
     return web.json_response(_serialize_settings(settings))
 

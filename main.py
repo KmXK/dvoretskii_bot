@@ -8,24 +8,11 @@ from dotenv import load_dotenv
 from steward.bot.bot import Bot
 from steward.data.repository import Repository
 from steward.data.split_storage import SplitJsonStorage, database_directory
-from steward.features._special.ai_router import AiRouterHandler
-from steward.features._special.help import HelpFeature
-from steward.features.logs import LogsFeature
-from steward.features.registry import all_features
-from steward.handlers.handler import Handler
+from steward.features.registry import application_handlers as get_handlers
 from steward.logging.configure import configure_logging
 from steward.metrics import MetricsEngine, NoopMetricsEngine, PrometheusMetricsEngine
 
 logger: logging.Logger
-
-
-def get_handlers(log_file: str | None) -> list[Handler]:
-    handlers: list[Handler] = all_features()
-    if log_file is not None:
-        handlers.append(LogsFeature(log_file))
-    handlers.append(AiRouterHandler(handlers))
-    handlers.append(HelpFeature(handlers))
-    return handlers
 
 
 def main():

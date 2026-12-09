@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from steward.api import bill_activity as activity_api
-from steward.api import server
+from steward.features.bills import http as server
 from steward.data.models.bill_v2 import BillItemAssignment, BillPerson, BillTransaction, BillV2
 from steward.data.models.db import parse_from_dict, serialize_to_dict
 from steward.data.models.user import User

@@ -35,11 +35,8 @@ from steward.bot.context import (
     ReactionBotContext,
 )
 from steward.avatar_watcher import AvatarWatcher
-from steward.features.admin_stats import AdminStatsFeature, agent_question
+from steward.features.routing import SessionResult, select_route
 from steward.features.ava_watch import GroupStoryCommand
-from steward.features.ban import BanEnforcerFeature
-from steward.features.silence import SilenceEnforcerFeature
-from steward.features.summarize import SummarizeFeature
 from steward.birthday_checker import BirthdayChecker
 from steward.joke_checker import JokeChecker
 from steward.api.server import start_api_server
@@ -53,12 +50,7 @@ from steward.helpers.command_validation import ValidationArgumentsError, validat
 from steward.helpers.curse_debt import initialize_curse_debts, today_msk
 from steward.helpers.tg_update_helpers import UnsupportedUpdateType, get_from_user
 from steward.metrics import ContextMetrics, MetricsEngine
-from steward.session.session_registry import (
-    cleanup_stale_sessions,
-    deactivate_session,
-    has_active_session_in_chat,
-    try_get_session_handler,
-)
+from steward.session.session_registry import cleanup_stale_sessions
 
 logger = logging.getLogger(__name__)
 
@@ -498,41 +490,23 @@ class Bot:
         eff_chat = update.effective_chat
         chat_id_int = eff_chat.id if eff_chat else None
 
-        handlers = self.handlers
-        agent_mode = (
-            action == "chat" and isinstance(context, ChatBotContext)
-            and agent_question(context.message, context.bot) is not None
-        )
-        if agent_mode:
-            # Keep replies to reports isolated from sessions, including /summarize.
-            report_handler = (
-                SummarizeFeature if validate_command_msg(update, SummarizeFeature.command)
-                else AdminStatsFeature
-            )
-            handlers = [
-                h for h in handlers
-                if isinstance(h, (BanEnforcerFeature, SilenceEnforcerFeature, report_handler))
-            ]
+        route = select_route(context, action, self.handlers)
 
         try:
-            session_handler = try_get_session_handler(update) if user_id is not None and not agent_mode else None
-            if session_handler is not None:
-                if not self._validate_admin(session_handler, user_id, chat_id_int):
-                    deactivate_session(update)
-                    logger.warning("Dropped session for non-admin user %s", user_id)
-                elif hasattr(session_handler, action) and await getattr(session_handler, action)(context):
-                    self._count_group_usage(context, action)
-                    if func is not None:
-                        await _safe_post_action(func)
-                    return
-            elif not agent_mode and action == "chat" and chat_id_int is not None and has_active_session_in_chat(chat_id_int):
+            outcome = await route.dispatch_session(context, action, user_id, chat_id_int, self._validate_admin)
+            if outcome is SessionResult.HANDLED:
+                self._count_group_usage(context, action)
+                if func is not None:
+                    await _safe_post_action(func)
+                return
+            if outcome is SessionResult.WAIT_FOR_OWNER:
                 return
         except UnsupportedUpdateType:
             pass
         except BaseException as e:
             logger.exception(e)
 
-        for handler in handlers:
+        for handler in route.handlers:
             logging.debug(f"Try handler {handler}")
             try:
                 if not self._validate_admin(handler, user_id, chat_id_int):

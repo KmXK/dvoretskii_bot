@@ -2,7 +2,7 @@ import json
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
 
-from steward.api import tennis_routes
+from steward.tennis import http as tennis_routes
 from steward.data.models.chat import Chat
 from steward.data.models.tennis import TennisSession
 from steward.data.models.user import User

@@ -1,9 +1,6 @@
-from html import escape
-
 from telegram.constants import MessageLimit
-from telegram.helpers import mention_html
 
-from steward.framework import Feature, FeatureContext, on_message
+from steward.framework import Feature, FeatureContext, on_message, text as tg_text
 
 
 _MAX_USERS_PER_REPLY = 25  # Up to 50 mentions, including the letters in "allooo".
@@ -13,27 +10,29 @@ def _mention_groups(users):
     letters, tags = [], []
     length = len("\n()")
     for user in users:
-        letter = mention_html(user.id, "o")
+        letter = tg_text.mention(user.id, "o")
         tag = (
             f"@{user.username}" if user.username
-            else mention_html(user.id, user.first_name or str(user.id))
+            else tg_text.mention(user.id, user.first_name or str(user.id))
         )
         # Two mentions per person. Keep complete HTML links in each reply,
         # since the bot's global splitter counts the raw markup as well.
         next_length = length + len(letter) + 1 + len(tag)
-        if tags and (len(tags) == _MAX_USERS_PER_REPLY or next_length > MessageLimit.MAX_TEXT_LENGTH):
-            yield "".join(letters), "(" + " ".join(tags) + ")"
+        if tags and (len(letters) == _MAX_USERS_PER_REPLY or next_length > MessageLimit.MAX_TEXT_LENGTH):
+            yield tg_text.join(*letters), tg_text.join("(", *tags, ")")
             letters, tags = [], []
             length = len("\n()")
         if tags:
             length += 1  # Space between visible tags.
         else:
-            letter = mention_html(user.id, "allo")
+            letter = tg_text.mention(user.id, "allo")
         length += len(letter) + len(tag)
         letters.append(letter)
+        if tags:
+            tags.append(" ")
         tags.append(tag)
     if tags:
-        yield "".join(letters), "(" + " ".join(tags) + ")"
+        yield tg_text.join(*letters), tg_text.join("(", *tags, ")")
 
 
 class EveryoneFeature(Feature):
@@ -79,7 +78,7 @@ class EveryoneFeature(Feature):
             if user.id != ctx.user_id and not user.bot
         ]
         for call, tags in _mention_groups(users):
-            body = f"{call} {escape(extra)}\n{tags}" if extra else f"{call}\n{tags}"
+            body = tg_text.join(call, " ", extra, "\n", tags) if extra else tg_text.join(call, "\n", tags)
             if len(body) <= MessageLimit.MAX_TEXT_LENGTH:
                 await ctx.reply(body, html=True)
             else:
