@@ -434,15 +434,16 @@ _PLANS = {
 
 async def _load_medias(url: str, key: str, bot: ExtBot) -> list[CachedMedia]:
     last_error: Exception | None = None
+    tikwm_error: TikWMError | None = None
     for loader in _PLANS[key]:
         try:
             return await loader(url, bot)
-        except TikWMError:
-            raise
+        except TikWMError as error:
+            tikwm_error = error
         except Exception as e:
             logger.exception(e)
             last_error = e
-    raise last_error or RuntimeError("нет загрузчика")
+    raise tikwm_error or last_error or RuntimeError("нет загрузчика")
 
 
 def _media_cache_key(url: str, key: str) -> str:

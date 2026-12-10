@@ -131,3 +131,18 @@ async def test_rejects_bad_provider_responses_without_leaving_a_file(provider, t
     assert list(tmp_path.iterdir()) == []
     if case == "wrong_post":
         assert len(requests) == 1
+
+
+@pytest.mark.parametrize("gallery_works", [True, False])
+async def test_inline_keeps_gallery_fallback_and_surfaces_tikwm_error(monkeypatch, gallery_works):
+    error = tikwm.TikWMError("TikWM unavailable")
+    gallery = AsyncMock(return_value=["image"] if gallery_works else None)
+    if not gallery_works:
+        gallery.side_effect = RuntimeError("no image")
+    monkeypatch.setitem(inline_download._PLANS, "tiktok", [AsyncMock(side_effect=error), gallery])
+    if gallery_works:
+        assert await inline_download._load_medias(URL, "tiktok", None) == ["image"]
+    else:
+        with pytest.raises(tikwm.TikWMError, match="TikWM unavailable"):
+            await inline_download._load_medias(URL, "tiktok", None)
+    gallery.assert_awaited_once()
