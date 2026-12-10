@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 from itertools import count
 from os import environ
 from typing import AsyncIterator
@@ -15,7 +16,14 @@ _requests = count()
 
 
 def configured_keys() -> tuple[str, ...]:
-    values = [environ.get("OPENAI_API_KEY", ""), *environ.get("OPENAI_API_KEYS", "").split(",")]
+    numbered = sorted(
+        (int(match[1]), value)
+        for name, value in environ.items()
+        if (match := re.fullmatch(r"OPENAI_API_KEY([1-9][0-9]*)", name))
+    )
+    values = [value for _, value in numbered]
+    values.append(environ.get("OPENAI_API_KEY", ""))
+    values.extend(environ.get("OPENAI_API_KEYS", "").split(","))
     return tuple(dict.fromkeys(value.strip() for value in values if value.strip()))
 
 

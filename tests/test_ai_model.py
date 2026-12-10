@@ -1,23 +1,30 @@
 import json
 from itertools import count
-from unittest.mock import AsyncMock
+from os import environ
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
 from openai import AsyncOpenAI
+from telegram.error import BadRequest
 
 from steward.bot.bot import Bot
+from steward.bot.context import CallbackBotContext
 from steward.data.models.db import Database
 from steward.data.repository import Repository
 from steward.data.split_storage import SplitJsonStorage
 from steward.features.ai_model import AiModelFeature
 from steward.helpers import ai, openai_provider
-from tests.conftest import DEFAULT_USER_ID, invoke
+from tests.conftest import DEFAULT_USER_ID, invoke, make_context, make_repository
+from tests.telegram_markup import visible_text
 
 
 @pytest.fixture(autouse=True)
 def isolated_settings(monkeypatch):
-    for name in ("OPENAI_API_KEY", "OPENAI_API_KEYS", "OPENAI_MODEL", "OPENROUTER_KEY", "NVIDIA_API_KEY"):
+    for name in list(environ):
+        if name.startswith("OPENAI_API_KEY"):
+            monkeypatch.delenv(name)
+    for name in ("OPENAI_MODEL", "OPENROUTER_KEY", "NVIDIA_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(ai, "_ai_settings", Database())
     monkeypatch.setattr(openai_provider, "_requests", count())
@@ -50,14 +57,14 @@ async def test_command_persists_provider_and_takes_effect_immediately(monkeypatc
     repo.db.admin_ids.add(DEFAULT_USER_ID)
     assert gate._validate_admin(feature, DEFAULT_USER_ID)
     reply, _ = await invoke(AiModelFeature, "/aimodel", repo)
-    assert "gpt" in reply and "Ключ OpenAI не задан" in reply
+    assert "GPT" in reply and "Ключ OpenAI не задан" in reply
 
     monkeypatch.setenv("OPENROUTER_KEY", "shared-router-key")
     router = AsyncMock(return_value="текст")
     monkeypatch.setattr(ai, "make_openrouter_query", router)
     for name, target in [("deepseek", ai.OpenRouterModel.DEEPSEEK), ("grok", ai.OpenRouterModel.GROK_4_FAST)]:
         reply, ok = await invoke(AiModelFeature, f"/aimodel {name}", repo)
-        assert ok and name in reply
+        assert ok and name in reply.lower()
         await ai.make_text_query(1, ai.Model.FAST, [("user", "вопрос")])
         assert router.await_args.args[1] == target
         await ai.make_text_query(1, ai.OpenRouterModel.GROK_4_FAST_ONLINE, [("user", "курс доллара")])
@@ -70,8 +77,9 @@ async def test_command_persists_provider_and_takes_effect_immediately(monkeypatc
 
 
 async def test_sol_rotates_distinct_keys_and_preserves_web_and_image_input(monkeypatch, caplog):
-    monkeypatch.setenv("OPENAI_API_KEY", "secret-a")
-    monkeypatch.setenv("OPENAI_API_KEYS", " secret-a,secret-b, ,")
+    monkeypatch.setenv("OPENAI_API_KEY10", "secret-b")
+    monkeypatch.setenv("OPENAI_API_KEY2", "secret-a")
+    monkeypatch.setenv("OPENAI_API_KEY1", " ")
     attempts = []
 
     def respond(request):
@@ -103,7 +111,8 @@ async def test_sol_rotates_distinct_keys_and_preserves_web_and_image_input(monke
     (ai.YandexModelTypes.YANDEXGPT_5_PRO, "make_yandex_ai_query"),
 ])
 async def test_all_openai_keys_fail_then_use_original_route(monkeypatch, legacy_model, provider):
-    monkeypatch.setenv("OPENAI_API_KEYS", "one,two")
+    monkeypatch.setenv("OPENAI_API_KEY1", "one")
+    monkeypatch.setenv("OPENAI_API_KEY2", "two")
     monkeypatch.setenv("NVIDIA_API_KEY", "nv")
     attempts = []
 
@@ -121,7 +130,8 @@ async def test_all_openai_keys_fail_then_use_original_route(monkeypatch, legacy_
 
 @pytest.mark.parametrize("partial", [False, True])
 async def test_stream_only_retries_before_first_text(monkeypatch, partial):
-    monkeypatch.setenv("OPENAI_API_KEYS", "one,two")
+    monkeypatch.setenv("OPENAI_API_KEY1", "one")
+    monkeypatch.setenv("OPENAI_API_KEY2", "two")
     attempts = []
 
     def events(request):
@@ -171,3 +181,53 @@ def test_openai_key_cannot_supply_missing_openrouter_credentials(monkeypatch):
     monkeypatch.setattr(ai, "openrouter_client", None)
     with pytest.raises(RuntimeError, match="OPENROUTER_KEY"):
         ai._ensure_openrouter_client()
+
+
+def test_key_pool_accepts_legacy_keys_after_numbered_ones(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", " single ")
+    monkeypatch.setenv("OPENAI_API_KEYS", "first, csv, single")
+    monkeypatch.setenv("OPENAI_API_KEY1", " first ")
+    monkeypatch.setenv("OPENAI_API_KEY4", "first")
+    monkeypatch.setenv("OPENAI_API_KEY0", "ignored")
+    monkeypatch.setenv("OPENAI_API_KEY_OTHER", "ignored")
+    assert openai_provider.configured_keys() == ("first", "single", "csv")
+
+
+async def test_model_menu_marks_selection_and_checks_access_on_click():
+    repo = make_repository()
+    repo.db.admin_ids.add(DEFAULT_USER_ID)
+    feature = AiModelFeature()
+    feature.repository = repo
+    chat = make_context("aimodel", repo=repo)
+    assert await feature.chat(chat)
+    menu = chat.message.reply_text.await_args.kwargs
+    buttons = menu["reply_markup"].inline_keyboard[0]
+    assert [b.text for b in buttons] == ["✓ GPT", "Grok", "DeepSeek"]
+    assert "GPT" in visible_text(menu["text"], menu["parse_mode"])
+
+    query = MagicMock()
+    query.message = chat.message
+    query.from_user = chat.message.from_user
+    query.answer = AsyncMock()
+    query.edit_message_text = AsyncMock()
+    query.data = buttons[2].callback_data
+    chat.update.message = None
+    chat.update.callback_query = query
+    callback = CallbackBotContext(repo, chat.bot, chat.client, chat.update, chat.tg_context, chat.metrics, query)
+
+    repo.db.admin_ids.clear()
+    assert await feature.callback(callback)
+    query.edit_message_text.assert_not_awaited()
+    assert repo.db.ai_provider == "gpt"
+
+    repo.db.admin_ids.add(DEFAULT_USER_ID)
+    assert await feature.callback(callback)
+    assert repo.db.ai_provider == "deepseek"
+    edit = query.edit_message_text.await_args.kwargs
+    assert "DeepSeek" in visible_text(edit["text"], edit["parse_mode"])
+    assert [b.text for b in edit["reply_markup"].inline_keyboard[0]] == ["GPT", "Grok", "✓ DeepSeek"]
+
+    repo.save = AsyncMock()
+    query.edit_message_text.side_effect = BadRequest("Message is not modified")
+    assert await feature.callback(callback)
+    repo.save.assert_not_awaited()
