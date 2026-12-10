@@ -15,6 +15,10 @@ from steward.metrics.base import (
 
 logger = logging.getLogger(__name__)
 
+_HISTOGRAM_BUCKETS = {
+    "tennis_point_interval_seconds": (1, 2, 3, 5, 8, 12, 20, 30, 45, 60, 120, 300),
+}
+
 
 class PrometheusMetricsEngine(MetricsEngine):
     def __init__(self, vm_url: str | None = None):
@@ -35,7 +39,8 @@ class PrometheusMetricsEngine(MetricsEngine):
 
     def _get_histogram(self, name: str, labels: Labels) -> Histogram:
         if name not in self._histograms:
-            self._histograms[name] = Histogram(name, name, list(labels.keys()), registry=REGISTRY)
+            buckets = _HISTOGRAM_BUCKETS.get(name, Histogram.DEFAULT_BUCKETS)
+            self._histograms[name] = Histogram(name, name, list(labels.keys()), registry=REGISTRY, buckets=buckets)
         return self._histograms[name]
 
     def inc(self, name: str, labels: Labels, value: float = 1) -> None:
