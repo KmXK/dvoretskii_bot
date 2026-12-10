@@ -92,6 +92,10 @@ Before updating the code, back up the active database. Git pulls from
 
 ### Admin log access
 
+A signed-in bot admin can view the journal at `/admin/logs` or open **Логи бота**
+under **Администрирование** in the Mini App. The page shows the latest 500 lines
+and refreshes automatically while open.
+
 A signed-in bot admin can open `/api/admin/logs?limit=100` on the Mini App
 domain. The response is UTF-8 plain text, oldest line first. The default is
 100 lines, with a maximum of 500 lines from the most recent 256 KiB. The bot

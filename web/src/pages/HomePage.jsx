@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { motion } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/useAuth'
-import { NAV_GROUPS } from '../layouts/navigation'
+import { visibleNavGroups } from '../layouts/navigation'
 import ActiveIncidentsBanner from '../components/ActiveIncidentsBanner'
 
 const TINTS = {
@@ -12,10 +12,6 @@ const TINTS = {
   rose: 'text-rose-400 bg-rose-500/10',
   slate: 'text-spotify-text bg-white/5',
 }
-
-const HOME_SECTIONS = NAV_GROUPS
-  .map((g) => ({ label: g.label, items: g.items.filter((i) => i.home) }))
-  .filter((g) => g.items.length > 0)
 
 function greeting() {
   const h = new Date().getHours()
@@ -41,8 +37,11 @@ function Avatar({ photoUrl, firstName, username }) {
 
 export default function HomePage() {
   const navigate = useNavigate()
-  const { username, firstName, photoUrl } = useAuth()
+  const { username, firstName, photoUrl, isAdmin } = useAuth()
   const greetName = firstName || username || 'друг'
+  const sections = visibleNavGroups(isAdmin)
+    .map((g) => ({ label: g.label, items: g.items.filter((i) => i.home) }))
+    .filter((g) => g.items.length > 0)
 
   return (
     <motion.div
@@ -69,7 +68,7 @@ export default function HomePage() {
       <ActiveIncidentsBanner />
 
       <div className="space-y-6">
-        {HOME_SECTIONS.map((section, si) => (
+        {sections.map((section, si) => (
           <section key={section.label}>
             <h2 className="mb-3 ml-1 text-xs font-bold uppercase tracking-[0.08em] text-spotify-text">
               {section.label}

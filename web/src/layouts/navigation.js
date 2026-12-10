@@ -1,7 +1,7 @@
 import {
   Home, User, Dices, Spade, Club, Castle, Trophy, Receipt, ListChecks,
   TriangleAlert, Bell, Cake, Medal, Lightbulb, Sticker, Plus, ChartColumn,
-  Wrench, Settings, MapPin,
+  Wrench, Settings, MapPin, Terminal,
 } from 'lucide-react'
 
 export const NAV_GROUPS = [
@@ -51,6 +51,17 @@ export const NAV_GROUPS = [
     ],
   },
 ]
+
+const ADMIN_GROUP = {
+  label: 'Администрирование',
+  items: [
+    { to: '/admin/logs', label: 'Логи бота', Icon: Terminal, home: { desc: 'События и ошибки контейнера', tint: 'slate' } },
+  ],
+}
+
+export function visibleNavGroups(isAdmin) {
+  return isAdmin ? [...NAV_GROUPS, ADMIN_GROUP] : NAV_GROUPS
+}
 
 export const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((g) => g.items)
 

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { NavLink } from 'react-router-dom'
 import { Bot, LogOut, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { useAuth } from '../context/useAuth'
-import { NAV_GROUPS } from './navigation'
+import { visibleNavGroups } from './navigation'
 import ThemeToggle from '../components/ThemeToggle'
 
 function NavItem({ item, collapsed }) {
@@ -55,7 +55,7 @@ function Avatar({ photoUrl, username, firstName, me, size = 'sm' }) {
 
 export default function Sidebar({ open, onToggle, isDrawer = false, onClose }) {
   const collapsed = !open && !isDrawer
-  const { me, username, firstName, photoUrl, logout } = useAuth()
+  const { me, username, firstName, photoUrl, logout, isAdmin } = useAuth()
 
   return (
     <aside
@@ -81,7 +81,7 @@ export default function Sidebar({ open, onToggle, isDrawer = false, onClose }) {
       </div>
 
       <nav className="flex-1 overflow-y-auto py-3">
-        {NAV_GROUPS.map((group, gi) => (
+        {visibleNavGroups(isAdmin).map((group, gi) => (
           <div key={group.label} className={`${gi === 0 ? '' : 'mt-3 border-t border-white/5 pt-3'} mb-1`}>
             {!collapsed && (
               <div className="mb-1 px-3 text-[10px] font-semibold uppercase tracking-wider text-spotify-text/50">
