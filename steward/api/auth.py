@@ -13,7 +13,6 @@ from aiohttp import web
 
 logger = logging.getLogger(__name__)
 
-ADMIN_LOGS_PATH = "/api/admin/logs"
 SESSION_COOKIE = "dvoretskii_sid"
 SESSION_MAX_AGE = 60 * 60 * 24 * 30
 LOGIN_WIDGET_MAX_AGE = 60 * 60
@@ -275,20 +274,6 @@ def bearer_device_user_id(request: web.Request) -> int | None:
     return device.user_id
 
 
-def _logs_reader_id(request: web.Request) -> int | None:
-    token = _bearer_token(request)
-    if not token:
-        return None
-    try:
-        expected = bytes.fromhex(environ["LOGS_READER_TOKEN_SHA256"])
-        owner = int(environ["LOGS_READER_ADMIN_ID"])
-    except (KeyError, ValueError):
-        return None
-    if hmac.compare_digest(hashlib.sha256(token.encode()).digest(), expected):
-        return owner
-    return None
-
-
 def session_user_id(request: web.Request) -> int | None:
     uid = parse_session_token(request.cookies.get(SESSION_COOKIE, ""))
     if uid is not None:
@@ -296,10 +281,6 @@ def session_user_id(request: web.Request) -> int | None:
     uid = _init_data_user_id(request)
     if uid is not None:
         return uid
-    if request.method == "GET" and request.path == ADMIN_LOGS_PATH:
-        uid = _logs_reader_id(request)
-        if uid is not None:
-            return uid
     return bearer_device_user_id(request)
 
 
