@@ -34,6 +34,7 @@ from steward.helpers.download_previews import thumbnail_id
 from steward.data.repository import Repository
 from steward.features.download import video_cache
 from steward.features.download.pinterest import prepare_pin_files, prepare_pin_video, send_pin_files
+from steward.features.download.tikwm import advisory_video_id, download_tikwm
 from steward.features.download.callbacks import (
     download_file,
     download_and_send_medias,
@@ -742,8 +743,13 @@ async def download_video_file(
 
     try:
         info, filepath = await asyncio.to_thread(_download, video_format)
-    except yt_dlp.utils.DownloadError:
-        if not is_tiktok or not fallback_format:
+    except yt_dlp.utils.DownloadError as error:
+        if not is_tiktok:
+            raise
+        if video_id := advisory_video_id(url, error):
+            logger.info("TikTok video %s requires sign-in; trying TikWM", video_id)
+            return await download_tikwm(url, video_id, Path(dir))
+        if not fallback_format:
             raise
         logger.warning("TikTok HD download failed, retrying compatible video")
         info, filepath = await asyncio.to_thread(_download, fallback_format)

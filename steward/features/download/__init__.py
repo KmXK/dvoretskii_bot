@@ -4,6 +4,7 @@ from pyrate_limiter import BucketFullException
 
 from steward.data.models.download_preview import DownloadPreview
 from steward.helpers.download_previews import remember_preview
+from steward.features.download.tikwm import TikWMError
 from steward.features.download.transcribe import make_transcribation
 from steward.features.download.yt import (
     DOWNLOAD_TYPE_MAP,
@@ -102,8 +103,8 @@ class DownloadFeature(Feature):
                     preview = await handler(url, ctx.message)
                     success = True
                     break
-                except YandexMusicDownloadError as error:
-                    logger.warning("Yandex Music download failed: %s", error)
+                except (TikWMError, YandexMusicDownloadError) as error:
+                    logger.warning("%s download failed: %s", handler_path, error)
                     await ctx.reply(str(error), markdown=False)
                     error_reported = True
                     break
