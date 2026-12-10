@@ -18,6 +18,7 @@ from steward.helpers import admin_agent, ai
 from steward.helpers.stats_agent import _measure, _window, _ZONE, answer_stats_question
 from steward.metrics.base import MetricQueryError, MetricSample
 from tests.conftest import CHAT_ID, DEFAULT_USER_ID, get_reply_text, make_text_context
+from tests.telegram_markup import visible_text
 
 
 @pytest.fixture(autouse=True)
@@ -34,6 +35,11 @@ def stats_context(admin=True, chat_id=CHAT_ID):
     if admin:
         ctx.repository.db.admin_ids.add(DEFAULT_USER_ID)
     return ctx
+
+
+def rendered_reply(method):
+    assert method.await_args.kwargs["parse_mode"] == "HTML"
+    return visible_text(get_reply_text(method), "HTML")
 
 
 def model(monkeypatch, *responses):
@@ -89,9 +95,9 @@ async def test_player_question_reaches_agent_in_every_chat(monkeypatch, chat_id,
     await bot._dispatch_action(ctx, "chat", None)
 
     assert plan.await_args_list[0].args[2][0] == ("user", BELARUS_QUESTION)
-    report = get_reply_text(ctx.message.reply_text.return_value.edit_text)
-    assert report.startswith("Статистика Дворецкого\nИгроки сегодня")
-    assert "1 · Лев" in report
+    report = rendered_reply(ctx.message.reply_text.return_value.edit_text)
+    assert report.startswith("Статистика Дворецкого\n\nИгроки сегодня")
+    assert "количество — 1\nигроки — Лев" in report
     classify.assert_not_awaited()
 
 
@@ -135,7 +141,7 @@ async def test_question_from_group_replies_to_source_message(monkeypatch):
     model(monkeypatch, MEASURE, REPORT)
     assert await router(monkeypatch, ctx).chat(ctx)
     ctx.message.reply_text.assert_awaited_once()
-    report = get_reply_text(ctx.message.reply_text.return_value.edit_text)
+    report = rendered_reply(ctx.message.reply_text.return_value.edit_text)
     assert "Уникальные пользователи" in report and "— 7" in report
     ctx.bot.send_message.assert_not_awaited()
     expr = ctx.metrics.query.await_args.args[0]
@@ -189,7 +195,7 @@ async def test_uneditable_status_delivers_separate_reply(monkeypatch):
     status.edit_text.side_effect = BadRequest("message to edit not found")
     model(monkeypatch, MEASURE, REPORT)
     assert await AdminStatsFeature().chat(ctx)
-    assert "— 7" in get_reply_text(ctx.message.reply_text)
+    assert "— 7" in rendered_reply(ctx.message.reply_text)
     status.delete.assert_awaited_once()
 
 
@@ -208,7 +214,7 @@ async def test_addressed_question_and_agent_share_ai_model(monkeypatch, provider
     handler.repository = ctx.repository
 
     assert await handler.chat(ctx)
-    assert "— 7" in get_reply_text(ctx.message.reply_text.return_value.edit_text)
+    assert "— 7" in rendered_reply(ctx.message.reply_text.return_value.edit_text)
     for name, calls, count in [
         ("nvidia", nvidia.await_args_list, 0 if provider == "openrouter" else 3),
         ("openrouter", openrouter.await_args_list, 0 if provider == "nvidia" else 3),
@@ -298,7 +304,7 @@ async def test_private_question_compares_observed_counts(monkeypatch):
         '{"tool":"report","compare":true}',
     )
     assert await router(monkeypatch, ctx).chat(ctx)
-    assert "+2 (+50.0%)" in get_reply_text(ctx.message.reply_text.return_value.edit_text)
+    assert "+2 (+50,0%)" in rendered_reply(ctx.message.reply_text.return_value.edit_text)
     assert "— 4" in query.await_args.args[2][-1][1]
     ctx.bot.send_message.assert_not_awaited()
 
@@ -357,13 +363,13 @@ async def test_generated_python_runs_in_agent_and_returns_actual_result(monkeypa
     )
     ctx.message.text = "/agent какая доля скачиваний приходится на этот чат?"
     assert await AdminStatsFeature().chat(ctx)
-    assert "Доля чата, % — 20.0" in get_reply_text(ctx.message.reply_text.return_value.edit_text)
+    assert rendered_reply(ctx.message.reply_text.return_value.edit_text).endswith("Доля чата, % — 20")
     assert "20.0" in query.await_args.args[2][-1][1]
 
 
 async def test_python_only_receives_detached_data():
     rows = [{"value": 5}]
-    assert await calculate("rows.clear()\nreturn len(rows)", rows) == "0"
+    assert await calculate("rows.clear()\nreturn len(rows)", rows) == 0
     assert rows == [{"value": 5}]
 
 

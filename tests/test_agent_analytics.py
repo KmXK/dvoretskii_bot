@@ -10,12 +10,13 @@ from steward.data.models.user import User
 from steward.features.admin_stats import AdminStatsFeature, agent_question
 from steward.framework.types import from_chat_context
 from steward.helpers import admin_agent
-from steward.helpers.analytics_chart import render_chart
+from steward.helpers.analytics_chart import ChartReport, render_chart
 from steward.helpers.analytics_python import calculate
 from steward.helpers.analytics_tables import QueryResult, _windows, query_tables
 from steward.helpers.stats_agent import _ZONE
 from steward.metrics.base import MetricSample
 from tests.conftest import DEFAULT_USER_ID, make_text_context
+from tests.telegram_markup import visible_text
 
 
 NOW = datetime(2026, 12, 8, 15, 30, tzinfo=_ZONE)
@@ -126,6 +127,28 @@ async def test_result_limit_and_empty_metrics():
     assert not result.rows and "Нет наблюдений" in result.context
 
 
+def test_activity_report_formats_counts_and_escapes_literals():
+    result = QueryResult("Действия @vmt1n", "01.01.2026 — 10.12.2026 по Минску", ["действие", "количество"], [
+        {"действие": "Сообщения", "количество": 123671.0},
+        {"действие": "Ответы: <Беларусь> & игры", "количество": 9.0},
+    ])
+    report = result.render_html()
+    assert "<b>123\u202f671</b>" in report
+    assert visible_text(report, "HTML").splitlines() == [
+        result.title, result.context, "", "Сообщения — 123\u202f671", "Ответы: <Беларусь> & игры — 9",
+    ]
+
+
+def test_table_preserves_fields_and_truncates_at_complete_rows():
+    row = {"user_id": 123456, "доля, %": 12.375, "<имя>": "🃏" * 100, "очки": None}
+    result = QueryResult("<Игроки>", "А & Б", list(row), [row] * 100)
+    text = visible_text(result.render_html(), "HTML")
+    assert text.startswith("<Игроки>\nА & Б\n\nuser_id — 123456\nдоля, % — 12,375\n<имя> — 🃏")
+    shown = text.count("очки — нет данных")
+    assert 0 < shown < 100 and text.endswith(f"Показано строк: {shown} из 100")
+    assert len(text.encode("utf-16-le")) // 2 < 4096
+
+
 def test_bins_cover_partial_weeks_and_months():
     assert [
         p for p, _ in _windows({"start": "2026-11-29", "end": "2026-12-08", "bucket": "week"}, NOW)
@@ -171,7 +194,8 @@ async def test_chart_entry_delivery_followup_and_auth(monkeypatch):
     assert "Двойной баланс" in attachment["caption"] and "200" in attachment["caption"]
     assert attachment["photo"].startswith(b"\x89PNG")
     ctx.bot.id = 12
-    ctx.message.reply_to_message = MagicMock(text=None, caption=attachment["caption"])
+    caption = visible_text(attachment["caption"], attachment["parse_mode"])
+    ctx.message.reply_to_message = MagicMock(text=None, caption=caption)
     ctx.message.reply_to_message.from_user.id = 12
     ctx.message.text = "А теперь линиями?"
     assert "Двойной баланс" in agent_question(ctx.message, ctx.bot)
@@ -231,7 +255,6 @@ async def test_named_results_join_across_independent_windows(monkeypatch):
 
 async def test_chart_rejected_by_telegram_still_delivers_report_in_chat(monkeypatch):
     from telegram.error import BadRequest
-    from steward.helpers.analytics_chart import ChartReport
 
     ctx = setup()
     prepared = ChartReport("Участники\nТестовые данные\nлюди\n3", b"test")
@@ -242,3 +265,20 @@ async def test_chart_rejected_by_telegram_still_delivers_report_in_chat(monkeypa
     ctx.message.reply_photo.side_effect = BadRequest("Photo rejected")
     assert await AdminStatsFeature().chat(ctx)
     assert prepared.text in ctx.message.reply_text.return_value.edit_text.await_args.args[0]
+
+
+async def test_long_chart_caption_and_full_message_are_valid_html(monkeypatch):
+    ctx = setup()
+    result = QueryResult("Действия <&>", "Источник", ["действие", "количество"], [
+        {"действие": "🂡" * 60, "количество": i} for i in range(20)
+    ])
+    monkeypatch.setattr("steward.features.admin_stats.answer_stats_question",
+                        AsyncMock(return_value=ChartReport(result.render_html(), b"png")))
+    monkeypatch.setattr("steward.features.admin_stats.check_limit", lambda *args: True)
+    assert await AdminStatsFeature().chat(ctx)
+    attachment = ctx.message.reply_photo.await_args.kwargs
+    caption = visible_text(attachment["caption"], attachment["parse_mode"])
+    assert caption == "Статистика Дворецкого\n\nДействия <&>\nИсточник"
+    edit = ctx.message.reply_text.return_value.edit_text.await_args
+    text = visible_text(edit.args[0], edit.kwargs["parse_mode"])
+    assert text.startswith(caption) and text.endswith(" — 19")

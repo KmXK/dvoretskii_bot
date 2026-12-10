@@ -6,11 +6,12 @@ from math import isfinite
 from zoneinfo import ZoneInfo
 
 from steward.framework import FeatureContext
+from steward.framework import text as tg
 from steward.helpers.admin_agent import ADMIN_REQUIRED, AgentTool, run_admin_agent
 from steward.helpers.ai import get_prompt
 from steward.helpers.analytics_chart import ChartReport, render_chart
 from steward.helpers.analytics_python import calculate
-from steward.helpers.analytics_tables import QueryResult, SCHEMA_DESCRIPTION, query_tables
+from steward.helpers.analytics_tables import QueryResult, SCHEMA_DESCRIPTION, display_number, query_tables
 from steward.metrics.base import MetricQueryError
 from steward.metrics.catalog import metric_meta
 
@@ -120,19 +121,24 @@ async def _measure(ctx: FeatureContext, args: dict, now: datetime) -> Measuremen
     return Measurement(metric, scope_label, period, round(value) if value is not None else None)
 
 
-def _report(results: list[Measurement], compare: bool) -> str:
-    lines = [r.render() for r in results]
+def _report(results: list[Measurement], compare: bool) -> tg.Html:
+    lines = [
+        tg.join(_LABELS[r.metric], " — ", tg.bold(display_number(r.value) if r.value is not None else "нет данных"),
+                "\n", tg.italic(f"{r.scope}, {r.period}"))
+        for r in results
+    ]
     if compare:
         if len(results) != 2 or results[0].metric != results[1].metric:
             raise ValueError("Для сравнения нужны два измерения одного показателя")
         before, after = (r.value for r in results)
         if before is not None and after is not None:
             diff = after - before
-            percent = f" ({diff / before:+.1%})" if before else ""
-            lines.append(f"Изменение от первого значения ко второму — {diff:+d}{percent}")
+            percent = f" ({diff / before:+.1%})".replace(".", ",") if before else ""
+            change = ("+" if diff >= 0 else "") + display_number(diff) + percent
+            lines.append(tg.join("Изменение — ", tg.bold(change)))
     if any(r.metric == "unique_users" for r in results):
-        lines.append(_USAGE_NOTE)
-    return "\n".join(lines)
+        lines.append(tg.italic(_USAGE_NOTE))
+    return tg.join(*lines, sep="\n\n")
 
 
 async def answer_stats_question(ctx: FeatureContext, question: str) -> str | ChartReport:
@@ -212,8 +218,9 @@ async def answer_stats_question(ctx: FeatureContext, question: str) -> str | Cha
             dataset = QueryResult(label, source, list(value[0]), value)
             calculation = ""
             return dataset.render(limit=1800)
-        calculation = f"{label} — {value}"
-        return calculation
+        display = display_number(value) if isinstance(value, (int, float)) else value
+        calculation = tg.join(label, " — ", tg.bold(display))
+        return f"{label} — {value}"
 
     async def report(args: dict) -> str:
         nonlocal image
@@ -223,14 +230,14 @@ async def answer_stats_question(ctx: FeatureContext, question: str) -> str | Cha
             raise ValueError("Сначала получи данные")
         if dataset is not None and args.get("compare"):
             raise ValueError("Сравни строки query в SQL или Python")
-        report_text = dataset.render() if dataset is not None else _report(results, args.get("compare", False))
+        report_text = dataset.render_html() if dataset is not None else _report(results, args.get("compare", False))
         if "chart" in args:
             chart_data = dataset or QueryResult(
                 "Статистика бота", results[0].scope, ["metric", "scope", "period", "value"],
                 [{**asdict(r), "metric": _LABELS[r.metric]} for r in results],
             )
             image = await asyncio.to_thread(render_chart, chart_data, args["chart"])
-        return f"{report_text}\n{calculation}" if calculation else report_text
+        return tg.join(report_text, calculation, sep="\n\n") if calculation else report_text
 
     async def unsupported(args: dict) -> str:
         return "По доступным показателям на этот вопрос ответить не могу."
