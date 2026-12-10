@@ -98,13 +98,16 @@ class DownloadFeature(Feature):
             success = False
             error_reported = False
             trim_error = None
+            tikwm_error = None
             for handler in dispatch[handler_path]:
                 try:
                     preview = await handler(url, ctx.message)
                     success = True
                     break
-                except (TikWMError, YandexMusicDownloadError) as error:
-                    logger.warning("%s download failed: %s", handler_path, error)
+                except TikWMError as error:
+                    tikwm_error = error
+                except YandexMusicDownloadError as error:
+                    logger.warning("Yandex Music download failed: %s", error)
                     await ctx.reply(str(error), markdown=False)
                     error_reported = True
                     break
@@ -120,7 +123,9 @@ class DownloadFeature(Feature):
                     continue
                 except Exception as e:
                     logger.exception(e)
-            if not success and not error_reported and range_from_link_message(ctx.message, url) is not None:
+            if not success and tikwm_error is not None:
+                await ctx.reply(str(tikwm_error), markdown=False)
+            elif not success and not error_reported and range_from_link_message(ctx.message, url) is not None:
                 await ctx.reply(trim_error or "Не удалось скачать и обрезать медиа. Попробуй ещё раз.", markdown=False)
             if success:
                 download_type = DOWNLOAD_TYPE_MAP.get(handler_path, handler_path)
