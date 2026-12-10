@@ -13,6 +13,7 @@ from steward.bot.context import CallbackBotContext
 from steward.data.models.db import Database
 from steward.data.repository import Repository
 from steward.data.split_storage import SplitJsonStorage
+from steward.features import ai_model
 from steward.features.ai_model import AiModelFeature
 from steward.helpers import ai, openai_provider
 from tests.conftest import DEFAULT_USER_ID, invoke, make_context, make_repository
@@ -193,6 +194,20 @@ def test_key_pool_accepts_legacy_keys_after_numbered_ones(monkeypatch):
     assert openai_provider.configured_keys() == ("first", "single", "csv")
 
 
+def model_callback(chat, data):
+    query = MagicMock()
+    query.message = chat.message
+    query.from_user = chat.message.from_user
+    query.answer = AsyncMock()
+    query.edit_message_text = AsyncMock()
+    query.data = data
+    chat.update.message = None
+    chat.update.callback_query = query
+    return CallbackBotContext(
+        chat.repository, chat.bot, chat.client, chat.update, chat.tg_context, chat.metrics, query,
+    )
+
+
 async def test_model_menu_marks_selection_and_checks_access_on_click():
     repo = make_repository()
     repo.db.admin_ids.add(DEFAULT_USER_ID)
@@ -205,15 +220,8 @@ async def test_model_menu_marks_selection_and_checks_access_on_click():
     assert [b.text for b in buttons] == ["✓ GPT", "Grok", "DeepSeek"]
     assert "GPT" in visible_text(menu["text"], menu["parse_mode"])
 
-    query = MagicMock()
-    query.message = chat.message
-    query.from_user = chat.message.from_user
-    query.answer = AsyncMock()
-    query.edit_message_text = AsyncMock()
-    query.data = buttons[2].callback_data
-    chat.update.message = None
-    chat.update.callback_query = query
-    callback = CallbackBotContext(repo, chat.bot, chat.client, chat.update, chat.tg_context, chat.metrics, query)
+    callback = model_callback(chat, buttons[2].callback_data)
+    query = callback.callback_query
 
     repo.db.admin_ids.clear()
     assert await feature.callback(callback)
@@ -231,6 +239,84 @@ async def test_model_menu_marks_selection_and_checks_access_on_click():
     query.edit_message_text.side_effect = BadRequest("Message is not modified")
     assert await feature.callback(callback)
     repo.save.assert_not_awaited()
+
+
+async def test_search_add_reselect_and_route_saved_model(monkeypatch, tmp_path):
+    model_id = "vendor/" + "long-model-" * 8 + "v1:free"
+    catalog = AsyncMock(return_value={model_id: "Example Chat", "another/id": "Other"})
+    monkeypatch.setattr(ai_model, "text_models", catalog)
+    monkeypatch.setenv("OPENROUTER_KEY", "configured")
+    repo = Repository(SplitJsonStorage(tmp_path))
+    await repo.migrate()
+    feature = AiModelFeature()
+    feature.repository = repo
+    await feature.init()
+    repo.db.admin_ids.add(DEFAULT_USER_ID)
+    chat = make_context("aimodel", "search EXAMPLE vendor", repo=repo)
+    assert await feature.chat(chat)
+    results = chat.message.reply_text.await_args.kwargs
+    (row,) = results["reply_markup"].inline_keyboard
+    (button,) = row
+    assert button.text == model_id and len(button.callback_data.encode()) <= 64
+    callback = model_callback(chat, button.callback_data)
+    repo.db.admin_ids.clear()
+    assert await feature.callback(callback)
+    assert repo.db.ai_openrouter_models == [] and repo.db.ai_provider == "gpt"
+    repo.db.admin_ids.add(DEFAULT_USER_ID)
+    for _ in range(2):
+        assert await feature.callback(callback)
+    assert repo.db.ai_openrouter_models == [model_id] and repo.db.ai_provider == model_id
+    edit = callback.callback_query.edit_message_text.await_args.kwargs
+    assert model_id in visible_text(edit["text"], edit["parse_mode"])
+    (saved_button,) = edit["reply_markup"].inline_keyboard[1]
+    assert saved_button.text == "✓ " + model_id and len(saved_button.callback_data.encode()) <= 64
+    assert ai._text_routes(ai.Model.SMART)[0] == ("openrouter", model_id)
+    assert ai._text_routes(ai.OpenRouterModel.GROK_4_FAST_ONLINE)[0] == ("openrouter", model_id + ":online")
+    await repo.migrate()
+    await feature.init()
+    assert repo.db.ai_openrouter_models == [model_id] and repo.db.ai_provider == model_id
+    await invoke(AiModelFeature, "/aimodel gpt", repo)
+    catalog.side_effect = ai_model.CatalogUnavailable("Каталог недоступен")
+    callback.callback_query.data = saved_button.callback_data
+    assert await feature.callback(callback)
+    assert repo.db.ai_provider == model_id
+
+
+async def test_saved_menu_pages_and_retries_failed_add():
+    repo = make_repository()
+    repo.db.admin_ids.add(DEFAULT_USER_ID)
+    repo.db.ai_openrouter_models = [f"vendor/model-{i}" for i in range(10)]
+    feature = AiModelFeature()
+    feature.repository = repo
+    repo.save = AsyncMock(side_effect=OSError("disk full"))
+    with pytest.raises(OSError):
+        await feature._set_provider("vendor/new")
+    assert repo.db.ai_provider == "gpt" and "vendor/new" not in repo.db.ai_openrouter_models
+
+    repo.save.side_effect = None
+    await feature._set_provider("vendor/new")
+    chat = make_context("aimodel", repo=repo)
+    assert await feature.chat(chat)
+    rows = chat.message.reply_text.await_args.kwargs["reply_markup"].inline_keyboard
+    assert rows[1][0].text == "✓ vendor/new"
+    callback = model_callback(chat, rows[-1][0].callback_data)
+    assert await feature.callback(callback)
+    rows = callback.callback_query.edit_message_text.await_args.kwargs["reply_markup"].inline_keyboard
+    assert rows[1][0].text == "vendor/model-0" and rows[-1][0].text == "Далее ›"
+    assert repo.db.ai_provider == "vendor/new"
+
+
+async def test_missing_search_result_and_unavailable_catalog(monkeypatch):
+    repo = make_repository()
+    repo.db.admin_ids.add(DEFAULT_USER_ID)
+    catalog = AsyncMock(return_value={"vendor/example": "Example"})
+    monkeypatch.setattr(ai_model, "text_models", catalog)
+    reply, ok = await invoke(AiModelFeature, "/aimodel search missing", repo)
+    assert ok and "не найдены" in reply
+    catalog.side_effect = ai_model.CatalogUnavailable("Каталог недоступен")
+    reply, ok = await invoke(AiModelFeature, "/aimodel search example", repo)
+    assert ok and "Каталог недоступен" in reply
+    assert repo.db.ai_openrouter_models == [] and repo.db.ai_provider == "gpt"
 
 
 @pytest.mark.parametrize("selection", ["gpt", "deepseek"])
