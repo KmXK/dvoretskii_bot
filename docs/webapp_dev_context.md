@@ -21,56 +21,11 @@ WebApp.MainButton.setText('Готово').show();
 | dacite + dataclasses      | Модели данных                  |
 | SplitJsonStorage (db.json и db2.json) | Хранилище данных               |
 
-### Паттерн обработчика (Handler)
+### Бэкенд фичи
 
-Базовый класс `Handler` с методами `chat()`, `callback()`, `reaction()` — каждый возвращает `bool`. Первый вернувший `True` останавливает цепочку.
+Telegram-команда и HTTP-маршруты регистрируются в [каталоге](../steward/features/catalog.py). HTTP-адаптер фичи подключается при создании [aiohttp-приложения](../steward/api/server.py). Структуру пакета и порядок добавления фичи см. в [правилах разработки](../CONTRIBUTING.md).
 
-```python
-from steward.handlers.command_handler import CommandHandler
-from steward.handlers.handler import Handler
-
-@CommandHandler("mycommand", only_admin=True)
-class MyHandler(Handler):
-    async def chat(self, context):
-        # context.message, context.bot, context.repository, context.client
-        await context.message.reply_text("OK")
-        return True
-
-    def help(self):
-        return "/mycommand - описание"
-```
-
-Регистрация в `main.py` → `get_handlers()` — порядок важен.
-
-### Контексты бота
-
-```python
-@dataclass
-class BotContext:
-    repository: Repository
-    bot: ExtBot[None]
-    client: TelegramClient
-
-class ChatBotContext(BotActionContext):    # message: Message
-class CallbackBotContext(BotActionContext): # callback_query: CallbackQuery
-class ReactionBotContext(BotActionContext): # message_reaction: MessageReactionUpdated
-class DelayedActionContext(BotContext):     # для фоновых задач
-```
-
-### Хранилище данных
-
-- `Repository` оборачивает `SplitJsonStorage`
-- `repository.db` — экземпляр `Database` (dataclass со всеми коллекциями)
-- Сохранение: `await repository.save()`
-- Все коллекции — `list[Model]` или `dict`, мутируются напрямую
-
-Основные коллекции (`Database`):
-
-```
-admin_ids, users, chats, rules, rewards, user_rewards,
-todo_items, bills, payments, birthdays, banned_users,
-delayed_actions, channel_subscriptions, feature_requests, ...
-```
+Данные Mini App читает через API. На стороне Python список коллекций определён в [Database](../steward/data/models/db.py), операции чтения и сохранения предоставляет [Repository](../steward/data/repository.py).
 
 ## Связь бота и Web App
 
@@ -92,32 +47,9 @@ delayed_actions, channel_subscriptions, feature_requests, ...
 
 ### Коммуникация бот ↔ webapp
 
-На стороне бота работает **aiohttp API-сервер** (`steward/api/server.py`), обслуживающий REST API и WebSocket:
+Клиент вызывает REST API через [client.js](../web/src/api/client.js). По имени фичи команда `make context FEATURE=todo` показывает HTTP-адаптер и страницу клиента. Пути, методы и поля ответов определены в адаптере. Например, для профиля это [me/http.py](../steward/features/me/http.py), для заявок — [feature_request/http.py](../steward/features/feature_request/http.py).
 
-**REST API эндпоинты:**
-- `GET /api/army` — список армейских таймеров
-- `GET /api/todos`, `PATCH /api/todos/{id}` — todo-лист
-- `GET /api/feature-requests`, `POST /api/feature-requests`, `PATCH /api/feature-requests/{id}` — фича-реквесты
-- `GET /api/profile/{user_id}`, `GET /api/profile/{user_id}/history` — профиль, статистика и пользователь в профиле
-- `GET /api/poker/stats/{user_id}` — покерная статистика
-- `GET /api/user/{user_id}/chats` — чаты пользователя
-- `POST /api/poker/invite`, `POST /api/poker/invite/update`, `POST /api/poker/invite/delete` — покерные приглашения
-- `GET /api/exchange?from=USD&to=BYN&amount=1` — конвертация валют (Coinbase / Binance)
-- `POST /api/translate` — перевод текста (Yandex Translate), body: `{text, to, from?}`
-- `GET /api/timezone?query=...` — текущее время по городу/смещению
-- `GET /api/timezone/cities` — список поддерживаемых городов
-- `GET /api/reminders/{user_id}` — список напоминаний (active + completed)
-- `POST /api/reminders` — создать напоминание, body: `{user_id, chat_id, time, text, repeat?, days?}`
-- `DELETE /api/reminders/{id}?user_id=...` — удалить напоминание
-- `PATCH /api/reminders/{id}` — изменить текст, body: `{user_id, text}`
-- `GET /api/birthdays?chat_id=...` — список дней рождения
-- `POST /api/birthdays` — добавить/обновить, body: `{chat_id, name, day, month}`
-- `DELETE /api/birthdays` — удалить, body: `{chat_id, name}`
-- `GET /api/chat-stats?chat_id=...&period=day&scope=chat&top=15` — статистика чата (лидерборды)
-
-`GET /api/profile/{user_id}` дополнительно возвращает поле `stand`:
-- `null`, если пользователь не задан
-- `{ name, description }`, если пользователь привязан к владельцу
+Сервер проверяет подпись Telegram `initData` и срок её действия в [модуле авторизации](../steward/api/auth.py).
 
 **WebSocket:**
 - `GET /ws/poker` — WebSocket для покерных комнат в реальном времени
@@ -133,104 +65,13 @@ delayed_actions, channel_subscriptions, feature_requests, ...
   - Автоматическое увеличение блайндов: включено по умолчанию, интервал 1–30 мин (default 5). Уровни: 1x, 1.5x, 2x, 3x, 5x, 7.5x, 10x, 15x, 20x, 30x, 50x, 100x от базовых блайндов. При увеличении broadcast `blinds_increased`. Состояние сбрасывается при окончании игры
   - Объяснение результатов (showdown): кнопка «Почему?» в блоке результатов раскрывает подробности — описание руки каждого игрока (`description` из `_hand_description`), лучшие 5 карт, сравнение комбинаций и причина победы/поражения
 
-**Казино (клиентская сторона):**
-- Баланс обезьянок и дневной бонус хранятся в `localStorage` (ключ: `casino_{userId}`)
-- Логика слот-машины полностью на клиенте
-- Планируется миграция на серверное хранение баланса через API
-
-Валидация `initData` из Telegram пока не реализована.
-
 ## Инфраструктура
 
-### Docker Compose
-
-**Dev** (`docker-compose.yml` + `docker-compose.dev.yml`):
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
-```
-
-- `web` — Vite dev-сервер с hot reload (watch: sync `web/src → /app/src`)
-- `localhost-run` — SSH-туннель для HTTPS URL (записывает URL в `/shared/url`)
-- `bot` — ждёт туннель, читает URL → устанавливает `WEB_APP_URL`
-
-**Prod** (`docker-compose.yml` + `docker-compose.prod.yml`):
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
-```
-
-- `caddy` — reverse proxy с автоматическим TLS (Let's Encrypt)
-- `WEB_APP_URL=https://${DOMAIN}`
-
-### Сеть
-
-Все сервисы в одной Docker-сети `bot`. Web-приложение доступно внутри сети как `web:5173`.
-
-Caddy маршрутизация:
-
-- `${DOMAIN}` → `web:5173` (Mini App)
-
-## Модели данных (для API)
-
-Все модели — Python dataclasses в `steward/data/models/`. Ключевые для Mini App:
-
-```python
-@dataclass
-class User:
-    id: int
-    username: str
-    stand_name: str | None
-    stand_description: str | None
-
-@dataclass
-class Reward:
-    id: int
-    name: str
-    emoji: str
-    description: str
-    custom_emoji_id: str
-
-@dataclass
-class UserReward:
-    user_id: int
-    reward_id: int
-
-@dataclass
-class TodoItem:
-    id: int
-    chat_id: int
-    text: str
-    is_done: bool
-
-@dataclass
-class Birthday:
-    name: str
-    day: int
-    month: int
-    chat_id: int
-
-@dataclass
-class Bill:
-    id: int
-    name: str
-    file_id: str
-
-@dataclass
-class Chat:
-    id: int
-    name: str
-```
+Команды запуска и конфигурация текущего сервера описаны в [инструкции по развёртыванию](../DEPLOYMENT.md). Сервисы и порты определены в [compose.yaml](../compose.yaml).
 
 ## Соглашения по коду
 
-### Python (бэкенд)
-
-- Не писать лишние комментарии — приоритет на чистый код
-- Все обработчики наследуют `Handler`, используют `@CommandHandler` декоратор
-- Админские команды: `only_admin=True`
-- Сохранение данных: мутация `repository.db.*` → `await repository.save()`
-- Полиморфная сериализация через `@class_mark` для `DelayedAction`/`Generator`
+Формат JSON-ответа задаёт HTTP-адаптер конкретной фичи. Например, модели совместных счетов описаны в [bill_v2.py](../steward/data/models/bill_v2.py), а представление для Mini App и маршруты — в [bills/http.py](../steward/features/bills/http.py).
 
 ### JavaScript/React (фронтенд)
 
@@ -296,41 +137,11 @@ import { motion } from 'framer-motion';
 
 ### Структура фронтенда
 
-```
-web/src/
-├── main.jsx              # Точка входа
-├── App.jsx               # Router + Layout
-├── index.css             # Tailwind directives + глобальные стили + casino-анимации
-├── components/           # Переиспользуемые компоненты
-│   ├── NavBar.jsx
-│   └── BackButton.jsx
-├── context/
-│   └── TelegramContext.jsx  # Telegram WebApp SDK контекст
-└── pages/                # Страницы (по маршрутам)
-    ├── HomePage.jsx
-    ├── ProfilePage.jsx
-    ├── CasinoPage.jsx    # Хаб казино (баланс 🐵, бонус, карточки игр, встроенный слот)
-    ├── PokerPage.jsx      # Покерное лобби + игра (WebSocket)
-    ├── FeaturesPage.jsx
-    ├── ArmyPage.jsx
-    ├── TodoPage.jsx
-    ├── ToolsPage.jsx      # Утилиты: конвертация валют, перевод текста, часовые пояса
-    ├── RemindersPage.jsx  # CRUD напоминаний (привязка к чату)
-    ├── BirthdaysPage.jsx  # CRUD дней рождения (привязка к чату)
-    ├── StatsPage.jsx      # Статистика чатов (лидерборды по метрикам)
-    ├── ChartsPage.jsx
-    ├── TablePage.jsx
-    └── NotFoundPage.jsx
-```
+Клиент запускается из [main.jsx](../web/src/main.jsx). Маршруты и страницы собраны в [App.jsx](../web/src/App.jsx). Общие компоненты лежат в [components](../web/src/components/), авторизация и настройки интерфейса — в [context](../web/src/context/).
 
-### Казино-раздел
+### Казино
 
-CasinoPage работает как хаб с двумя view-состояниями:
-- **hub** — баланс обезьянок, кнопка дневного бонуса, сетка карточек игр
-- **slots** — встроенная игра «Однорукий бандит» с кнопкой «Назад»
-
-Валюта: **обезьянки** 🐵 (хранение в localStorage).
-Подробная документация по экономике: `docs/casino_economy.md`
+[CasinoPage](../web/src/pages/CasinoPage.jsx) показывает игры и баланс. Сервер хранит баланс и начисляет бонусы через [API казино](../steward/casino/http.py). Правила выплат собраны в [описании экономики](casino_economy.md).
 
 ### Стиль UI — ориентир Spotify
 

@@ -2,48 +2,11 @@
 
 ## Архитектура
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                         Handler                                 │
-│  (ai_handler, pasha_handler, ...)                               │
-│                                                                 │
-│  register_ai_handler("name", ai_call)                           │
-│  execute_ai_request(context, text, ai_call, "name")             │
-└──────────────────────────┬──────────────────────────────────────┘
-                           │
-              ┌────────────▼────────────┐
-              │     ai_context.py       │
-              │                         │
-              │  build_reply_context()  │──── Telethon: собирает
-              │  execute_ai_request()   │     цепочку реплаев
-              │  register/get_ai_handler│
-              └────────────┬────────────┘
-                           │
-         ┌─────────────────┼─────────────────┐
-         ▼                 ▼                 ▼
-   AI-провайдеры (ai.py): Yandex, DeepSeek, OpenRouter
-         │                 │                 │
-         ▼                 ▼                 ▼
-┌────────────────────────────────────────────────────┐
-│              AiRelatedMessageHandler                │
-│                                                     │
-│  Ловит реплаи на сообщения бота, определяет         │
-│  провайдера по полю handler в ai_messages,           │
-│  продолжает диалог через тот же AI                   │
-└────────────────────────────────────────────────────┘
-```
+Обработчик [`/ai`](../steward/features/ai.py) и [AI-персоны](../steward/features/_persona.py) регистрируют обработку ответов при инициализации. [ai_context.py](../steward/helpers/ai_context.py) собирает цепочку реплаев и сохраняет связь сообщения с обработчиком. Когда пользователь отвечает боту, [AiRelatedFeature](../steward/features/ai_related.py) продолжает диалог через тот же обработчик.
 
 ## Провайдеры
 
-Определены в `steward/helpers/ai.py`. Каждый провайдер — функция, которая принимает `user_id`, `messages` и `system_prompt`, возвращает строку ответа.
-
-| Провайдер | Функция | Async | Примечание |
-|---|---|---|---|
-| **Yandex GPT** | `make_yandex_ai_query` | да | Самый дешёвый, используй по умолчанию |
-| **OpenRouter** | `make_openrouter_query` | да | Любые модели, ходит через `DOWNLOAD_PROXY` |
-| **DeepSeek** | `make_deepseek_query` | нет | Принимает `text` вместо `messages`, не поддерживает контекст реплаев |
-
-Доступные модели и env-ключи — см. классы `YandexModelTypes`, `OpenRouterModel` в `ai.py`.
+Общий текстовый API предоставляет `make_text_query`, потоковый — `make_text_stream`. При наличии ключа они используют NVIDIA, с резервным вызовом OpenRouter. Отдельные фичи выбирают провайдера напрямую. Например, [Паша](../steward/features/pasha.py) вызывает OpenRouter. Доступные модели и функции для каждого провайдера перечислены в [helpers/ai.py](../steward/helpers/ai.py).
 
 ## Формат сообщений
 
@@ -96,16 +59,9 @@ MY_PROMPT = get_prompt("имя_файла")
 
 После ответа бота в `db.ai_messages` сохраняется `AiMessage` (`timestamp`, `message_id`, `handler`). Максимум 1000 записей, старые вытесняются.
 
-## Как написать новый AI-хендлер
+## Как добавить AI-персону
 
-1. Создай промпт в `prompts/`, загрузи в `ai.py`
-2. В хендлере вызови `register_ai_handler` с именем и callable — это включит продолжение диалога через реплаи
-3. В методе `chat` вызови `execute_ai_request` с нужным провайдером, промптом и тем же именем
-4. Зарегистрируй хендлер в `main.py`
-
-`execute_ai_request` берёт на себя: сборку контекста, вызов AI, отправку ответа, сохранение в БД.
-
-Референсные примеры: `ai_handler.py` (OpenRouter), `pasha_handler.py` (Yandex).
+Возьми за образец [PashaFeature](../steward/features/pasha.py). Определи имя и псевдонимы персоны, промпт и вызов модели. Базовый [AiPersonaFeature](../steward/features/_persona.py) обрабатывает команду, обращения в чате, ограничения частоты и регистрацию для реплаев. Добавь новую фичу в [каталог](../steward/features/catalog.py).
 
 ## AI Router (natural language → команда)
 
