@@ -27,11 +27,7 @@ class FooFeature(Feature):
         await ctx.reply("Добавлено")
 ```
 
-В `steward/features/registry.py` добавь класс в bucket:
-
-```python
-COMMANDS << [..., FooFeature, ...]
-```
+Добавь `Entry("foo.FooFeature", "foo", "chat_meta")` в этап `COMMANDS` в [каталоге фич](steward/features/catalog.py).
 
 ## Атрибуты класса
 
@@ -315,26 +311,11 @@ Shortcuts: `chat_id`, `user_id`, `username`, `is_callback`.
 - `await ctx.delete_or_clear_keyboard()` — удалить или хотя бы убрать клаву
 - `await ctx.send_to(chat_id, text, ...)` — отправить в произвольный чат
 
-## Регистрация в registry
+## Регистрация и настройки
 
-`steward/features/registry.py`:
-- `EARLY` — мониторы и enforcer'ы (бан, тишина, метрики). Срабатывают первыми.
-- `COMMANDS` — обычные slash-команды. Порядок не важен.
-- `LATE` — `RuleAnswerFeature` и подобные fallback'и.
+Порядок вызова, доступность фичи в настройках и связь с другими обработчиками задаёт одна запись в [каталоге](steward/features/catalog.py). Выбор этапа и правила регистрации описаны в [руководстве разработчика](CONTRIBUTING.md).
 
-```python
-COMMANDS << [..., FooFeature, ...]
-```
-
-Спец-хендлеры (`AiRouterHandler`, `HelpHandler`, `LogsFeature`) добавляются в `main.py`.
-
-## Capability и permission новой фичи
-
-С версии БД 33 (см. `docs/settings.md`) фичи бьются по **capabilities** — группам функций, которые `chat-admin` включает/выключает в каждом чате через `/settings`.
-
-- Добавляй новую фичу в `CAPABILITIES` в `steward/features/registry.py`. Если capability'ы нет смысла — фича всегда работает, ничего не делай (capability = None → bypass).
-- `ALWAYS_ON` — список фич, которые игнорируют capability-чек (мониторы, AdminFeature, SettingsFeature, BroadcastFeature и т.п.).
-- `feature_slug(cls)` — это `ClassName.removesuffix("Feature").lower()`. Используется для точечного отключения отдельной фичи внутри включённой capability.
+Ключ `Entry.key` хранится в настройках чатов. Для команды с переключателем укажи группу в `category`. Для вспомогательного обработчика укажи ключ основной команды в `shares`, чтобы оба подчинялись одному переключателю.
 
 Permission — gate на конкретную подкоманду:
 
@@ -385,11 +366,11 @@ features/foo/
 Эталоны:
 - `features/admin.py` — минимальный CRUD с SetCollection
 - `features/curse.py` — много подкоманд + on_init
-- `features/todo.py` — wizard + on_callback + paginated
-- `features/me.py` — paginated с extra_keyboard
-- `features/feature_request.py` — paginated с фильтр-кнопками через `page_button()`
+- [`todo`](steward/features/todo/__init__.py) — wizard + on_callback + paginated
+- [`me`](steward/features/me/__init__.py) — paginated с extra_keyboard
+- [`feature_request`](steward/features/feature_request/__init__.py) — paginated с фильтр-кнопками через `page_button()`
 - `features/multiply.py` — wizard с `ask_message` для голоса
-- `features/pasha.py` — wizard со `step()` для perpetual GPT
+- [`pasha.py`](steward/features/pasha.py) — пример диалоговой AI-персоны
 - `features/subscribe/` — wizard со `step()` для нелинейного потока
 - `features/bills/` — большой пакет с pagination + 3 wizard'а
 - `features/tunnel.py` — кросс-чат туннели: `@on_callback` с подтверждением чатадмина + `@on_message` для реплаев

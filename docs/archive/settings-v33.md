@@ -1,6 +1,6 @@
 # Исходный план: фича `/settings` — тонкая настройка бота по чатам + роли
 
-Актуальное устройство и команды проверки описаны в [правилах разработки](../CONTRIBUTING.md). Список фич и групп собирается из `steward/features/catalog.py`, переключения из Telegram и Mini App проходят через `steward/features/settings/service.py`. Ниже сохранён проект первоначальной реализации.
+Актуальное устройство и команды проверки описаны в [правилах разработки](../../CONTRIBUTING.md). Список фич и групп собирается из `steward/features/catalog.py`, переключения из Telegram и Mini App проходят через `steward/features/settings/service.py`. Ниже сохранён проект первоначальной реализации.
 
 
 > **Status: implemented (v33)** — реализация в `steward/features/settings/__init__.py`, миграция в `Repository._migrate` (32→33), API в `steward/features/settings/http.py`, UI в `web/src/pages/SettingsPage.jsx`. Документ оставлен как референс архитектуры.

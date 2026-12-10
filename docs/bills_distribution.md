@@ -4,8 +4,7 @@ Handoff-документ по системе совместных счетов (
 изначальное видение, архитектуру, что реализовано и что осталось. Рассчитан на
 то, чтобы передать другому агенту/разработчику.
 
-> Не путать с `docs/bill.md` — это другая, старая команда `/bill` (отчёты в
-> Google Drive). Здесь — про `/bills` (делёж расходов, `BillV2`).
+Точки входа и проверки для текущей реализации собраны в [справке по разработке `/bills`](../steward/features/bills/DEVELOPMENT.md). Описание прежней команды для отчётов в Google Drive хранится [в архиве](archive/bill-google-drive.md).
 
 ---
 
@@ -121,7 +120,7 @@ Handoff-документ по системе совместных счетов (
   в лимит).
 - Отправка: `session._BillCollectStep._send_rich()` — **probe-first**: пробует
   `sendRichMessage` на первом чанке, при недоступности шлёт весь fallback
-  (моноширинные ``` таблицы, `parse_mode=Markdown`). Образец — `steward/features/army.py` (`_send_rich`, `do_api_request("sendRichMessage", {"rich_message":{"markdown": …}})`).
+  (моноширинные ``` таблицы, `parse_mode=Markdown`). Образец — [`ArmyFeature`](../steward/features/army/__init__.py) (`_send_rich`, `do_api_request("sendRichMessage", {"rich_message":{"markdown": …}})`).
 - Кнопки `fmt.kb_collect_review`: «➡️ Распределить в приложении»
   (`bills:add_confirm` → save draft + диплинк), «📎 Ещё контекст», «❌ Отмена».
   Правка голос/текст/фото в фазе confirm работает через существующий
@@ -155,7 +154,7 @@ Handoff-документ по системе совместных счетов (
 (bill detail, audit, preview, два платёжных Markdown-уведомления). Тест-имена:
 `Лёша_2000`, `[VIP]*boss*`, `a|b`, backtick.
 
-### API (`server.py`)
+### API ([bills/http.py](../steward/features/bills/http.py))
 - Сериализация отдаёт `distribution_status` и `denominator`.
 - `PUT /api/bills/{id}/distribution` — bulk-сохранение распределения (тело
   `{transactions:[{id, assignments:[{unit_count,debtors,denominator}]}]}`), ставит
@@ -315,7 +314,7 @@ spring-ом доезжает в новую позу — нет ремоунта,
   чанков `[Текст]/[Фото]/[Голосовое]`, как `context_items`). Миграция —
   идемпотентный `setdefault("collection_context", [])` в `repository.py`. Сериализация
   отдаёт поле.
-- API (`server.py`):
+- API ([bills/http.py](../steward/features/bills/http.py)):
   - `GET /api/bills/circle` — близкое окружение: BillPerson из общих чатов +
     со-участники прошлых счетов (ранжированы), форма `{people:[{id,name,username,count}]}`
     (зеркало `tennis_routes.list_opponents`).
