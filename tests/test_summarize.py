@@ -14,8 +14,15 @@ async def _items(items):
         yield item
 
 
-def _item(text, reply=None, chat_id=CHAT_ID):
-    return SimpleNamespace(raw_text=text, reply_to=reply, chat_id=chat_id)
+_ANNA = SimpleNamespace(id=1, first_name="Анна", last_name="Котова")
+_BORIS = SimpleNamespace(id=2, username="boris")
+
+
+def _item(text, reply=None, chat_id=CHAT_ID, sender=_BORIS, sender_id=None):
+    return SimpleNamespace(
+        raw_text=text, reply_to=reply, chat_id=chat_id, sender=sender,
+        sender_id=sender.id if sender else sender_id,
+    )
 
 
 def _command(monkeypatch, items=(), anchor_text="Начало", topic=None):
@@ -23,7 +30,9 @@ def _command(monkeypatch, items=(), anchor_text="Начало", topic=None):
     ctx.message.message_id = 50
     ctx.message.is_topic_message = topic is not None
     ctx.message.message_thread_id = topic
-    ctx.message.reply_to_message = SimpleNamespace(message_id=40, caption=anchor_text, text=None)
+    ctx.message.reply_to_message = SimpleNamespace(
+        message_id=40, caption=anchor_text, text=None, sender_chat=None, from_user=_ANNA,
+    )
     ctx.client.iter_messages.return_value = _items(items)
     status = ctx.message.reply_text.return_value
     status.edit_text = AsyncMock()
@@ -42,13 +51,40 @@ async def test_reply_range_keeps_only_current_topic(monkeypatch, topic):
     ], topic=topic)
     assert await summarize.SummarizeFeature().chat(ctx)
     ctx.client.iter_messages.assert_called_once_with(CHAT_ID, ids=range(41, 50))
-    text = "Начало\nОбщая тема" if topic is None else "Начало\nТема форума\nИтог"
+    text = "Анна Котова: Начало\n" + (
+        "@boris: Общая тема" if topic is None else "@boris: Тема форума\n@boris: Итог"
+    )
     query.assert_awaited_once_with(
         ctx.update.effective_user.id, summarize.Model.SMART, [("user", text)],
-        summarize._PROMPT, max_tokens=384,
+        summarize._PROMPT, max_tokens=1024,
     )
     assert ctx.message.reply_text.await_args.kwargs["parse_mode"] == "HTML"
     assert "• Тема разговора" in status.edit_text.await_args.args[0]
+
+
+async def test_keeps_matching_replies_from_different_authors(monkeypatch):
+    channel = SimpleNamespace(id=-15, title="Организаторы")
+    ctx, _, query = _command(monkeypatch, [
+        _item("В пятницу", sender=_ANNA), _item("В пятницу"),
+        _item("В пятницу", sender=SimpleNamespace(id=3, first_name="Анна", last_name="Котова")),
+        _item("Забронировали", sender=None, sender_id=channel.id),
+    ], anchor_text="Когда встречаемся?")
+    ctx.message.reply_to_message.sender_chat = channel
+    assert await summarize.SummarizeFeature().chat(ctx)
+    assert query.await_args.args[2][0][1].splitlines() == [
+        "Организаторы: Когда встречаемся?", "Анна Котова: В пятницу",
+        "@boris: В пятницу", "Анна Котова (участник 4): В пятницу", "Организаторы: Забронировали",
+    ]
+
+
+async def test_long_summary_is_delivered_in_full(monkeypatch):
+    ctx, status, query = _command(monkeypatch)
+    query.return_value = "Подробности разговора. " * 240
+    assert await summarize.SummarizeFeature().chat(ctx)
+    parts = [status.edit_text.await_args.args[0]]
+    parts.extend(call.kwargs["text"] for call in ctx.message.reply_text.await_args_list[1:])
+    assert all(len(part) <= 4096 for part in parts)
+    assert "".join(parts) == f"Сообщения 1–1\n{query.return_value.strip()}"
 
 
 async def test_without_reply_or_text(monkeypatch):
@@ -80,8 +116,12 @@ async def test_thousand_message_pages_arrive_in_order(monkeypatch, second_fails)
     assert await summarize.SummarizeFeature().chat(ctx)
     calls = query.await_args_list
     assert len(calls) == 2
-    assert calls[0].args[2][0][1].splitlines() == ["Начало", *map(str, range(41, 1040))]
-    assert calls[1].args[2] == [("user", "Продолжение\nФинал")]
+    assert calls[0].args[2][0][1].splitlines() == [
+        "Анна Котова: Начало", *(f"@boris: {i}" for i in range(41, 1040)),
+    ]
+    assert calls[1].args[2] == [
+        ("user", "Предыдущая сводка:\nПервая тема\n\nПродолжение переписки:\n@boris: Продолжение\n@boris: Финал"),
+    ]
     status.edit_text.assert_awaited_once()
     last = ctx.message.reply_text.await_args.kwargs["text"]
     assert ("Не удалось" if second_fails else "Сообщения 1001–1002\nВторая тема") in last
