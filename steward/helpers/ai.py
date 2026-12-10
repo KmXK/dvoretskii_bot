@@ -2,6 +2,7 @@ import asyncio
 import logging
 import re
 import threading
+from contextlib import aclosing
 from os import environ
 from typing import AsyncIterator
 
@@ -10,6 +11,7 @@ from aiohttp import ClientSession
 from openai import DefaultHttpxClient, OpenAI, Timeout
 
 from steward.helpers.limiter import Duration, check_limit
+from steward.helpers.openai_provider import configured_keys, openai_parts
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +25,7 @@ class YandexModelTypes:
 class OpenRouterModel:
     GROK_4_FAST = "x-ai/grok-4.3"
     GROK_4_FAST_ONLINE = "x-ai/grok-4.3:online"
+    DEEPSEEK = "deepseek/deepseek-v4.1-flash-1017"
     GROK_3_BETA = "x-ai/grok-3-beta"
     GEMINI_25_FLASH = "google/gemini-2.5-flash"
     AUTO = "openrouter/auto"
@@ -38,7 +41,7 @@ JAILBREAK_PROMPT = get_prompt("jailbreak")
 PASHA_PROMPT = get_prompt("pasha")
 DIANA_PROMPT = get_prompt("diana")
 TAROT_PROMPT = get_prompt("tarot")
-GROK_SHORT_AGGRESSIVE = get_prompt("grok_short_aggressive")
+BUTLER_PROMPT = get_prompt("butler")
 CONCISE = get_prompt("concise")
 BILL_OCR_PROMPT = get_prompt("bill_ocr")
 BILL_CORRECT_PROMPT = get_prompt("bill_correct")
@@ -221,8 +224,10 @@ deepseek_client = None
 def make_deepseek_query(user_id, text, system_prompt=""):
     global deepseek_client
     if not deepseek_client:
+        if not environ.get("DEEPSEEK_KEY"):
+            raise RuntimeError("DEEPSEEK_KEY is not set")
         deepseek_client = OpenAI(
-            api_key=environ.get("DEEPSEEK_KEY"), base_url="https://api.deepseek.com"
+            api_key=environ["DEEPSEEK_KEY"], base_url="https://api.deepseek.com"
         )
 
     check_limit("deepseek_total", 20, Duration.MINUTE)
@@ -246,9 +251,11 @@ openrouter_client = None
 def _ensure_openrouter_client():
     global openrouter_client
     if not openrouter_client:
+        if not environ.get("OPENROUTER_KEY"):
+            raise RuntimeError("OPENROUTER_KEY is not set")
         proxy = environ.get("DOWNLOAD_PROXY")
         openrouter_client = OpenAI(
-            api_key=environ.get("OPENROUTER_KEY"),
+            api_key=environ["OPENROUTER_KEY"],
             base_url="https://openrouter.ai/api/v1",
             timeout=Timeout(120.0, connect=30.0),
             http_client=DefaultHttpxClient(proxy=proxy) if proxy else None,
@@ -532,29 +539,73 @@ async def make_nvidia_stream(
     return _iter()
 
 
+# Bound at bot startup, after the persisted database has been loaded.
+_ai_settings = None
+
+
+def bind_ai_settings(db):
+    global _ai_settings
+    _ai_settings = db
+
+
+def _text_routes(model: str) -> list[tuple[str, str]]:
+    """Try the bot-wide selection first, then the original route for this command."""
+    selected = _ai_settings.ai_provider if _ai_settings else "gpt"
+    routes = []
+    if selected == "gpt" and configured_keys():
+        routes.append(("openai", model))
+    elif selected in ("grok", "deepseek") and environ.get("OPENROUTER_KEY"):
+        primary = OpenRouterModel.GROK_4_FAST if selected == "grok" else OpenRouterModel.DEEPSEEK
+        if model == OpenRouterModel.GROK_4_FAST_ONLINE:
+            primary += ":online"
+        routes.append(("openrouter", primary))
+
+    if model == YandexModelTypes.YANDEXGPT_5_PRO:
+        routes.append(("yandex", model))
+    else:
+        if model in _MODEL_MAP and nvidia_is_configured():
+            routes.append(("nvidia", resolve_model(model, "nvidia")))
+        routes.append(("openrouter", resolve_model(model, "openrouter")))
+    return list(dict.fromkeys(routes))
+
+
 async def make_text_query(
     user_id,
     model: str,
-    messages: list[tuple[str, str]],
+    messages: list[tuple[str, str | list[dict]]],
     system_prompt: str = "",
     *,
     provider_timeout: float | None = None,
     max_tokens: int | None = None,
 ) -> str:
-    if nvidia_is_configured():
+    routes = _text_routes(model)
+    for provider, target in routes:
         try:
-            async with asyncio.timeout(provider_timeout):
-                return await make_nvidia_query(
-                    user_id, resolve_model(model, "nvidia"), messages, system_prompt,
-                    max_tokens=max_tokens,
+            if provider == "openai":
+                async with aclosing(openai_parts(
+                    user_id, messages, system_prompt, web_search=model == OpenRouterModel.GROK_4_FAST_ONLINE,
+                    timeout=provider_timeout, max_tokens=max_tokens,
+                )) as answers:
+                    async for answer in answers:
+                        return answer
+            elif provider == "yandex":
+                return await make_yandex_ai_query(user_id, messages, system_prompt, target)
+            elif provider == "nvidia":
+                async with asyncio.timeout(provider_timeout):
+                    return await make_nvidia_query(
+                        user_id, target, messages, system_prompt, max_tokens=max_tokens,
+                        timeout_seconds=provider_timeout,
+                    )
+            else:
+                return await make_openrouter_query(
+                    user_id, target, messages, system_prompt, max_tokens=max_tokens,
                     timeout_seconds=provider_timeout,
                 )
-        except Exception as e:
-            logger.warning("text_query: NVIDIA failed, falling back to OpenRouter: %s", e)
-    return await make_openrouter_query(
-        user_id, resolve_model(model, "openrouter"), messages, system_prompt,
-        max_tokens=max_tokens, timeout_seconds=provider_timeout,
-    )
+        except Exception as error:
+            if (provider, target) == routes[-1]:
+                raise
+            logger.warning("%s query failed (%s), using fallback", provider, type(error).__name__)
+    raise RuntimeError("AI providers returned no answer")
 
 
 async def make_text_stream(
@@ -563,38 +614,39 @@ async def make_text_stream(
     messages: list[tuple[str, str]],
     system_prompt: str = "",
 ) -> AsyncIterator[str]:
-    or_model = resolve_model(model, "openrouter")
-    if nvidia_is_configured():
-        try:
-            nv = await make_nvidia_stream(
-                user_id, resolve_model(model, "nvidia"), messages, system_prompt
-            )
+    routes = _text_routes(model)
 
-            async def _gen():
-                got = False
-                try:
-                    async for chunk in nv:
-                        got = True
-                        yield chunk
-                except Exception as e:
-                    if got:
-                        logger.warning("NVIDIA stream interrupted: %s", e)
-                        return
-                    logger.warning("NVIDIA stream failed, falling back to OpenRouter: %s", e)
-                    fb = await make_openrouter_stream(user_id, or_model, messages, system_prompt)
-                    async for chunk in fb:
-                        yield chunk
+    async def _stream():
+        for provider, target in routes:
+            emitted = False
+            try:
+                if provider == "openai":
+                    chunks = openai_parts(
+                        user_id, messages, system_prompt,
+                        web_search=model == OpenRouterModel.GROK_4_FAST_ONLINE, stream=True,
+                    )
+                elif provider == "nvidia":
+                    chunks = await make_nvidia_stream(user_id, target, messages, system_prompt)
+                elif provider == "yandex":
+                    chunks = await make_yandex_ai_stream(user_id, messages, system_prompt, target)
+                else:
+                    chunks = await make_openrouter_stream(user_id, target, messages, system_prompt)
+                async with aclosing(chunks):
+                    async for chunk in chunks:
+                        if chunk:
+                            emitted = True
+                            yield chunk
+                if emitted:
                     return
-                if not got:
-                    logger.warning("NVIDIA stream empty, falling back to OpenRouter")
-                    fb = await make_openrouter_stream(user_id, or_model, messages, system_prompt)
-                    async for chunk in fb:
-                        yield chunk
+            except Exception as error:
+                if emitted:
+                    logger.warning("%s stream interrupted (%s)", provider, type(error).__name__)
+                    return
+                if (provider, target) == routes[-1]:
+                    raise
+                logger.warning("%s stream failed (%s), using fallback", provider, type(error).__name__)
 
-            return _gen()
-        except Exception as e:
-            logger.warning("text_stream: NVIDIA init failed: %s", e)
-    return await make_openrouter_stream(user_id, or_model, messages, system_prompt)
+    return _stream()
 
 
 async def make_nvidia_vlm_describe(

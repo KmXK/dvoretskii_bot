@@ -10,7 +10,7 @@ import logging
 from typing import Sequence
 
 from steward.data.models.tennis import TennisMatch, TennisSession
-from steward.helpers.ai import OpenRouterModel, make_openrouter_query
+from steward.helpers.ai import OpenRouterModel, make_text_query
 from steward.tennis.engine import SIDE_A, SIDE_B, session_wins, sport_meta
 
 __all__ = ["generate_match_commentary", "should_generate_commentary"]
@@ -121,13 +121,13 @@ async def generate_match_commentary(
     )
 
     try:
-        text = await make_openrouter_query(
+        text = await make_text_query(
             user_id=session.initiator_id or session.player_a_id,
             model=OpenRouterModel.FAST,
             messages=[("user", user_msg)],
             system_prompt=_system_prompt(sport if sport is not None else getattr(session, "sport", None)),
             max_tokens=120,
-            timeout_seconds=8.0,
+            provider_timeout=8.0,
         )
     except Exception as e:
         logger.info("tennis commentator failed: %s", e)

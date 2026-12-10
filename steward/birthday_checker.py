@@ -8,10 +8,9 @@ from telegram.ext import ExtBot
 from steward.data.models.birthday import Birthday
 from steward.data.repository import Repository
 from steward.helpers.ai import (
-    GROK_SHORT_AGGRESSIVE,
+    BUTLER_PROMPT,
     Model,
     OpenRouterModel,
-    make_openrouter_query,
     make_text_query,
 )
 
@@ -86,11 +85,11 @@ class BirthdayChecker:
                 name=b.name, age=age_str, description=b.description,
             )
             try:
-                return await make_openrouter_query(
+                return await make_text_query(
                     0,
                     OpenRouterModel.GROK_4_FAST_ONLINE,
                     [("user", prompt)],
-                    timeout_seconds=90.0,
+                    provider_timeout=90.0,
                 )
             except Exception:
                 logger.exception("celebrity greeting via online model failed, falling back")
@@ -98,5 +97,5 @@ class BirthdayChecker:
             0,
             Model.SMART,
             [("user", f"Поздравь с днём рождения {b.name}")],
-            GROK_SHORT_AGGRESSIVE,
+            BUTLER_PROMPT,
         )

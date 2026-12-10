@@ -8,7 +8,7 @@ from pathlib import Path
 from telegram import InputFile
 
 from steward.framework import Feature, FeatureContext, subcommand
-from steward.helpers.ai import TAROT_PROMPT, make_yandex_ai_stream
+from steward.helpers.ai import TAROT_PROMPT, YandexModelTypes, make_text_stream
 from steward.helpers.media import run_ffmpeg
 from steward.helpers.tg_streaming import stream_reply
 
@@ -175,8 +175,8 @@ class TarotFeature(Feature):
                             InputFile(f, filename="tarot_reading.png"),
                         )
                 if ctx.message:
-                    stream = await make_yandex_ai_stream(
-                        ctx.user_id,
+                    stream = await make_text_stream(
+                        ctx.user_id, YandexModelTypes.YANDEXGPT_5_PRO,
                         [("user", prompt_text)],
                         TAROT_PROMPT,
                     )

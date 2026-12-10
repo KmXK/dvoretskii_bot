@@ -37,17 +37,18 @@ _ai_handlers: dict[str, AiCallable] = {}
 _ai_stream_handlers: dict[str, AiStreamCallable] = {}
 _ai_quick_handlers: dict[str, QuickCallable] = {}
 
-# Grok tends to glue a meta-comment / rhetorical filler onto the end of a reply
-# ("а что хотел то", "ну как-то так", …). Inject this into every persona's
-# context so the model ends on substance instead. Applies to all callers of the
-# execute_ai_request* helpers (the /ai butler, Diana, Pasha).
-NO_META_TAIL_HINT = (
-    "Заканчивай ответ строго по существу. Не добавляй в конце никаких приписок, "
-    "подытоживаний и риторических вопросов-затычек вроде «а что хотел то», "
-    "«ну как-то так», «вот так вот», «что ещё хотел узнать» и подобных "
-    "мета-комментариев — последняя фраза должна быть содержательной частью "
-    "самого ответа."
-)
+NO_META_TAIL_HINT = "Закончи ответ, когда ответил на вопрос."
+
+
+def _chat_profiles(repo, chat_id):
+    descriptions = [
+        f"{user.stand_name.strip()}: {user.stand_description.strip()}"
+        for user in repo.users_in_chat(chat_id)
+        if user.stand_name and user.stand_description
+    ]
+    if descriptions:
+        return "Справка об участниках этой беседы (со слов участников):\n" + "\n".join(descriptions)
+    return ""
 
 
 def register_ai_handler(
@@ -123,13 +124,22 @@ async def build_reply_context(context: ChatBotContext, text: str) -> list[tuple[
     return [*reversed(result)]
 
 
+async def _dialogue_messages(context, text, handler_name):
+    messages = await build_reply_context(context, text)
+    if handler_name == "ai":
+        profiles = _chat_profiles(context.repository, context.message.chat.id)
+        if profiles:
+            messages.insert(0, ("user", profiles))
+    return messages
+
+
 async def execute_ai_request(
     context: ChatBotContext,
     text: str,
     ai_call: AiCallable,
     handler_name: str,
 ):
-    messages = await build_reply_context(context, text)
+    messages = await _dialogue_messages(context, text, handler_name)
     language_hint = language_prompt_for(
         context.repository, context.message.from_user.id
     )
@@ -186,14 +196,14 @@ async def execute_ai_request_streaming(
     user_id = context.message.from_user.id
     user_name = context.message.from_user.full_name or context.message.from_user.username
 
-    messages = await build_reply_context(context, text)
+    messages = await _dialogue_messages(context, text, handler_name)
 
     prune_expired(context.repository)
     facts = get_recent_facts(context.repository, user_id)
     if facts:
         memory_block = format_facts_for_prompt(user_id, user_name, facts)
         if memory_block:
-            messages = [("system", memory_block), *messages]
+            messages = [("user", memory_block), *messages]
 
     language_hint = language_prompt_for(context.repository, user_id)
     if language_hint:

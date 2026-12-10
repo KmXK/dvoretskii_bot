@@ -1,0 +1,173 @@
+import json
+from itertools import count
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+from openai import AsyncOpenAI
+
+from steward.bot.bot import Bot
+from steward.data.models.db import Database
+from steward.data.repository import Repository
+from steward.data.split_storage import SplitJsonStorage
+from steward.features.ai_model import AiModelFeature
+from steward.helpers import ai, openai_provider
+from tests.conftest import DEFAULT_USER_ID, invoke
+
+
+@pytest.fixture(autouse=True)
+def isolated_settings(monkeypatch):
+    for name in ("OPENAI_API_KEY", "OPENAI_API_KEYS", "OPENAI_MODEL", "OPENROUTER_KEY", "NVIDIA_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(ai, "_ai_settings", Database())
+    monkeypatch.setattr(openai_provider, "_requests", count())
+    monkeypatch.setattr(openai_provider, "check_limit", lambda *args, **kwargs: True)
+
+
+def mock_responses(monkeypatch, handler):
+    def client(**kwargs):
+        return AsyncOpenAI(**kwargs, http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+
+    monkeypatch.setattr(openai_provider, "AsyncOpenAI", client)
+
+
+def completion(text):
+    return httpx.Response(200, json={
+        "id": "test", "object": "response", "status": "completed",
+        "output": [{"type": "message", "role": "assistant", "status": "completed",
+                    "content": [{"type": "output_text", "text": text, "annotations": []}]}],
+    })
+
+
+async def test_command_persists_provider_and_takes_effect_immediately(monkeypatch, tmp_path):
+    repo = Repository(SplitJsonStorage(tmp_path))
+    await repo.migrate()
+    feature = AiModelFeature()
+    feature.repository = repo
+    await feature.init()
+    gate = Bot([feature], repo, None)
+    assert not gate._validate_admin(feature, DEFAULT_USER_ID)
+    repo.db.admin_ids.add(DEFAULT_USER_ID)
+    assert gate._validate_admin(feature, DEFAULT_USER_ID)
+    reply, _ = await invoke(AiModelFeature, "/aimodel", repo)
+    assert "gpt" in reply and "Ключ OpenAI не задан" in reply
+
+    monkeypatch.setenv("OPENROUTER_KEY", "shared-router-key")
+    router = AsyncMock(return_value="текст")
+    monkeypatch.setattr(ai, "make_openrouter_query", router)
+    for name, target in [("deepseek", ai.OpenRouterModel.DEEPSEEK), ("grok", ai.OpenRouterModel.GROK_4_FAST)]:
+        reply, ok = await invoke(AiModelFeature, f"/aimodel {name}", repo)
+        assert ok and name in reply
+        await ai.make_text_query(1, ai.Model.FAST, [("user", "вопрос")])
+        assert router.await_args.args[1] == target
+        await ai.make_text_query(1, ai.OpenRouterModel.GROK_4_FAST_ONLINE, [("user", "курс доллара")])
+        assert router.await_args.args[1] == target + ":online"
+
+    await invoke(AiModelFeature, "/aimodel unknown", repo)
+    await repo.migrate()
+    await feature.init()
+    assert repo.db.ai_provider == "grok" and ai._text_routes(ai.Model.SMART)[0][1] == ai.OpenRouterModel.GROK_4_FAST
+
+
+async def test_sol_rotates_distinct_keys_and_preserves_web_and_image_input(monkeypatch, caplog):
+    monkeypatch.setenv("OPENAI_API_KEY", "secret-a")
+    monkeypatch.setenv("OPENAI_API_KEYS", " secret-a,secret-b, ,")
+    attempts = []
+
+    def respond(request):
+        key = request.headers["authorization"]
+        attempts.append(key)
+        body = json.loads(request.content)
+        assert request.url == "https://api.openai.com/v1/responses"
+        assert body["model"] == "gpt-6.2-sol"
+        assert body["instructions"] == "Инструкция"
+        assert body["tools"] == [{"type": "web_search"}]
+        assert body["input"][0]["content"][0]["image_url"] == "data:image/png;base64,eA=="
+        if key.endswith("secret-a"):
+            return httpx.Response(401, json={"error": {"message": "invalid secret-a"}})
+        return completion("Ответ")
+
+    mock_responses(monkeypatch, respond)
+    for _ in range(2):
+        result = await ai.make_text_query(7, ai.OpenRouterModel.GROK_4_FAST_ONLINE,
+            [("user", [{"type": "image_url", "image_url": {"url": "data:image/png;base64,eA=="}}])],
+            "Инструкция")
+        assert result == "Ответ"
+    assert attempts == ["Bearer secret-a", "Bearer secret-b", "Bearer secret-b"]
+    assert "secret-a" not in caplog.text
+
+
+@pytest.mark.parametrize("legacy_model, provider", [
+    (ai.Model.SMART, "make_nvidia_query"),
+    (ai.OpenRouterModel.FAST, "make_openrouter_query"),
+    (ai.YandexModelTypes.YANDEXGPT_5_PRO, "make_yandex_ai_query"),
+])
+async def test_all_openai_keys_fail_then_use_original_route(monkeypatch, legacy_model, provider):
+    monkeypatch.setenv("OPENAI_API_KEYS", "one,two")
+    monkeypatch.setenv("NVIDIA_API_KEY", "nv")
+    attempts = []
+
+    def unavailable(request):
+        attempts.append(request.headers["authorization"])
+        return httpx.Response(429, json={"error": {"message": "rate limit"}})
+
+    mock_responses(monkeypatch, unavailable)
+    fallback = AsyncMock(return_value="резерв")
+    monkeypatch.setattr(ai, provider, fallback)
+    assert await ai.make_text_query(1, legacy_model, [("user", "вопрос")]) == "резерв"
+    assert attempts == ["Bearer one", "Bearer two"]
+    fallback.assert_awaited_once()
+
+
+@pytest.mark.parametrize("partial", [False, True])
+async def test_stream_only_retries_before_first_text(monkeypatch, partial):
+    monkeypatch.setenv("OPENAI_API_KEYS", "one,two")
+    attempts = []
+
+    def events(request):
+        attempts.append(request.headers["authorization"])
+        body = ""
+        if partial:
+            event = {"type": "response.output_text.delta", "delta": "начало", "sequence_number": 1}
+            body = "data: " + json.dumps(event) + "\n\n"
+        return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                              text=body + "data: [DONE]\n\n")
+
+    mock_responses(monkeypatch, events)
+
+    async def fallback_chunks():
+        yield "резерв"
+
+    fallback = AsyncMock(return_value=fallback_chunks())
+    monkeypatch.setattr(ai, "make_openrouter_stream", fallback)
+    stream = await ai.make_text_stream(1, ai.Model.SMART, [("user", "вопрос")])
+    chunks = [chunk async for chunk in stream]
+    if partial:
+        assert chunks == ["начало"] and len(attempts) == 1
+        fallback.assert_not_awaited()
+    else:
+        assert chunks == ["резерв"] and len(attempts) == 2
+        fallback.assert_awaited_once()
+
+
+async def test_selected_deepseek_failure_streams_original_online_model(monkeypatch):
+    ai._ai_settings.ai_provider = "deepseek"
+    monkeypatch.setenv("OPENROUTER_KEY", "shared-router-key")
+
+    async def chunks():
+        yield "ответ со ссылками"
+
+    api = AsyncMock(side_effect=[RuntimeError("unavailable"), chunks()])
+    monkeypatch.setattr(ai, "make_openrouter_stream", api)
+    stream = await ai.make_text_stream(7, ai.OpenRouterModel.GROK_4_FAST_ONLINE, [("user", "новости")])
+    assert [part async for part in stream] == ["ответ со ссылками"]
+    assert [call.args[1] for call in api.await_args_list] == [
+        ai.OpenRouterModel.DEEPSEEK + ":online", ai.OpenRouterModel.GROK_4_FAST_ONLINE,
+    ]
+
+
+def test_openai_key_cannot_supply_missing_openrouter_credentials(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-only")
+    monkeypatch.setattr(ai, "openrouter_client", None)
+    with pytest.raises(RuntimeError, match="OPENROUTER_KEY"):
+        ai._ensure_openrouter_client()

@@ -143,8 +143,8 @@ class StandsFeature(Feature):
         self, user_id: int, stand_name: str, description: str
     ) -> None:
         try:
-            from steward.helpers.ai import YandexModelTypes, make_yandex_ai_query
-            response = await make_yandex_ai_query(
+            from steward.helpers.ai import YandexModelTypes, make_text_query
+            response = await make_text_query(
                 user_id=f"stands_aliases_{user_id}",
                 messages=[("user", f"Имя: {stand_name}\nОписание: {description}")],
                 system_prompt=(

@@ -5,7 +5,7 @@ import pytest
 from telegram import ForceReply
 
 from steward.data.models.user import User
-from steward.features import ai
+from steward.helpers.ai_context import _chat_profiles
 from steward.features.stands import StandsFeature
 from steward.session.session_registry import (
     session_last_activity,
@@ -80,7 +80,7 @@ class TestStandsView:
         assert ok
         assert "StarPlatinum" in reply
 
-    def test_ai_context_uses_only_stands_of_current_chat_members(self, monkeypatch):
+    def test_ai_context_uses_only_stands_of_current_chat_members(self):
         repo = make_repository()
         repo.db.users = [
             User(
@@ -96,9 +96,7 @@ class TestStandsView:
                 stand_description="shared user",
             ),
         ]
-        monkeypatch.setitem(ai._REPO_HOLDER, "repo", repo)
-
-        block = ai._build_users_descriptions_block(-1002)
+        block = _chat_profiles(repo, -1002)
 
         assert "CrazyDiamond" in block
         assert "StarPlatinum" not in block

@@ -33,6 +33,7 @@ MONITORS = (
 COMMANDS = (
     Entry("settings.SettingsFeature", "settings", always_on=True, http="steward.features.settings.http", web=("pages/SettingsPage.jsx",)),
     Entry("admin.AdminFeature", "admin", always_on=True),
+    Entry("ai_model.AiModelFeature", "aimodel", always_on=True),
     Entry("lang.LangFeature", "lang", "chat_meta", 13),
     Entry("army.ArmyFeature", "army", "trackers", 2, http="steward.features.army.http", web=("pages/ArmyPage.jsx",)),
     Entry("ava_watch.AvaWatchFeature", "avawatch", "trackers", 1),

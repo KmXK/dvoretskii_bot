@@ -1,14 +1,11 @@
 import logging
 import random
-import traceback
 
 from steward.framework import Feature, FeatureContext, on_init, subcommand
 from steward.helpers.ai import (
-    GROK_SHORT_AGGRESSIVE,
+    BUTLER_PROMPT,
     Model,
     OpenRouterModel,
-    make_openrouter_query,
-    make_openrouter_stream,
     make_text_query,
     make_text_stream,
 )
@@ -21,92 +18,43 @@ from steward.helpers.thinking import ensure_cached as ensure_thinking_phrases, t
 logger = logging.getLogger(__name__)
 
 
-_REPO_HOLDER = {"repo": None}
+_ONLINE_PHRASES = ("Ищу источники…", "Проверяю свежие данные…", "Сверяю сведения…")
 
 
-_ONLINE_PHRASES = (
-    "Лезу в инет",
-    "Пошёл гуглить",
-    "Открываю Хром",
-    "Ищу свежие пруфы",
-    "Зову тётю Гугл",
-    "Шарюсь по новостям",
-    "Сверяюсь с реальностью",
-    "Достаю из ВВВ",
+_ONLINE_PROMPT = BUTLER_PROMPT + (
+    "\n\nСверь меняющиеся сведения по источникам. Для дат и цен укажи, на какой момент "
+    "они актуальны. Оформи ссылку на использованный источник прямо в тексте: [фраза](URL). "
+    "Если поиск не подтвердил нужную деталь, скажи об этом."
 )
 
-
-def _build_users_descriptions_block(chat_id: int | None = None) -> str:
-    repo = _REPO_HOLDER["repo"]
-    if repo is None:
-        return "- Пока нет описаний."
-    descriptions = []
-    for user in repo.db.users:
-        if user.is_bot:
-            continue
-        if chat_id is not None and chat_id not in (user.chat_ids or []):
-            continue
-        if user.stand_name and user.stand_description:
-            descriptions.append(
-                f"- {user.stand_name.strip()}: {user.stand_description.strip()}"
-            )
-    if not descriptions:
-        return "- Пока нет описаний."
-    return "\n".join(descriptions)
+_ROUTER_PROMPT = """Определи, нужен ли веб-поиск, чтобы ответить на сообщение.
+Классифицируй последнюю реплику. Для уточнений вроде «а завтра?» учитывай предыдущую тему.
+YES — нужны свежие или проверяемые внешние сведения, либо человек прямо попросил поискать.
+NO — можно ответить по самому сообщению, переписке или устойчивым знаниям.
+Например, «курс евро сегодня» — YES, «переведи “сегодня”» — NO.
+Верни только YES или NO."""
 
 
-def _build_system_prompt(chat_id: int | None = None) -> str:
-    users = _build_users_descriptions_block(chat_id)
-    return GROK_SHORT_AGGRESSIVE.replace("{{USERS_DESCRIPTIONS}}", users)
-
-
-_ONLINE_STYLE_SUFFIX = """\
-Когда ссылаешься на источник из веб-поиска — оборачивай в Markdown-ссылку САМУ фразу из текста, к которой относится источник: [часть фразы](url). НЕ используй сноски, цифры в скобках, [[1]], [1], (1) и не приклеивай ссылки в конце предложения отдельно. Ссылка должна быть органичной частью предложения, без отдельных пометок «источник» или подобного. Если на одну фразу несколько источников — выбери самый релевантный, остальные не показывай."""
-
-
-def _build_online_system_prompt(chat_id: int | None = None) -> str:
-    return _build_system_prompt(chat_id) + "\n\n" + _ONLINE_STYLE_SUFFIX
-
-
-_ROUTER_PROMPT = """Решаешь, нужен ли веб-поиск чтобы ответить на запрос.
-
-Запрос: {query}
-
-Нужен веб (YES):
-- свежие новости, события, происшествия
-- актуальные цены, курсы, котировки, расписания, погода
-- проверка фактов, которые могут устаревать
-- слова "сегодня", "сейчас", "недавно", "последний", "новый"
-- что-то про конкретных людей/компании в настоящем времени (что делают, где, что нового)
-
-НЕ нужен веб (NO):
-- общие знания, история, факты из учебников
-- объяснения, определения
-- математика, код, логика
-- юмор, болтовня, шутки
-- творчество, написание текста
-- мнения, советы
-
-Ответь ровно одним словом: YES или NO. Без объяснений."""
-
-
-async def _needs_web(text: str) -> bool:
+async def _needs_web(text: str, previous: str = "") -> bool:
     snippet = (text or "").strip()
     if not snippet:
         return False
+    messages = [("user", snippet[:1000])]
+    if previous:
+        messages.insert(0, ("user", "Предыдущая реплика для контекста:\n" + previous[:1000]))
     try:
-        result = await make_openrouter_query(
+        result = await make_text_query(
             0,
             OpenRouterModel.FAST,
-            [("user", _ROUTER_PROMPT.format(query=snippet[:1000]))],
-            "",
-            max_tokens=4,
-            timeout_seconds=8.0,
+            messages,
+            _ROUTER_PROMPT,
+            max_tokens=128,
+            provider_timeout=8.0,
         )
     except Exception as e:
         logger.warning("ai router classifier failed, defaulting to offline: %s", e)
         return False
-    return "yes" in (result or "").strip().lower()[:8]
+    return (result or "").strip().upper().split()[:1] == ["YES"]
 
 
 def _last_user_text(msgs: list[tuple[str, str]]) -> str:
@@ -134,39 +82,38 @@ async def _online_aware_placeholder(text: str, needs_web: bool) -> str | None:
     return await try_contextual_placeholder(text, _quick_call)
 
 
-async def _online_stream(uid, msgs, chat_id: int | None = None):
-    return await make_openrouter_stream(
+async def _online_stream(uid, msgs):
+    return await make_text_stream(
         uid,
         OpenRouterModel.GROK_4_FAST_ONLINE,
         msgs,
-        _build_online_system_prompt(chat_id),
+        _ONLINE_PROMPT,
     )
 
 
-async def _offline_stream(uid, msgs, chat_id: int | None = None):
-    return await make_text_stream(uid, Model.SMART, msgs, _build_system_prompt(chat_id))
+async def _offline_stream(uid, msgs):
+    return await make_text_stream(uid, Model.SMART, msgs, BUTLER_PROMPT)
+
+
+async def _dialogue_needs_web(msgs):
+    previous = msgs[-2][1] if len(msgs) >= 2 and msgs[-2][0] == "assistant" else ""
+    return await _needs_web(_last_user_text(msgs), previous)
 
 
 async def _ai_call(uid, msgs):
-    user_text = _last_user_text(msgs)
-    if user_text and await _needs_web(user_text):
+    if await _dialogue_needs_web(msgs):
         logger.info("ai router: routed to :online (non-stream)")
-        return await make_openrouter_query(
+        return await make_text_query(
             uid,
             OpenRouterModel.GROK_4_FAST_ONLINE,
             msgs,
-            _build_online_system_prompt(),
+            _ONLINE_PROMPT,
         )
-    return await make_text_query(uid, Model.SMART, msgs, _build_system_prompt())
+    return await make_text_query(uid, Model.SMART, msgs, BUTLER_PROMPT)
 
 
 async def _ai_stream(uid, msgs):
-    user_text = _last_user_text(msgs)
-    if user_text and await _needs_web(user_text):
-        logger.info(
-            "ai router: routed to :online (stream) — caller stack:\n%s",
-            "".join(traceback.format_stack()[-6:-1]),
-        )
+    if await _dialogue_needs_web(msgs):
         return await _online_stream(uid, msgs)
     return await _offline_stream(uid, msgs)
 
@@ -179,14 +126,13 @@ async def _ask_streaming(ctx: FeatureContext, full_text: str):
     """Shared streaming entry for /ai. Classifies online/offline once, then
     feeds the right stream call and a matching placeholder phrase."""
     user_query = _strip_command_prefix(full_text)
-    needs_web = bool(user_query) and await _needs_web(user_query)
+    replied_to = ctx.message.reply_to_message if ctx.message else None
+    previous = (replied_to.text or replied_to.caption or "") if replied_to else ""
+    needs_web = await _needs_web(user_query, previous)
     if needs_web:
         logger.info("ai router: routed to :online (stream/pre)")
 
-    base_stream_call = _online_stream if needs_web else _offline_stream
-
-    async def stream_call(uid, msgs):
-        return await base_stream_call(uid, msgs, ctx.chat_id)
+    stream_call = _online_stream if needs_web else _offline_stream
 
     await execute_ai_request_streaming(
         ctx,
@@ -203,8 +149,7 @@ class AIFeature(Feature):
     description = "Поговорить с ИИ"
 
     @on_init
-    async def _set_repo(self):
-        _REPO_HOLDER["repo"] = self.repository
+    async def _register(self):
         register_ai_handler("ai", _ai_call, _ai_stream, quick_call=_quick_call)
         await ensure_thinking_phrases(
             lambda prompt: make_text_query(0, Model.SMART, [("user", prompt)], "")

@@ -213,7 +213,7 @@ async def test_ai_suggestion_requires_author_confirmation(monkeypatch):
     router.repository = ctx.repository
     monkeypatch.setattr(router, "_handler_visible", lambda *args: True)
     model = AsyncMock(return_value='{"schedule":"30m","text":"про <книгу>"}')
-    monkeypatch.setattr("steward.helpers.reminder_ai.make_openrouter_query", model)
+    monkeypatch.setattr("steward.helpers.reminder_ai.make_text_query", model)
     sent = ctx.message.reply_text.return_value
     sent.message_id = 42
     assert await router.chat(ctx)
@@ -243,7 +243,7 @@ async def test_ai_failure_and_invalid_suggestion(response, monkeypatch):
     router = AiRouterHandler([feature])
     monkeypatch.setattr(router, "_handler_visible", lambda *args: True)
     model = AsyncMock(side_effect=response) if isinstance(response, Exception) else AsyncMock(return_value=response)
-    monkeypatch.setattr("steward.helpers.reminder_ai.make_openrouter_query", model)
+    monkeypatch.setattr("steward.helpers.reminder_ai.make_text_query", model)
     assert await router.chat(ctx)
     assert not ctx.repository.db.delayed_actions
     assert all(d.mode == "question" for d in feature.drafts.values())

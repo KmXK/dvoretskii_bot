@@ -16,7 +16,7 @@ from typing import Any, TYPE_CHECKING
 
 from steward.data.models.bill_v2 import UNKNOWN_PERSON_ID
 from steward.framework import Keyboard
-from steward.helpers.ai import OpenRouterModel, get_prompt, make_openrouter_query
+from steward.helpers.ai import OpenRouterModel, get_prompt, make_text_query
 from steward.helpers.bills_money import minor_from_float
 from steward.helpers.bills_person_match import match_name
 from steward.session.context import CallbackStepContext, ChatStepContext
@@ -545,13 +545,13 @@ class _BillCollectStep(Step):
         prompt_input = f"{directory_block}\n\n---\n\n{context_text}"
 
         try:
-            ai_response = await make_openrouter_query(
+            ai_response = await make_text_query(
                 user_id=f"bills_ocr_{st.caller_tid}",
                 model=OpenRouterModel.GEMINI_25_FLASH,
                 messages=[("user", prompt_input)],
                 system_prompt=_bill_ocr_prompt(),
                 max_tokens=4096,
-                timeout_seconds=60.0,
+                provider_timeout=60.0,
             )
         except TimeoutError:
             logger.warning("AI OCR timed out for user %s", st.caller_tid)
@@ -766,13 +766,13 @@ class _BillCollectStep(Step):
 
         await self._send(context, "⏳ Применяю исправление...")
         try:
-            ai_response = await make_openrouter_query(
+            ai_response = await make_text_query(
                 user_id=f"bills_correct_{st.caller_tid}",
                 model=OpenRouterModel.GEMINI_25_FLASH,
                 messages=[("user", prompt_input)],
                 system_prompt=_bill_correct_prompt(),
                 max_tokens=4096,
-                timeout_seconds=60.0,
+                provider_timeout=60.0,
             )
         except TimeoutError:
             logger.warning("AI correction timed out for user %s", st.caller_tid)

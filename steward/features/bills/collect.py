@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
-from steward.helpers.ai import OpenRouterModel, get_prompt, make_openrouter_query
+from steward.helpers.ai import OpenRouterModel, get_prompt, make_text_query
 from steward.helpers.bills_person_match import match_name
 
 from . import parse
@@ -198,13 +198,13 @@ async def run_collect(
         current_block=current_block, correction_text=correction_text,
     )
     try:
-        ai_response = await make_openrouter_query(
+        ai_response = await make_text_query(
             user_id=f"bills_collect_{caller_tid}",
             model=OpenRouterModel.GEMINI_25_FLASH,
             messages=[("user", prompt_input)],
             system_prompt=_bill_collect_prompt(),
             max_tokens=4096,
-            timeout_seconds=60.0,
+            provider_timeout=60.0,
         )
     except TimeoutError:
         logger.warning("bills collect AI timed out for user %s", caller_tid)

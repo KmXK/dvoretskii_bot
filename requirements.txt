@@ -19,7 +19,7 @@ PySocks
 aiohttp_socks
 telethon
 async-lru
-openai
+openai>=1.99
 pydantic-monty==1.7.0
 matplotlib>=3.9,<4
 elevenlabs
