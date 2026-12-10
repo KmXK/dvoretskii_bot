@@ -4,6 +4,7 @@ from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from bs4 import BeautifulSoup
 from telegram.error import BadRequest
 
 from steward.bot.bot import Bot
@@ -29,6 +30,7 @@ def reset_agent_limit(monkeypatch):
 def stats_context(admin=True, chat_id=CHAT_ID):
     ctx = make_text_context("Дворецкий, сколько уникальных пользователей пользовались ботом?", chat_id=chat_id)
     ctx.message.reply_text.return_value = AsyncMock()
+    ctx.bot.do_api_request = AsyncMock()
     ctx.bot.username = "testbot"
     ctx.bot.send_message = AsyncMock()
     ctx.metrics.query = AsyncMock(return_value=[MetricSample({}, 7)])
@@ -95,9 +97,15 @@ async def test_player_question_reaches_agent_in_every_chat(monkeypatch, chat_id,
     await bot._dispatch_action(ctx, "chat", None)
 
     assert plan.await_args_list[0].args[2][0] == ("user", BELARUS_QUESTION)
-    report = rendered_reply(ctx.message.reply_text.return_value.edit_text)
-    assert report.startswith("Статистика Дворецкого\n\nИгроки сегодня")
-    assert "количество — 1\nигроки — Лев" in report
+    sent = ctx.bot.do_api_request.await_args
+    assert sent.args == ("sendRichMessage",)
+    params = sent.kwargs["api_kwargs"]
+    assert params["chat_id"] == chat_id and params["reply_parameters"]["message_id"] == ctx.message.message_id
+    if chat_type == "supergroup":
+        assert params["message_thread_id"] == 42
+    html = BeautifulSoup(params["rich_message"]["html"], "html.parser")
+    assert html.h2.string == "Игроки сегодня"
+    assert [cell.text for cell in html.select("tr > *")] == ["количество", "игроки", "1", "Лев"]
     classify.assert_not_awaited()
 
 
@@ -304,7 +312,7 @@ async def test_private_question_compares_observed_counts(monkeypatch):
         '{"tool":"report","compare":true}',
     )
     assert await router(monkeypatch, ctx).chat(ctx)
-    assert "+2 (+50,0%)" in rendered_reply(ctx.message.reply_text.return_value.edit_text)
+    assert "+2 (+50,0%)" in ctx.bot.do_api_request.await_args.kwargs["api_kwargs"]["rich_message"]["html"]
     assert "— 4" in query.await_args.args[2][-1][1]
     ctx.bot.send_message.assert_not_awaited()
 
@@ -363,7 +371,8 @@ async def test_generated_python_runs_in_agent_and_returns_actual_result(monkeypa
     )
     ctx.message.text = "/agent какая доля скачиваний приходится на этот чат?"
     assert await AdminStatsFeature().chat(ctx)
-    assert rendered_reply(ctx.message.reply_text.return_value.edit_text).endswith("Доля чата, % — 20")
+    html = ctx.bot.do_api_request.await_args.kwargs["api_kwargs"]["rich_message"]["html"]
+    assert "Доля чата, % — <b>20</b>" in html
     assert "20.0" in query.await_args.args[2][-1][1]
 
 

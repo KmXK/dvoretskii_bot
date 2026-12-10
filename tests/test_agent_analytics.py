@@ -4,6 +4,8 @@ from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from bs4 import BeautifulSoup
+from telegram.error import BadRequest
 from PIL import Image
 
 from steward.data.models.user import User
@@ -24,6 +26,7 @@ NOW = datetime(2026, 12, 8, 15, 30, tzinfo=_ZONE)
 
 def setup():
     ctx = make_text_context("/agent Построй диаграмму участников")
+    ctx.bot.do_api_request = AsyncMock()
     ctx.message.reply_text.return_value = AsyncMock()
     ctx.repository.db.admin_ids.add(DEFAULT_USER_ID)
     ctx.repository.db.users = [
@@ -138,6 +141,12 @@ def test_activity_report_formats_counts_and_escapes_literals():
         result.title, result.context, "", "Сообщения — 123\u202f671", "Ответы: <Беларусь> & игры — 9",
     ]
 
+    native = BeautifulSoup(result.rich_table(collapsible=False), "html.parser")
+    assert native.table.has_attr("striped") and native.table.has_attr("compact")
+    assert [cell.text for cell in native.select("th")] == result.columns
+    assert [cell.text for cell in native.select('td[align="right"]')] == ["123\u202f671", "9"]
+    assert native.select("tr")[-1].td.text == "Ответы: <Беларусь> & игры"
+
 
 def test_table_preserves_fields_and_truncates_at_complete_rows():
     row = {"user_id": 123456, "доля, %": 12.375, "<имя>": "🃏" * 100, "очки": None}
@@ -147,6 +156,11 @@ def test_table_preserves_fields_and_truncates_at_complete_rows():
     shown = text.count("очки — нет данных")
     assert 0 < shown < 100 and text.endswith(f"Показано строк: {shown} из 100")
     assert len(text.encode("utf-16-le")) // 2 < 4096
+
+    native = BeautifulSoup(result.rich_table(collapsible=False), "html.parser")
+    assert len(native.table.select("tr")) == 9
+    assert native.details.summary.text == "Ещё строк: 92"
+    assert len(native.details.select("td")) == 92 * len(row)
 
 
 def test_bins_cover_partial_weeks_and_months():
@@ -190,19 +204,29 @@ async def test_chart_entry_delivery_followup_and_auth(monkeypatch):
     monkeypatch.setattr("steward.features.admin_stats.check_limit", lambda *args: True)
     assert await AdminStatsFeature().chat(ctx)
     ctx.message.reply_text.return_value.delete.assert_awaited_once()
-    attachment = ctx.message.reply_photo.await_args.kwargs
-    assert "Двойной баланс" in attachment["caption"] and "200" in attachment["caption"]
-    assert attachment["photo"].startswith(b"\x89PNG")
+    params = ctx.bot.do_api_request.await_args.kwargs["api_kwargs"]
+    rich = params["rich_message"]
+    html = BeautifulSoup(rich["html"], "html.parser")
+    assert html.h2.string == "Двойной баланс" and html.details.table.find(string="200")
+    assert html.img["src"] == "tg://photo?id=" + rich["media"][0]["id"]
+    key = rich["media"][0]["media"]["media"].removeprefix("attach://")
+    assert params[key].input_file_content.startswith(b"\x89PNG")
     ctx.bot.id = 12
-    caption = visible_text(attachment["caption"], attachment["parse_mode"])
-    ctx.message.reply_to_message = MagicMock(text=None, caption=caption)
+    ctx.message.reply_to_message = MagicMock(text=None, caption=None)
+    ctx.message.reply_to_message.to_dict.return_value = {"rich_message": {"blocks": [
+        {"type": "paragraph", "text": "Статистика Дворецкого"},
+        {"type": "heading", "text": "Двойной баланс"},
+        {"type": "details", "blocks": [{"type": "table", "cells": [
+            [{"text": "Нина"}, {"text": {"type": "bold", "text": "200"}}],
+        ]}]},
+    ]}}
     ctx.message.reply_to_message.from_user.id = 12
     ctx.message.text = "А теперь линиями?"
-    assert "Двойной баланс" in agent_question(ctx.message, ctx.bot)
+    assert "Двойной баланс\nНина · 200" in agent_question(ctx.message, ctx.bot)
     ctx.repository.db.admin_ids.clear()
     assert await AdminStatsFeature().chat(ctx)
     assert llm.await_count == 3
-    ctx.message.reply_photo.assert_awaited_once()
+    ctx.bot.do_api_request.assert_awaited_once()
 
 
 async def test_transform_rejects_nested_results_and_variable_schema():
@@ -249,12 +273,11 @@ async def test_named_results_join_across_independent_windows(monkeypatch):
     )
     monkeypatch.setattr("steward.features.admin_stats.check_limit", lambda *args: True)
     assert await AdminStatsFeature().chat(ctx)
-    assert "Лев" in ctx.message.reply_text.return_value.edit_text.await_args.args[0]
+    assert "Лев" in ctx.bot.do_api_request.await_args.kwargs["api_kwargs"]["rich_message"]["html"]
     assert ctx.metrics.query.await_count == 2
 
 
 async def test_chart_rejected_by_telegram_still_delivers_report_in_chat(monkeypatch):
-    from telegram.error import BadRequest
 
     ctx = setup()
     prepared = ChartReport("Участники\nТестовые данные\nлюди\n3", b"test")
@@ -282,3 +305,16 @@ async def test_long_chart_caption_and_full_message_are_valid_html(monkeypatch):
     edit = ctx.message.reply_text.return_value.edit_text.await_args
     text = visible_text(edit.args[0], edit.kwargs["parse_mode"])
     assert text.startswith(caption) and text.endswith(" — 19")
+
+
+async def test_native_table_rejected_falls_back_to_formatted_report(monkeypatch):
+    ctx = setup()
+    ctx.bot.do_api_request.side_effect = BadRequest("unsupported")
+    plan = [{"tool": "query", "tables": ["users"], "title": "Участники",
+             "sql": "SELECT first_name FROM users"}, {"tool": "report"}]
+    monkeypatch.setattr(admin_agent, "make_text_query", AsyncMock(side_effect=[json.dumps(p) for p in plan]))
+    monkeypatch.setattr("steward.features.admin_stats.check_limit", lambda *args: True)
+    assert await AdminStatsFeature().chat(ctx)
+    edit = ctx.message.reply_text.return_value.edit_text.await_args
+    assert "Нина" in visible_text(edit.args[0], edit.kwargs["parse_mode"])
+    ctx.message.reply_text.return_value.delete.assert_not_awaited()

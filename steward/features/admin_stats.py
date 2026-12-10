@@ -3,7 +3,8 @@ import logging
 import re
 
 from pyrate_limiter import BucketFullException
-from telegram.error import TelegramError
+from telegram import InputFile
+from telegram.error import BadRequest, EndPointNotFound, TelegramError
 
 from steward.framework import Feature, FeatureContext, on_message
 from steward.framework import text as tg
@@ -11,7 +12,7 @@ from steward.helpers.admin_agent import ADMIN_REQUIRED
 from steward.helpers.analytics_chart import ChartReport
 from steward.helpers.analytics_tables import visible_report_text
 from steward.helpers.limiter import Duration, check_limit
-from steward.helpers.stats_agent import answer_stats_question
+from steward.helpers.stats_agent import TableReport, answer_stats_question
 from steward.helpers.tg_streaming import send_thinking_placeholder, typing_status
 
 logger = logging.getLogger(__name__)
@@ -38,6 +39,29 @@ _RECORDED_ACTION = re.compile(
 
 def _report_message(body: str) -> tg.Html:
     return tg.join(tg.bold(_REPORT), body, sep="\n\n")
+
+
+async def _send_table(ctx: FeatureContext, report: TableReport) -> bool:
+    message = ctx.message
+    rich = {"html": f"<p>{_REPORT}</p>{report.html}"}
+    params = {
+        "chat_id": ctx.chat_id,
+        "rich_message": rich,
+        "reply_parameters": {"message_id": message.message_id, "allow_sending_without_reply": True},
+        "message_thread_id": message.message_thread_id if message.is_topic_message else None,
+        "business_connection_id": message.business_connection_id,
+        "direct_messages_topic_id": message.direct_messages_topic.topic_id if message.direct_messages_topic else None,
+    }
+    if isinstance(report.fallback, ChartReport):
+        chart = InputFile(report.fallback.png, filename="statistics.png", attach=True)
+        rich["media"] = [{"id": "chart", "media": {"type": "photo", "media": chart.attach_uri}}]
+        params[chart.attach_name] = chart
+    try:
+        await ctx.bot.do_api_request("sendRichMessage", api_kwargs=params)
+    except (BadRequest, EndPointNotFound):
+        logger.info("Rich statistics report rejected, using standard message", exc_info=True)
+        return False
+    return True
 
 
 async def _send_chart(ctx: FeatureContext, report: ChartReport) -> str | None:
@@ -79,6 +103,10 @@ async def deliver_stats(ctx: FeatureContext, question: str) -> bool:
         except Exception:
             logger.exception("Admin statistics failed")
             report = "Не удалось подготовить отчёт. Попробуй позже."
+        if isinstance(report, TableReport) and ctx.repository.is_admin(ctx.user_id):
+            if await _send_table(ctx, report):
+                return True
+            report = report.fallback
         if not ctx.repository.is_admin(ctx.user_id):
             text = "Доступ к статистике отозван."
         elif isinstance(report, ChartReport):
@@ -113,16 +141,39 @@ async def deliver_stats(ctx: FeatureContext, question: str) -> bool:
     return True
 
 
+def _rich_text(value) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return "".join(_rich_text(item) for item in value)
+    if isinstance(value, dict):
+        return _rich_text(value.get("text"))
+    return ""
+
+
+def _report_lines(blocks):
+    for block in blocks:
+        if block["type"] == "table":
+            for row in block["cells"]:
+                yield " · ".join(_rich_text(cell.get("text")) for cell in row)
+        elif block["type"] == "details":
+            yield from _report_lines(block["blocks"])
+        elif block.get("text"):
+            yield _rich_text(block["text"])
+
+
 def agent_question(msg, bot) -> str | None:
     if not msg or not msg.text:
         return None
     previous = msg.reply_to_message
-    quoted = (previous.text or previous.caption) if previous else None
-    if (
-        previous and previous.from_user and previous.from_user.id == bot.id
-        and isinstance(quoted, str) and quoted.startswith(_REPORT + "\n")
-    ):
-        return f"Предыдущий отчёт: {quoted}\nВопрос: {msg.text}"
+    if previous and previous.from_user and previous.from_user.id == bot.id:
+        quoted = previous.text or previous.caption
+        if not quoted:
+            blocks = (previous.to_dict().get("rich_message") or {}).get("blocks", [])
+            if blocks and _rich_text(blocks[0].get("text")) == _REPORT:
+                quoted = "\n".join(_report_lines(blocks))[:6000]
+        if isinstance(quoted, str) and quoted.startswith(_REPORT + "\n"):
+            return f"Предыдущий отчёт: {quoted}\nВопрос: {msg.text}"
     parts = msg.text.split(maxsplit=1)
     if not parts:
         return None
