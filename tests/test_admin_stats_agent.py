@@ -7,10 +7,11 @@ import pytest
 from telegram.error import BadRequest
 
 from steward.bot.bot import Bot
+from steward.data.models.belarus import BelarusAttempt, BelarusDay, BelarusGuess, BelarusLocation
 from steward.data.models.chat import Chat
 from steward.data.models.user import User
 from steward.features._special.ai_router import AiRouterHandler
-from steward.features.admin_stats import AdminStatsFeature
+from steward.features.admin_stats import AdminStatsFeature, agent_question
 from steward.helpers.analytics_python import calculate
 from steward.framework.types import from_chat_context
 from steward.helpers import admin_agent, ai
@@ -51,6 +52,81 @@ def router(monkeypatch, ctx):
 
 MEASURE = '{"tool":"measure","queries":[{"metric":"unique_users"}]}'
 REPORT = '{"tool":"report"}'
+
+
+BELARUS_QUESTION = 'сколько людей за сегодня сыграли в игру "Беларусь дня" и кто это был'
+
+
+@pytest.mark.parametrize(("chat_id", "chat_type"), [
+    (DEFAULT_USER_ID, "private"), (-42, "group"), (CHAT_ID, "supergroup"),
+])
+async def test_player_question_reaches_agent_in_every_chat(monkeypatch, chat_id, chat_type):
+    ctx = stats_context(chat_id=chat_id)
+    ctx.message.text = "дворецкий " + BELARUS_QUESTION
+    ctx.message.chat.type = chat_type
+    ctx.update.effective_chat = ctx.message.chat
+    if chat_type == "supergroup":
+        ctx.message.is_topic_message = True
+        ctx.message.message_thread_id = 42
+    ctx.repository.chat_settings_for(chat_id).enabled_capabilities.clear()
+    today = datetime.now(_ZONE).date().isoformat()
+    ctx.repository.db.users = [User(101, first_name="Лев")]
+    ctx.repository.db.belarus_days[today] = BelarusDay(
+        [BelarusLocation(53, 27, "Минск", "Минская", "")],
+        {"101": BelarusAttempt([BelarusGuess(53, 27, 0, 100)])},
+    )
+    plan = model(monkeypatch, json.dumps({
+        "tool": "query", "tables": ["belarus_daily_guesses", "users"],
+        "title": "Игроки сегодня",
+        "sql": ("SELECT COUNT(DISTINCT user_id) AS количество, GROUP_CONCAT(DISTINCT first_name) AS игроки "
+                f"FROM belarus_daily_guesses JOIN users ON users.id = user_id WHERE day = '{today}'"),
+    }), REPORT)
+    classify = AsyncMock(return_value="AI_ANSWER")
+    monkeypatch.setattr("steward.features._special.ai_router.make_text_query", classify)
+    monkeypatch.setattr("steward.features.routing.has_active_session_in_chat", lambda _: chat_id < 0)
+
+    bot = Bot([AdminStatsFeature(), AiRouterHandler([])], ctx.repository, MagicMock())
+    await bot._dispatch_action(ctx, "chat", None)
+
+    assert plan.await_args_list[0].args[2][0] == ("user", BELARUS_QUESTION)
+    report = get_reply_text(ctx.message.reply_text.return_value.edit_text)
+    assert report.startswith("Статистика Дворецкого\nИгроки сегодня")
+    assert "1 · Лев" in report
+    classify.assert_not_awaited()
+
+
+@pytest.mark.parametrize("question", [
+    "покажи список игроков Беларуси дня за вчера",
+    "построй график активности в игре бота за неделю",
+    "скажи, кто вчера пользовался этой функцией нашего бота?",
+])
+def test_addressed_activity_requests_go_directly_to_agent(question):
+    ctx = stats_context()
+    ctx.message.text = "@testbot, " + question
+    assert agent_question(ctx.message, ctx.bot) == question
+
+
+@pytest.mark.parametrize("text", [
+    "Дворецкий, открой игру Беларусь дня",
+    "Дворецкий, сколько игроков нужно для дуэли в игре Беларусь дня?",
+    "Дворецкий, сколько людей вчера сыграли в Minecraft?",
+    "Дворецкий, напомни проверить, кто играл в Беларусь дня",
+    BELARUS_QUESTION,
+])
+def test_other_group_messages_keep_their_normal_route(text):
+    ctx = stats_context()
+    ctx.message.text = text
+    assert agent_question(ctx.message, ctx.bot) is None
+
+
+async def test_player_list_requires_bot_admin_in_group(monkeypatch):
+    ctx = stats_context(admin=False)
+    ctx.repository.chat_settings_for(CHAT_ID).chat_admins.add(DEFAULT_USER_ID)
+    ctx.message.text = "@testbot, " + BELARUS_QUESTION
+    query = model(monkeypatch)
+    assert await AdminStatsFeature().chat(ctx)
+    assert "администраторам бота" in get_reply_text(ctx.message.reply_text)
+    query.assert_not_awaited()
 
 
 async def test_question_from_group_replies_to_source_message(monkeypatch):

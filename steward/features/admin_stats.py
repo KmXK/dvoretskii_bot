@@ -16,6 +16,23 @@ logger = logging.getLogger(__name__)
 _REPORT = "Статистика Дворецкого\n"
 _USAGE = "Напиши вопрос, например «Сколько уникальных пользователей пользовались ботом за неделю?»"
 
+# These questions concern recorded activity even when the game's launch
+# command is absent from the current chat's command list.
+_ACTIVITY_SOURCE = re.compile(
+    r"\b(?:беларус[ьи]\s+дня|угадай\s+беларусь|belarus|"
+    r"(?:игр[аеуы]|функци(?:я|ю|и|ей))\s+(?:(?:этого|нашего)\s+)?бота|"
+    r"(?:этим|нашим)\s+ботом)\b", re.I,
+)
+_ACTIVITY_REPORT = re.compile(
+    r"(?:(?:покажи|составь|построй)\s+)?(?:список\s+(?:игроков|участников|пользователей)|"
+    r"(?:график|диаграмму|статистику)\s+(?:активности|участия|посещений|игроков))\b", re.I,
+)
+_PLAYER_QUESTION = re.compile(r"(?:(?:покажи|скажи)[,\s]+)?(?:кто|сколько)\b", re.I)
+_RECORDED_ACTION = re.compile(
+    r"\b(?:играл|сыграл|поиграл|участвовал|открывал|запускал|(?:вос)?пользовал)"
+    r"[аио]?(?:сь|ся)?\b", re.I,
+)
+
 
 async def _send_chart(ctx: FeatureContext, report: ChartReport) -> str | None:
     text = _REPORT + report.text
@@ -113,6 +130,12 @@ def agent_question(msg, bot) -> str | None:
     if re.match(r"агент\b", question, re.I) or re.match(
         r"сколько\s+(?:уникальных\s+)?(?:пользователей|людей|человек)\s+"
         r"(?:пользовались|пользуется|пользуются|пользовалось)\s+ботом\b", question, re.I,
+    ):
+        return question
+    if (
+        _ACTIVITY_SOURCE.search(question)
+        and (_ACTIVITY_REPORT.match(question)
+             or (_PLAYER_QUESTION.match(question) and _RECORDED_ACTION.search(question)))
     ):
         return question
     return None
