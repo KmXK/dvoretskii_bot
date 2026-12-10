@@ -22,6 +22,9 @@ METRIC_META = {
     "casino_monkeys_bet_total": ("Обезьянки: ставки", "🐵"),
     "casino_monkeys_won_total": ("Обезьянки: выигрыши", "🐵"),
     "casino_bonus_total": ("Казино: бонусы", "🎁"),
+    "tennis_points_total": ("Настольный теннис: очки +1", "🏓"),
+    "tennis_point_interval_seconds_count": ("Настольный теннис: замеры между очками", "🏓"),
+    "tennis_point_interval_seconds_sum": ("Настольный теннис: время между очками, с", "🏓"),
     "bot_handler_calls_total": ("Вызовы хендлеров", "⚙️"),
 }
 
