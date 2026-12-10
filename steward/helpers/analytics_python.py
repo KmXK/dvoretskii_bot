@@ -25,14 +25,14 @@ encoded
 """
 
 
-async def calculate(code: str, rows: list[dict], *, table: bool = False) -> str | list[dict]:
+async def calculate(code: str, rows: list[dict], *, table: bool = False) -> int | float | str | list[dict]:
     if not isinstance(code, str) or not code.strip() or len(code) > 4000:
         raise ValueError("Нужен код расчёта длиной до 4000 символов")
     source = "def calculate(rows):\n" + indent(code, "    ") + "\nvalue = calculate(rows)\n"
     source += _TABLE_RESULT if table else (
         "if type(value) not in (int, float, str):\n"
         "    raise ValueError('Верни число или короткую строку')\n"
-        "str(value)[:500]"
+        "value if len(str(value)) <= 500 else str(value)[:500]"
     )
     limits = {
         "max_memory": 2_000_000,

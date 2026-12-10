@@ -102,7 +102,9 @@ class FeatureContext:
     async def reply_photo(self, png: bytes, caption: str) -> Message | None:
         if self.message is None:
             return None
-        return await self.message.reply_photo(photo=png, caption=caption)
+        return await self.message.reply_photo(
+            photo=png, caption=caption, parse_mode=tg_text.parse_mode(caption, html=False, markdown=False),
+        )
 
     async def edit(
         self,
