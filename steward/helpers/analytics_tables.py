@@ -4,10 +4,12 @@ import re
 import sys
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from html import unescape
 from math import isfinite
 from pathlib import Path
 
 from steward.framework import FeatureContext
+from steward.framework import text as tg
 from steward.metrics.base import MetricQueryError
 
 _FIELDS = {
@@ -52,6 +54,24 @@ _NAME = re.compile(r"[a-zA-Z_:][a-zA-Z0-9_:]*")
 _MAX_ROWS = 30_000
 
 
+def visible_report_text(fragment: tg.Html) -> str:
+    """Statistics use only bold and italic elements around escaped literals."""
+    return unescape(re.sub(r"</?[bi]>", "", fragment))
+
+
+def display_number(value: int | float) -> str:
+    number = format(value, ",").removesuffix(".0")
+    return number.replace(",", "\u202f").replace(".", ",")
+
+
+def _cell(column: str, value) -> str:
+    if value is None:
+        return "нет данных"
+    if isinstance(value, (int, float)) and "id" not in re.split(r"[\W_]+", column.casefold()):
+        return display_number(value)
+    return str(value)
+
+
 @dataclass
 class QueryResult:
     title: str
@@ -72,6 +92,33 @@ class QueryResult:
         if not self.rows:
             lines.append("Нет строк для выбранных условий.")
         return "\n".join(lines)
+
+    def render_html(self) -> tg.Html:
+        header = tg.join(tg.bold(self.title), tg.italic(self.context), sep="\n")
+        if not self.rows:
+            return tg.join(header, "Нет строк для выбранных условий.", sep="\n\n")
+
+        label_counts = (
+            len(self.columns) == 2
+            and self.columns[1].casefold() in {"количество", "всего", "count"}
+            and all(isinstance(row[self.columns[0]], str) for row in self.rows)
+        )
+        separator = "\n" if label_counts or len(self.columns) == 1 else "\n\n"
+        rows = []
+        used = len(visible_report_text(header).encode("utf-16-le")) // 2 + 2
+        for row in self.rows:
+            if label_counts:
+                label, count = self.columns
+                line = tg.join(row[label], " — ", tg.bold(_cell(count, row[count])))
+            else:
+                fields = [tg.join(col, " — ", tg.bold(_cell(col, row[col]))) for col in self.columns]
+                line = tg.join(*fields, sep="\n")
+            used += len(visible_report_text(line).encode("utf-16-le")) // 2 + len(separator)
+            if used > 2800:
+                rows.append(tg.italic(f"Показано строк: {len(rows)} из {len(self.rows)}"))
+                break
+            rows.append(line)
+        return tg.join(header, tg.join(*rows, sep=separator), sep="\n\n")
 
 
 def _records(db, table):
@@ -322,7 +369,8 @@ async def query_tables(
         rows, missing = await _metric_rows(ctx, args, args["metrics"], now)
         tables["metrics"] = (_SCHEMA["metrics"], rows)
         tables["periods"] = (_SCHEMA["periods"], [(label,) for label, _ in _windows(args, now)])
-        context = f"{args['start']} — {args['end']} по Минску"
+        days = [date.fromisoformat(args[key]).strftime("%d.%m.%Y") for key in ("start", "end")]
+        context = " — ".join(dict.fromkeys(days)) + " по Минску"
         if missing:
             context += " · Нет наблюдений: " + ", ".join(missing[:4])
             if len(missing) > 4:
