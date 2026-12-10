@@ -55,7 +55,7 @@ export const NAV_GROUPS = [
 const ADMIN_GROUP = {
   label: 'Администрирование',
   items: [
-    { to: '/admin/logs', label: 'Логи бота', Icon: Terminal, home: { desc: 'События и ошибки контейнера', tint: 'slate' } },
+    { to: '/admin/logs', label: 'Логи контейнеров', Icon: Terminal, home: { desc: 'События и ошибки сервисов', tint: 'slate' } },
   ],
 }
 

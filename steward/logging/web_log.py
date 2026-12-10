@@ -30,11 +30,12 @@ def enable_web_log(token: str) -> None:
     logging.getLogger().addHandler(handler)
 
 
-def read_tail(limit: int) -> str:
+def read_tail(limit: int, *, path: Path | None = None) -> str:
+    filename = LOG_PATH if path is None else path
     remaining = TAIL_BYTES
     lines = []
     current_stat = None
-    for path in (LOG_PATH, LOG_PATH.with_name(LOG_PATH.name + ".1")):
+    for path in (filename, filename.with_name(filename.name + ".1")):
         try:
             stream = path.open("rb")
         except FileNotFoundError:
@@ -57,5 +58,5 @@ def read_tail(limit: int) -> str:
         if len(lines) >= limit or not remaining:
             break
     if current_stat is None:
-        raise FileNotFoundError(LOG_PATH)
+        raise FileNotFoundError(filename)
     return b"".join(lines[-limit:]).decode("utf-8", errors="replace")

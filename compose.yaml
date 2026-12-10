@@ -1,12 +1,39 @@
 name: dvoretskii
 
 x-logging: &logging
-  driver: local
-  options:
-    max-size: "10m"
-    max-file: "3"
+  driver: syslog
+  options: &log-options
+    syslog-address: udp://127.0.0.1:${CONTAINER_LOG_PORT:-15140}
+    syslog-format: rfc5424micro
+    mode: non-blocking
+    cache-max-size: "10m"
+    cache-max-file: "3"
+
+x-log-dependency: &log-dependency
+  log-collector:
+    condition: service_healthy
 
 services:
+  log-collector:
+    image: dvoretskii-bot:local
+    build: .
+    user: "1000:1000"
+    init: true
+    command: ["python", "-m", "steward.logging.container_logs"]
+    ports:
+      - "127.0.0.1:${CONTAINER_LOG_PORT:-15140}:1514/udp"
+    volumes:
+      - container-logs:/app/container-logs
+    healthcheck:
+      test: ["CMD-SHELL", "grep -q ':05EA ' /proc/net/udp"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+    mem_limit: 64m
+    restart: unless-stopped
+    logging:
+      driver: local
+
   bot:
     image: dvoretskii-bot:local
     build: .
@@ -32,10 +59,12 @@ services:
       - ./db.json:/app/db.json:ro
       - ./gkeys.json:/app/gkeys.json:ro
       - ./data:/app/data
+      - container-logs:/app/container-logs:ro
       - ./state/telethon:/telethon-session
       - ./state/cache:/home/app
       - ./state/telegram-api:/var/lib/telegram-bot-api:ro
     depends_on:
+      <<: *log-dependency
       telegram-api:
         condition: service_healthy
       fuck-renderer:
@@ -53,7 +82,11 @@ services:
     mem_limit: 1g
     memswap_limit: 2g
     restart: unless-stopped
-    logging: *logging
+    logging:
+      <<: *logging
+      options:
+        <<: *log-options
+        tag: bot
 
   telegram-api:
     image: aiogram/telegram-bot-api:10.4@sha256:67fc1c033fab0ed8266cb76bbeadbafe1924c25b6515f7ca4e6d398ece8e9372
@@ -79,7 +112,12 @@ services:
     mem_limit: 512m
     memswap_limit: 768m
     restart: unless-stopped
-    logging: *logging
+    depends_on: *log-dependency
+    logging:
+      <<: *logging
+      options:
+        <<: *log-options
+        tag: telegram-api
 
   fuck-renderer:
     image: dvoretskii-bot:local
@@ -102,7 +140,12 @@ services:
       timeout: 3s
       retries: 3
     restart: unless-stopped
-    logging: *logging
+    depends_on: *log-dependency
+    logging:
+      <<: *logging
+      options:
+        <<: *log-options
+        tag: fuck-renderer
 
   flaresolverr:
     image: ghcr.io/flaresolverr/flaresolverr:latest
@@ -112,7 +155,12 @@ services:
     memswap_limit: 1g
     shm_size: 128m
     restart: unless-stopped
-    logging: *logging
+    depends_on: *log-dependency
+    logging:
+      <<: *logging
+      options:
+        <<: *log-options
+        tag: flaresolverr
 
   victoriametrics:
     image: victoriametrics/victoria-metrics:v1.96.0
@@ -132,7 +180,12 @@ services:
       retries: 5
     mem_limit: 256m
     restart: unless-stopped
-    logging: *logging
+    depends_on: *log-dependency
+    logging:
+      <<: *logging
+      options:
+        <<: *log-options
+        tag: victoriametrics
 
   caddy:
     build:
@@ -150,4 +203,12 @@ services:
       - ./state/caddy-config:/config
     mem_limit: 128m
     restart: unless-stopped
-    logging: *logging
+    depends_on: *log-dependency
+    logging:
+      <<: *logging
+      options:
+        <<: *log-options
+        tag: caddy
+
+volumes:
+  container-logs:
