@@ -210,7 +210,7 @@ async def extract_facts_via_ai(
 
 
 def format_facts_for_prompt(user_id: int, user_name: str | None, facts: list[str]) -> str:
-    """Render facts as a system-prompt block. Returns empty string if no facts."""
+    """Render facts as background for the conversation. Returns empty string if no facts."""
     if not facts:
         return ""
     subject = user_name.strip() if user_name else f"пользователя #{user_id}"

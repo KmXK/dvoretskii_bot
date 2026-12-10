@@ -17,7 +17,7 @@ from steward.framework import (
     on_callback,
     subcommand,
 )
-from steward.helpers.ai import OpenRouterModel, make_openrouter_query
+from steward.helpers.ai import OpenRouterModel, make_text_query
 from steward.helpers.tg_streaming import edit_with_animated_status
 
 logger = logging.getLogger(__name__)
@@ -172,11 +172,11 @@ class BirthdayFeature(Feature):
             return
 
         async def _work():
-            raw = await make_openrouter_query(
+            raw = await make_text_query(
                 ctx.user_id,
                 OpenRouterModel.GROK_4_FAST_ONLINE,
                 [("user", _LOOKUP_PROMPT.format(name=name))],
-                timeout_seconds=90.0,
+                provider_timeout=90.0,
             )
             return self._parse_lookup_response(raw)
 

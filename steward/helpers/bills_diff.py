@@ -89,14 +89,14 @@ async def build_change_notification(
             changes_text += f"{other_name} должен тебе +{minor_to_display(-diff_minor)}\n"
 
     try:
-        from steward.helpers.ai import make_yandex_ai_query, YandexModelTypes
+        from steward.helpers.ai import make_text_query, YandexModelTypes
         prompt = (
             f'Счёт «{bill_name}» изменился. Для {person_name} изменения:\n{changes_text}\n'
             "Напиши одно короткое дружеское сообщение (1–2 предложения, без лишних слов), "
             "которое объяснит этому человеку что именно изменилось для него лично. "
             "Используй неформальный русский язык."
         )
-        summary = await make_yandex_ai_query(
+        summary = await make_text_query(
             user_id="bills_diff",
             messages=[("user", prompt)],
             model=YandexModelTypes.YANDEXGPT_5_PRO,
@@ -125,13 +125,13 @@ async def build_payment_reminder_phrase(
 
     amount_str = minor_to_display(amount_minor, currency)
     try:
-        from steward.helpers.ai import make_yandex_ai_query, YandexModelTypes
+        from steward.helpers.ai import make_text_query, YandexModelTypes
         prompt = (
             f"{debtor_name} должен был подтвердить получение {amount_str} от {creditor_name}, "
             "но не ответил уже 8 часов. Напиши одну смешную фразу-напоминалку "
             "на неформальном русском языке, не более 15 слов."
         )
-        phrase = await make_yandex_ai_query(
+        phrase = await make_text_query(
             user_id="bills_reminder",
             messages=[("user", prompt)],
             model=YandexModelTypes.YANDEXGPT_5_PRO,

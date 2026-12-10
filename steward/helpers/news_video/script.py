@@ -6,7 +6,7 @@ import logging
 import re
 from dataclasses import dataclass
 
-from steward.helpers.ai import OpenRouterModel, make_openrouter_query
+from steward.helpers.ai import OpenRouterModel, make_text_query
 
 logger = logging.getLogger(__name__)
 
@@ -130,11 +130,11 @@ def _extract_json(s: str) -> dict:
 
 
 async def enrich(user_id: int, text: str) -> dict:
-    raw = await make_openrouter_query(
+    raw = await make_text_query(
         user_id,
         OpenRouterModel.GROK_4_FAST_ONLINE,
         [("user", _ENRICH_PROMPT.format(text=text))],
-        timeout_seconds=90.0,
+        provider_timeout=90.0,
     )
     data = _extract_json(raw)
     logger.info("news enrich: topic=%r facts=%d", data.get("topic"), len(data.get("facts", [])))
@@ -148,11 +148,11 @@ async def make_script(user_id: int, enrich_data: dict) -> Script:
         tone=enrich_data.get("tone", "neutral"),
         facts=facts_str,
     )
-    raw = await make_openrouter_query(
+    raw = await make_text_query(
         user_id,
         OpenRouterModel.GROK_4_FAST_ONLINE,
         [("user", prompt)],
-        timeout_seconds=90.0,
+        provider_timeout=90.0,
     )
     data = _extract_json(raw)
     slides: list[Slide] = []

@@ -4,8 +4,8 @@ from steward.features._persona import AiPersonaFeature
 from steward.helpers.ai import (
     DIANA_PROMPT,
     OpenRouterModel,
-    make_openrouter_query,
-    make_openrouter_stream,
+    make_text_query,
+    make_text_stream,
 )
 from steward.helpers.limiter import Duration
 
@@ -37,9 +37,9 @@ class DianaFeature(AiPersonaFeature):
     allow_off_message: ClassVar[str] = "Диана больше не работает в этом чате."
 
     async def _call(self, user_id: int, messages: list[tuple[str, str]]) -> str:
-        return await make_openrouter_query(user_id, _GROK, messages, DIANA_PROMPT)
+        return await make_text_query(user_id, _GROK, messages, DIANA_PROMPT)
 
     async def _stream(
         self, user_id: int, messages: list[tuple[str, str]]
     ) -> AsyncIterator[str]:
-        return await make_openrouter_stream(user_id, _GROK, messages, DIANA_PROMPT)
+        return await make_text_stream(user_id, _GROK, messages, DIANA_PROMPT)

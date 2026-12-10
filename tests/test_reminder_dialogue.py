@@ -220,7 +220,7 @@ async def test_poster_dates_from_vision_keep_their_labels(monkeypatch):
         "events": [{"when": "10 июня", "label": "Продажи"},
                    {"when": "20 июня 19:30", "label": "Концерт"}],
     }))
-    monkeypatch.setattr(reminder_ai, "make_openrouter_query", model)
+    monkeypatch.setattr(reminder_ai, "make_text_query", model)
     text, choices = await reminder_ai.read_poster(ctx, (photo, "image/png"))
     assert "Летний концерт" in text and choices == ["10 июня · Продажи", "20 июня 19:30 · Концерт"]
     image = model.await_args.args[2][0][1][0]["image_url"]["url"]

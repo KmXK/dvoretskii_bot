@@ -121,7 +121,7 @@ class TestCelebrityLookup:
             })
 
         monkeypatch.setattr(
-            "steward.features.birthday.make_openrouter_query", fake_query
+            "steward.features.birthday.make_text_query", fake_query
         )
         captured = _patch_status_capture(monkeypatch)
         repo = make_repository()
@@ -153,7 +153,7 @@ class TestCelebrityLookup:
             })
 
         monkeypatch.setattr(
-            "steward.features.birthday.make_openrouter_query", fake_query
+            "steward.features.birthday.make_text_query", fake_query
         )
         captured = _patch_status_capture(monkeypatch)
         repo = make_repository()
@@ -178,7 +178,7 @@ class TestCelebrityLookup:
             return json.dumps({"error": "не нашёл"})
 
         monkeypatch.setattr(
-            "steward.features.birthday.make_openrouter_query", fake_query
+            "steward.features.birthday.make_text_query", fake_query
         )
         captured = _patch_status_capture(monkeypatch)
         repo = make_repository()
@@ -193,7 +193,7 @@ class TestCelebrityLookup:
             return "что-то странное без json"
 
         monkeypatch.setattr(
-            "steward.features.birthday.make_openrouter_query", fake_query
+            "steward.features.birthday.make_text_query", fake_query
         )
         captured = _patch_status_capture(monkeypatch)
         repo = make_repository()
@@ -209,7 +209,7 @@ class TestCelebrityLookup:
             raise RuntimeError("network down")
 
         monkeypatch.setattr(
-            "steward.features.birthday.make_openrouter_query", fake_query
+            "steward.features.birthday.make_text_query", fake_query
         )
         captured = _patch_status_capture(monkeypatch)
         repo = make_repository()
