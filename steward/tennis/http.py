@@ -744,7 +744,7 @@ async def add_point(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"error": "bad json"}, status=400)
     side = str(body.get("side", "")).lower()
-    ok, err, info = await room.add_point(side)
+    ok, err, info = await room.add_point(side, metrics=request.app["metrics"])
     if not ok:
         return web.json_response({"error": err}, status=400)
     return web.json_response({"ok": True, "info": info, "state": room.to_state(user_id)})

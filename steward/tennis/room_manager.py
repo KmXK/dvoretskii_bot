@@ -14,6 +14,7 @@ import json
 import logging
 from datetime import datetime, timedelta
 from os import environ
+from time import monotonic
 from typing import Callable
 from urllib.parse import parse_qsl
 
@@ -21,9 +22,11 @@ from aiohttp import web
 
 from steward.data.models.tennis import TennisMatch, TennisSession
 from steward.data.repository import Repository
+from steward.metrics.base import MetricsEngine
 from steward.tennis.engine import (
     SIDE_A,
     SIDE_B,
+    SPORT_TABLE_TENNIS,
     current_point_server,
     is_padel,
     is_party_complete,
@@ -106,6 +109,7 @@ class TennisRoom:
         self.repository = repository
         self.manager = manager
         self.connections: dict[int, web.WebSocketResponse] = {}
+        self._point_times: list[float] = []
         # Текст последней озвучки/коммента — фронт играет его через speak()
         # вместо стандартной «Партия! Победил X. Счёт 11:7». In-memory, не
         # сохраняется в БД.
@@ -240,6 +244,7 @@ class TennisRoom:
         self.session.current_score_a = 0
         self.session.current_score_b = 0
         self.session.points_log = []
+        self._point_times.clear()
 
     async def record_match_with_score(
         self, score_a: int, score_b: int
@@ -282,7 +287,9 @@ class TennisRoom:
             self.session.current_score_a = a
             self.session.current_score_b = b
 
-    async def add_point(self, side: str) -> tuple[bool, str, dict]:
+    async def add_point(
+        self, side: str, *, metrics: MetricsEngine | None = None
+    ) -> tuple[bool, str, dict]:
         """Начислить одно очко стороне (тап = очко). Когда «партия» добирается до
         конца — она автоматически финализируется как TennisMatch, а лайв-счёт
         обнуляется под следующую.
@@ -317,15 +324,30 @@ class TennisRoom:
         self.session.current_score_a = a
         self.session.current_score_b = b
 
-        if not is_party_complete(a, b):
-            await self.repository.save()
+        table_tennis = self.session.sport == SPORT_TABLE_TENNIS
+        interval = None
+        if table_tennis:
+            now = monotonic()
+            if self._point_times:
+                interval = now - self._point_times[-1]
+            self._point_times.append(now)
+
+        match = None
+        if is_party_complete(a, b):
+            match = self._append_completed_party(a, b)
+            self._reset_current_party()
+        await self.repository.save()
+
+        if table_tennis and metrics is not None:
+            labels = {"chat_id": str(self.session.chat_id)}
+            metrics.inc("tennis_points_total", labels)
+            if interval is not None:
+                metrics.observe("tennis_point_interval_seconds", labels, interval)
+
+        if match is None:
             await self.broadcast()
             return True, "", {"match_completed": False, "current_score": [a, b]}
 
-        # Партия добрана — финализируем
-        match = self._append_completed_party(a, b)
-        self._reset_current_party()
-        await self.repository.save()
         self.last_commentary = ""
         await self.broadcast()
         asyncio.create_task(self.manager._announce_match(self.session, match))
@@ -341,6 +363,8 @@ class TennisRoom:
         if not self.session.points_log:
             return False, "В текущей партии нет очков"
         self.session.points_log.pop()
+        if self._point_times:
+            self._point_times.pop()
         self._sync_live_score()
         self.session.last_activity_at = datetime.now()
         await self.repository.save()
@@ -450,6 +474,8 @@ class TennisRoomManager:
     def attach(self, session: TennisSession, repository: Repository) -> TennisRoom:
         existing = self.rooms.get(session.id)
         if existing is not None:
+            if existing.session is not session:
+                existing._point_times.clear()
             existing.session = session  # на случай горячей перезагрузки модели
             return existing
         room = TennisRoom(session, repository, self)
@@ -742,7 +768,7 @@ async def tennis_ws_handler(request: web.Request):
                     await _send({"type": "error", "message": "Только участники игры могут вести счёт"})
                     continue
                 side = str(data.get("side", "")).lower()
-                ok, err, _info = await current_room.add_point(side)
+                ok, err, _info = await current_room.add_point(side, metrics=request.app["metrics"])
                 if not ok:
                     await _send({"type": "error", "message": err})
                     continue
