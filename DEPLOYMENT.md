@@ -99,30 +99,16 @@ writes its Python log records to `data/logs/bot.log` and keeps one rotated
 file of about 2 MiB. Both files survive container replacement. Collection
 starts with the first launch of this version.
 
-For an agent, generate a random bearer key on its host. The following
-command saves a private curl header file and prints the digest for the VM:
+An agent can use the Mini App's existing device pairing flow. Start pairing
+as a device and have the admin approve the Telegram link, or use the
+one-time code from **Теннис → Привязать часы**. The resulting bearer token
+authenticates requests as the account that approved pairing. The logs API
+checks that account's current admin role on every request. To revoke access,
+remove the device under **Привязанные устройства**.
+
+On the agent host, keep the `Authorization: Bearer <token>` header in a
+private file (mode 0600) and pass it to curl:
 
 ```sh
-python3 - <<'PY'
-import hashlib, os, secrets
-from pathlib import Path
-
-directory = Path.home() / ".config/dvoretskii"
-directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-token = secrets.token_urlsafe(32)
-fd = os.open(directory / "logs.header", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-with os.fdopen(fd, "w") as stream:
-    stream.write(f"Authorization: Bearer {token}\n")
-print(hashlib.sha256(token.encode()).hexdigest())
-PY
-```
-
-Set `LOGS_READER_TOKEN_SHA256` to that digest and `LOGS_READER_ADMIN_ID` to
-the Telegram ID of the global bot admin granting access in the VM's `.env`.
-Recreate the bot container to pick up environment changes. The API checks
-the owner's current admin role on every request. To revoke the key, clear
-the digest and recreate the container.
-
-```sh
-curl -fsS -H @"$HOME/.config/dvoretskii/logs.header" "https://${DOMAIN}/api/admin/logs?limit=50"
+curl -fsS -H @"$HOME/.config/dvoretskii/device.header" "https://${DOMAIN}/api/admin/logs?limit=50"
 ```

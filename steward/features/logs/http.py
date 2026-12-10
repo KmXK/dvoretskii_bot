@@ -2,7 +2,7 @@ import asyncio
 
 from aiohttp import web
 
-from steward.api.auth import ADMIN_LOGS_PATH, require_admin
+from steward.api.auth import require_admin
 from steward.logging.web_log import MAX_LINES, read_tail
 
 
@@ -22,4 +22,4 @@ async def handle_logs(request: web.Request):
 
 
 def register_routes(app: web.Application) -> None:
-    app.router.add_get(ADMIN_LOGS_PATH, handle_logs)
+    app.router.add_get("/api/admin/logs", handle_logs)

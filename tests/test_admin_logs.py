@@ -1,4 +1,3 @@
-import hashlib
 import logging
 
 import pytest
@@ -15,40 +14,44 @@ from tests.conftest import make_repository
 async def logs_api(tmp_path, monkeypatch):
     monkeypatch.setattr(web_log, "LOG_PATH", tmp_path / "bot.log")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-bot-token")
-    monkeypatch.setenv("LOGS_READER_ADMIN_ID", "42")
-    monkeypatch.setenv("LOGS_READER_TOKEN_SHA256", hashlib.sha256(b"agent-key").hexdigest())
     repo = make_repository()
     repo.db.admin_ids.add(42)
     async with TestClient(TestServer(create_app(repo, NoopMetricsEngine()))) as client:
         yield client, repo
 
 
-async def test_admin_session_and_scoped_reader(logs_api):
+async def test_admin_session_and_paired_device(logs_api):
     client, repo = logs_api
     web_log.LOG_PATH.write_text("first\nsecond\nthird\n")
     url = "/api/admin/logs?limit=2"
-    reader = {"Authorization": "Bearer agent-key"}
+    cookies = {SESSION_COOKIE: make_session_token(42)}
+    start = await client.post("/api/watch/pair/start", cookies=cookies)
+    code = (await start.json())["code"]
+    claim = await client.post("/api/watch/pair/claim", json={"code": code, "device_name": "Codex"})
+    assert claim.status == 201
+    device = await claim.json()
+    reader = {"Authorization": f"Bearer {device['token']}"}
     assert (await client.get(url)).status == 401
     assert (await client.get(url, headers={"Authorization": "Bearer wrong"})).status == 401
     assert (await client.get(url, cookies={SESSION_COOKIE: make_session_token(123)})).status == 403
-    for credentials in ({"cookies": {SESSION_COOKIE: make_session_token(42)}}, {"headers": reader}):
+    for credentials in ({"cookies": cookies}, {"headers": reader}):
         response = await client.get(url, **credentials)
         assert response.status == 200 and await response.text() == "second\nthird\n"
         assert response.content_type == "text/plain"
         assert response.headers["Cache-Control"] == "no-store"
-    assert (await client.get("/api/todos", headers=reader)).status == 401
     repo.db.admin_ids.clear()
     assert (await client.get(url, headers=reader)).status == 403
+    repo.db.admin_ids.add(42)
+    assert (await client.delete(f"/api/watch/devices/{device['device']['id']}", cookies=cookies)).status == 200
+    assert (await client.get(url, headers=reader)).status == 401
 
 
-async def test_reader_configuration_and_limits(logs_api, monkeypatch):
+async def test_admin_log_limit_and_unavailable_file(logs_api):
     client, _ = logs_api
-    reader = {"Authorization": "Bearer agent-key"}
+    cookies = {SESSION_COOKIE: make_session_token(42)}
     for value in ("0", "-1", "501", "abc"):
-        assert (await client.get("/api/admin/logs", params={"limit": value}, headers=reader)).status == 400
-    assert (await client.get("/api/admin/logs", headers=reader)).status == 503
-    monkeypatch.delenv("LOGS_READER_ADMIN_ID")
-    assert (await client.get("/api/admin/logs", headers=reader)).status == 401
+        assert (await client.get("/api/admin/logs", params={"limit": value}, cookies=cookies)).status == 400
+    assert (await client.get("/api/admin/logs", cookies=cookies)).status == 503
 
 
 def test_log_rotation_and_token_redaction(tmp_path, monkeypatch):
