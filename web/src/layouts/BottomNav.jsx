@@ -3,7 +3,8 @@ import { NavLink } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Home, User, Dices, ChartColumn, Menu } from 'lucide-react'
-import { NAV_GROUPS } from './navigation'
+import { visibleNavGroups } from './navigation'
+import { useAuth } from '../context/useAuth'
 import ThemeToggle from '../components/ThemeToggle'
 
 const PRIMARY = [
@@ -46,6 +47,7 @@ function NavItem({ to, Icon, label }) {
 
 export default function BottomNav() {
   const [menuOpen, setMenuOpen] = useState(false)
+  const { isAdmin } = useAuth()
 
   return (
     <>
@@ -82,7 +84,7 @@ export default function BottomNav() {
               <ThemeToggle />
             </div>
             <div className="flex-1 overflow-y-auto px-4 pb-2 space-y-5 overscroll-contain">
-              {NAV_GROUPS.map((group) => (
+              {visibleNavGroups(isAdmin).map((group) => (
                 <div key={group.label}>
                   <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-spotify-text/60">
                     {group.label}
