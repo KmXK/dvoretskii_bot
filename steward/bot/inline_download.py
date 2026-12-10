@@ -70,6 +70,7 @@ from steward.features.download.image_description import (
     describe_image_files,
 )
 from steward.features.download.pinterest import prepare_pin_files, prepare_pin_video
+from steward.features.download.tikwm import TikWMError
 from steward.features.download.video_cache import CachedMedia, cached_animation
 from steward.helpers.photo_slideshow import build_photo_slideshow
 from steward.features.download.yt import (
@@ -436,6 +437,8 @@ async def _load_medias(url: str, key: str, bot: ExtBot) -> list[CachedMedia]:
     for loader in _PLANS[key]:
         try:
             return await loader(url, bot)
+        except TikWMError:
+            raise
         except Exception as e:
             logger.exception(e)
             last_error = e
