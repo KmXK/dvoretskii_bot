@@ -5,10 +5,9 @@ Personas answer in three ways:
   - "<alias>, ..." in chat         trigger-word invocation (aliases_in_chat)
   - reply to a bot message         AiRelatedFeature routes back via persona_name
 
-Subclasses set class-level config and override `_call` / `_stream` (and
-optionally `_post_process`). Shared concerns live here: registration of the
-AI handler, rate limiting, slash subcommands, chat trigger, greeting, and the
-optional per-chat allowlist with its admin-only `allow` subcommand.
+Subclasses supply the persona prompt and may override `_post_process`.
+The base owns the Grok calls, handler registration, rate limits, chat triggers,
+greeting and optional per-chat allowlist.
 """
 
 from time import time
@@ -26,7 +25,7 @@ from steward.framework import (
     subcommand,
 )
 from steward.framework.collection import SetCollection, _build_collection
-from steward.helpers.ai import Model, make_text_query
+from steward.helpers.ai import OpenRouterModel, make_openrouter_query, make_openrouter_stream
 from steward.helpers.ai_context import (
     execute_ai_request_streaming,
     register_ai_handler,
@@ -56,12 +55,9 @@ def strip_trigger(text: str, triggers: tuple[str, ...]) -> str | None:
     return None
 
 
-async def _default_quick_call(prompt: str) -> str:
-    return await make_text_query(0, Model.FAST, [("user", prompt)], "")
-
-
 class AiPersonaFeature(Feature):
     persona_name: ClassVar[str] = ""
+    system_prompt: ClassVar[str]
     aliases_in_chat: ClassVar[tuple[str, ...]] = ()
     greeting: ClassVar[str | None] = None
     allowed_chats_key: ClassVar[str | None] = None  # None → не chat-gated
@@ -86,15 +82,19 @@ class AiPersonaFeature(Feature):
             ]
 
     async def _call(self, user_id: int, messages: list[tuple[str, str]]) -> str:
-        raise NotImplementedError
+        return await make_openrouter_query(
+            user_id, OpenRouterModel.GROK_4_FAST, messages, self.system_prompt
+        )
 
     async def _stream(
         self, user_id: int, messages: list[tuple[str, str]]
     ) -> AsyncIterator[str]:
-        raise NotImplementedError
+        return await make_openrouter_stream(
+            user_id, OpenRouterModel.GROK_4_FAST, messages, self.system_prompt
+        )
 
     async def _quick_call(self, prompt: str) -> str:
-        return await _default_quick_call(prompt)
+        return await make_openrouter_query(0, OpenRouterModel.GROK_4_FAST, [("user", prompt)])
 
     async def _post_process(
         self, bot_message: Message, full_text: str

@@ -231,3 +231,31 @@ async def test_model_menu_marks_selection_and_checks_access_on_click():
     query.edit_message_text.side_effect = BadRequest("Message is not modified")
     assert await feature.callback(callback)
     repo.save.assert_not_awaited()
+
+
+@pytest.mark.parametrize("selection", ["gpt", "deepseek"])
+async def test_persona_handlers_always_use_grok(monkeypatch, selection):
+    from steward.features import _persona
+    from steward.features.diana import DianaFeature
+    from steward.features.pasha import PashaFeature
+    from steward.helpers import ai_context
+
+    ai._ai_settings.ai_provider = selection
+    monkeypatch.setenv("OPENAI_API_KEY1", "configured")
+    monkeypatch.setenv("OPENROUTER_KEY", "configured")
+    for registry in ("_ai_handlers", "_ai_stream_handlers", "_ai_quick_handlers"):
+        monkeypatch.setattr(ai_context, registry, {})
+    query = AsyncMock(return_value="ответ")
+    stream = AsyncMock()
+    monkeypatch.setattr(_persona, "make_openrouter_query", query)
+    monkeypatch.setattr(_persona, "make_openrouter_stream", stream)
+    messages = [("user", "привет")]
+    for persona, prompt in [(DianaFeature(), ai.DIANA_PROMPT), (PashaFeature(), ai.PASHA_PROMPT)]:
+        await persona.init()
+        name = persona.persona_name
+        assert await ai_context.get_ai_handler(name)(42, messages) == "ответ"
+        query.assert_awaited_with(42, ai.OpenRouterModel.GROK_4_FAST, messages, prompt)
+        await ai_context.get_ai_stream_handler(name)(42, messages)
+        stream.assert_awaited_with(42, ai.OpenRouterModel.GROK_4_FAST, messages, prompt)
+        await ai_context.get_ai_quick_handler(name)("фраза ожидания")
+        query.assert_awaited_with(0, ai.OpenRouterModel.GROK_4_FAST, [("user", "фраза ожидания")])
