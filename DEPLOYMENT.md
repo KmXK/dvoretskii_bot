@@ -89,3 +89,40 @@ Repository Actions secrets:
 
 Before updating the code, back up the active database. Git pulls from
 `KmXK/dvoretskii_bot`.
+
+### Admin log access
+
+A signed-in bot admin can open `/api/admin/logs?limit=100` on the Mini App
+domain. The response is UTF-8 plain text, oldest line first. The default is
+100 lines, with a maximum of 500 lines from the most recent 256 KiB. The bot
+writes its Python log records to `data/logs/bot.log` and keeps one rotated
+file of about 2 MiB. Both files survive container replacement. Collection
+starts with the first launch of this version.
+
+For an agent, generate a random bearer key on its host. The following
+command saves a private curl header file and prints the digest for the VM:
+
+```sh
+python3 - <<'PY'
+import hashlib, os, secrets
+from pathlib import Path
+
+directory = Path.home() / ".config/dvoretskii"
+directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+token = secrets.token_urlsafe(32)
+fd = os.open(directory / "logs.header", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+with os.fdopen(fd, "w") as stream:
+    stream.write(f"Authorization: Bearer {token}\n")
+print(hashlib.sha256(token.encode()).hexdigest())
+PY
+```
+
+Set `LOGS_READER_TOKEN_SHA256` to that digest and `LOGS_READER_ADMIN_ID` to
+the Telegram ID of the global bot admin granting access in the VM's `.env`.
+Recreate the bot container to pick up environment changes. The API checks
+the owner's current admin role on every request. To revoke the key, clear
+the digest and recreate the container.
+
+```sh
+curl -fsS -H @"$HOME/.config/dvoretskii/logs.header" "https://${DOMAIN}/api/admin/logs?limit=50"
+```
