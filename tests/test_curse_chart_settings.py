@@ -87,7 +87,7 @@ async def test_telegram_daily_chart_is_nested_in_curse_options():
 
     text = context.edit.await_args.args[0]
     keyboard = context.edit.await_args.kwargs["keyboard"]
-    assert "*/curse*" in text
+    assert "<b>/curse</b>" in text
     assert "Ежедневный график матов: включён" in text
     assert keyboard.rows[0][0].text == "✅ Ежедневный график"
     assert keyboard.rows[-1][0].text == "⏎ Назад"

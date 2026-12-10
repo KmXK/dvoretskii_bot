@@ -207,7 +207,8 @@ class TunnelFeature(Feature):
 
         await ctx.edit(
             f"📨 Запрос отправлен в чат «{self._chat_name(target)}». "
-            "Ждём подтверждения от их чатадмина."
+            "Ждём подтверждения от их чатадмина.",
+            markdown=False,
         )
 
     # ------------------------------------------------------------------ #
@@ -247,7 +248,8 @@ class TunnelFeature(Feature):
 
         await ctx.edit(
             f"✅ Туннель #{tunnel.id} с чатом «{from_name}» создан.\n"
-            f"Пишите: /tunnel {tunnel.id} ваш текст"
+            f"Пишите: /tunnel {tunnel.id} ваш текст",
+            markdown=False,
         )
         await self._notify(
             ctx,
@@ -266,7 +268,7 @@ class TunnelFeature(Feature):
             return
         from_name = self._chat_name(from_chat)
         to_name = self._chat_name(to_chat)
-        await ctx.edit(f"❌ Запрос от чата «{from_name}» отклонён.")
+        await ctx.edit(f"❌ Запрос от чата «{from_name}» отклонён.", markdown=False)
         await self._notify(ctx, from_chat, f"❌ Чат «{to_name}» отклонил подключение.")
 
     # ------------------------------------------------------------------ #

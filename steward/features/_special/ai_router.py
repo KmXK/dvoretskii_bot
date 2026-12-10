@@ -10,6 +10,7 @@ from steward.bot.context import ChatBotContext
 from steward.features.admin_stats import agent_question, deliver_stats
 from steward.features.remind import RemindFeature
 from steward.features.reminder_dialogue import SUMMARY_REQUEST
+from steward.framework import text as tg
 from steward.framework import (
     Feature,
     FeatureContext,
@@ -205,15 +206,13 @@ class AiRouterHandler(Feature):
             user_id=user_id,
         )
         _cleanup_pending()
-        commands_text = "\n".join(
-            f"```\n{cmd}\n```" if "\n" in cmd else f"`{cmd}`" for cmd in commands
-        )
+        commands_text = tg.join(*(tg.pre(cmd) if "\n" in cmd else tg.code(cmd) for cmd in commands), sep="\n")
         cb = self.cb("airoute:confirm")
         keyboard = Keyboard.row(
             cb.button("✅ Выполнить", action="ok", initiator=user_id, key=key),
             cb.button("❌ Отмена", action="no", initiator=user_id, key=key),
         )
-        await ctx.reply(f"🤖 {commands_text}", keyboard=keyboard)
+        await ctx.reply(tg.join("🤖 ", commands_text), keyboard=keyboard)
         return True
 
     @on_callback(

@@ -19,7 +19,8 @@ from steward.framework import (
     paginated,
     subcommand,
 )
-from steward.helpers.formats import escape_markdown, format_lined_list
+from steward.framework import text as tg
+from steward.helpers.formats import format_lined_list
 
 
 _VOTE_EMOJIS = {"❤", "\U0001f44d", "\U0001f525"}
@@ -30,6 +31,12 @@ def _strip_variation(s: str) -> str:
 
 
 _PRIORITY_EMOJI = {1: "🔴", 2: "🟠", 3: "🟡", 4: "🔵", 5: "⚪"}
+
+
+def _render_mentions(text: str) -> tg.Html:
+    # Render @names as code so quoting a request does not ping the user.
+    parts = re.split(r"(@[a-zA-Z0-9_]+)", text)
+    return tg.join(*(tg.code(part) if i % 2 else part for i, part in enumerate(parts)))
 
 
 class _Filter(Enum):
@@ -321,7 +328,7 @@ class FeatureRequestFeature(Feature):
                 return rest.strip()
         return None
 
-    @paginated("frs", per_page=15, header="Фича реквесты")
+    @paginated("frs", per_page=15, header="Фича реквесты", parse_mode="HTML")
     def frs_page(self, ctx: FeatureContext, metadata: str):
         state = _ListState.decode(metadata)
         items = [fr for fr in self.feature_requests.all() if _STATUS_FILTERS[state.status](fr)]
@@ -333,12 +340,9 @@ class FeatureRequestFeature(Feature):
             items.sort(key=lambda fr: fr.priority)
 
         def fmt(fr: FeatureRequest):
-            author = escape_markdown(fr.author_name)
-            text = escape_markdown(fr.text)
-            text = re.sub(r"@[a-zA-Z0-9]+", lambda m: f"`{m.group(0)}`", text)
             p = _PRIORITY_EMOJI.get(fr.priority, "⚪")
             votes = f" ❤️{len(fr.votes)}" if fr.votes else ""
-            return f"{p}{votes} `{author}`: {text}"
+            return tg.join(p, votes, " ", tg.code(fr.author_name), ": ", _render_mentions(fr.text))
 
         def render(batch):
             return format_lined_list(items=[(fr.id, fmt(fr)) for fr in batch], delimiter=". ")
@@ -435,8 +439,7 @@ class FeatureRequestFeature(Feature):
         formatted = []
         for fid, err, text in results:
             if err is None and text is not None and is_closing:
-                ftext = re.sub("@[a-zA-Z0-9]+", lambda m: f"`{m.group(0)}`", text)
-                formatted.append((fid, f"✅ {ftext}"))
+                formatted.append((fid, tg.join("✅ ", _render_mentions(text))))
             elif err is None:
                 formatted.append((fid, "✅"))
             else:
@@ -461,8 +464,6 @@ class FeatureRequestFeature(Feature):
     def _render_view(self, fr: FeatureRequest) -> str:
         status_text = STATUS_LABELS.get(fr.status, "Неизвестен")
         p_emoji = _PRIORITY_EMOJI.get(fr.priority, "⚪")
-        text = re.sub(r"@[a-zA-Z0-9]+", lambda m: f"`{m.group(0)}`", escape_markdown(fr.text))
-        author = escape_markdown(fr.author_name)
         date_str = ""
         if fr.creation_timestamp:
             dt = datetime.datetime.fromtimestamp(fr.creation_timestamp)
@@ -478,13 +479,12 @@ class FeatureRequestFeature(Feature):
         if fr.notes:
             notes_text = "\n\nПримечания:"
             for i, note in enumerate(fr.notes, 1):
-                notes_text += f"\n{i}\\. {escape_markdown(note)}"
+                notes_text += f"\n{i}. {note}"
         votes_text = f"\nЛайки: ❤️ {len(fr.votes)}" if fr.votes else ""
-        return (
+        return tg.join(
             f"Фича-реквест #{fr.id}\n"
             f"Статус: {status_text}\n"
             f"Приоритет: {p_emoji} {fr.priority}\n"
-            f"Автор: `{author}`\n"
-            f"Текст: {text}"
+            "Автор: ", tg.code(fr.author_name), "\nТекст: ", _render_mentions(fr.text),
             f"{votes_text}{date_str}{history_text}{notes_text}"
         )

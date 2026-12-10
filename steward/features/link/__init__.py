@@ -51,7 +51,7 @@ class LinkFeature(Feature):
             url = "https://" + url
         try:
             result = await shorten_url(url, short)
-            await ctx.reply(result)
+            await ctx.reply(result, markdown=False)
         except ShortenerNotConfigured:
             await ctx.reply("Сервис сокращения ссылок не настроен")
         except Exception as e:

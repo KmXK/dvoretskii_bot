@@ -166,7 +166,7 @@ def check(view, key):
     env = os.environ.copy()
     env.setdefault("TELEGRAM_BOT_TOKEN", "1234567890:test")
     pytest_args = ["-m", "pytest", "--tb=short", *tests]
-    if all(find_spec(module) for module in ("pytest", "telegram", "telethon")):
+    if all(find_spec(module) for module in ("pytest", "telegram", "telethon", "tdjson")):
         command = [sys.executable, *pytest_args]
     elif shutil.which("uv"):
         command = ["uv", "run", "--no-project", "--python", "3.12", "--with-requirements",

@@ -292,6 +292,7 @@ class TennisFeature(Feature):
             f"{meta['emoji']} Сессия #{session.id} ({meta['label']}): {name_a} vs {name_b}\n"
             f"Жми кнопку, чтобы открыть табло.",
             keyboard=kb,
+            markdown=False,
         )
         return session
 
@@ -395,7 +396,7 @@ class TennisFeature(Feature):
     async def start_with_opponent(self, ctx: FeatureContext, opponent: str):
         user = self._resolve_user(opponent)
         if user is None:
-            await ctx.reply(f"Не нашёл игрока «{opponent}». Используй @username или id.")
+            await ctx.reply(f"Не нашёл игрока «{opponent}». Используй @username или id.", markdown=False)
             return
         if user.id == ctx.user_id:
             await ctx.reply("Сам с собой играть не интересно.")
@@ -416,7 +417,8 @@ class TennisFeature(Feature):
             session.player_a_id if session.first_server == SIDE_A else session.player_b_id
         )
         await ctx.reply(
-            f"🏓 Первую подачу пометил за {_format_user(self.users, server_player_id)}."
+            f"🏓 Первую подачу пометил за {_format_user(self.users, server_player_id)}.",
+            markdown=False,
         )
 
     @subcommand("streak <n:int>", description="Сколько партий держится первая подача (по умолчанию 2)")
@@ -446,7 +448,8 @@ class TennisFeature(Feature):
         name_b = _format_user(self.users, session.player_b_id)
         await ctx.reply(
             f"🏓 Сессия #{session.id} закрыта.\n"
-            f"Итог: {name_a} {wins_a} : {wins_b} {name_b}"
+            f"Итог: {name_a} {wins_a} : {wins_b} {name_b}",
+            markdown=False,
         )
 
     @subcommand("add", description="Записать прошедшую сессию (импорт истории)")
@@ -465,7 +468,7 @@ class TennisFeature(Feature):
     async def stats_other(self, ctx: FeatureContext, opponent: str):
         user = self._resolve_user(opponent)
         if user is None:
-            await ctx.reply(f"Не нашёл игрока «{opponent}».")
+            await ctx.reply(f"Не нашёл игрока «{opponent}».", markdown=False)
             return
         await self._render_stats(ctx, user.id)
 
@@ -477,13 +480,13 @@ class TennisFeature(Feature):
             await ctx.reply("История пуста.")
             return
         lines = [_format_session_line(s, self.users) for s in chat_sessions]
-        await ctx.reply("📜 История сессий:\n" + "\n".join(lines))
+        await ctx.reply("📜 История сессий:\n" + "\n".join(lines), markdown=False)
 
     async def _render_stats(self, ctx: FeatureContext, user_id: int) -> None:
         stats = player_stats(list(self.sessions), user_id)
         name = _format_user(self.users, user_id)
         if stats.matches == 0:
-            await ctx.reply(f"У {name} пока нет партий.")
+            await ctx.reply(f"У {name} пока нет партий.", markdown=False)
             return
 
         def _fmt_dur(s: float | None) -> str:
@@ -510,7 +513,7 @@ class TennisFeature(Feature):
             lines.append(f"Длина партии (медиана): {_fmt_dur(stats.median_match_duration_s)}")
         if stats.median_gap_s is not None:
             lines.append(f"Пауза между партиями (медиана): {_fmt_dur(stats.median_gap_s)}")
-        await ctx.reply("\n".join(lines))
+        await ctx.reply("\n".join(lines), markdown=False)
 
     # ── wizard: start ────────────────────────────────────────────────────────
 
@@ -575,7 +578,7 @@ class TennisFeature(Feature):
             return
         user = self._resolve_user(opponent_raw)
         if user is None:
-            await ctx.reply(f"Не нашёл игрока «{opponent_raw}». Попробуй /tennis start ещё раз.")
+            await ctx.reply(f"Не нашёл игрока «{opponent_raw}». Попробуй /tennis start ещё раз.", markdown=False)
             return
         if user.id == ctx.user_id:
             await ctx.reply("Сам с собой играть не интересно.")
@@ -629,7 +632,7 @@ class TennisFeature(Feature):
         opponent_raw = state.get("opponent_raw", "")
         user = self._resolve_user(opponent_raw)
         if user is None:
-            await ctx.reply(f"Не нашёл игрока «{opponent_raw}». Импорт отменён.")
+            await ctx.reply(f"Не нашёл игрока «{opponent_raw}». Импорт отменён.", markdown=False)
             return
         if user.id == ctx.user_id:
             await ctx.reply("Сам с собой играть не интересно.")
@@ -682,7 +685,8 @@ class TennisFeature(Feature):
         await ctx.reply(
             f"✅ Записано: сессия #{session.id} от {date.strftime('%Y-%m-%d')}.\n"
             f"{name_a} {wins_a} : {wins_b} {name_b} · "
-            f"{'агрегат' if is_aggregate else f'{len(matches)} парт.'}"
+            f"{'агрегат' if is_aggregate else f'{len(matches)} парт.'}",
+            markdown=False,
         )
 
     # ── wizard: bulk (массовый импорт) ───────────────────────────────────────
@@ -727,7 +731,8 @@ class TennisFeature(Feature):
         except ValueError as e:
             await ctx.reply(
                 f"❌ Не получилось распарсить:\n{e}\n\n"
-                f"Пришли /tennis bulk ещё раз с исправленным текстом."
+                f"Пришли /tennis bulk ещё раз с исправленным текстом.",
+                markdown=False,
             )
             return
 
@@ -738,7 +743,8 @@ class TennisFeature(Feature):
             if user is None:
                 await ctx.reply(
                     f"❌ Строка {entry.line_no}: не нашёл оппонента «{entry.opponent_raw}». "
-                    f"Используй @username или числовой id. Импорт отменён."
+                    f"Используй @username или числовой id. Импорт отменён.",
+                    markdown=False,
                 )
                 return
             if user.id == ctx.user_id:

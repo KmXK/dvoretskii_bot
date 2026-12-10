@@ -3,7 +3,7 @@ import logging
 from steward.features.settings.service import feature_keys, set_enabled
 from steward.data.models.chat_settings import ChatSettings
 from steward.data.models.role import Role, UserRole
-from steward.helpers.formats import escape_markdown
+from steward.framework import text as tg
 from steward.framework import (
     Button,
     Feature,
@@ -102,12 +102,12 @@ class SettingsFeature(Feature):
         else:
             chat_name = chat.title or chat.username or str(chat.id)
         text_lines = [
-            f"⚙ *Настройки* — {escape_markdown(chat_name)}",
+            tg.join("⚙ ", tg.bold("Настройки"), " — ", chat_name),
             "",
             f"Включено: {on_caps}/{total_caps} функций",
             f"Вы: {role_label}",
         ]
-        text = "\n".join(text_lines)
+        text = tg.join(*text_lines, sep="\n")
 
         kb_rows: list[list[Button]] = [
             [Button("📦 Функции", callback_data=self._cb("caps_tab", chat_id=chat.id))],
@@ -153,10 +153,9 @@ class SettingsFeature(Feature):
         chat_name = chat.name if chat else str(chat_id)
         settings = ctx.repository.chat_settings_for(chat_id)
         enabled = settings.curse_daily_chart_enabled
-        text = (
-            f"🤬 */curse* — {escape_markdown(chat_name)}\n\n"
-            "Ежедневный график матов: "
-            + ("включён" if enabled else "выключен")
+        text = tg.join(
+            "🤬 ", tg.bold("/curse"), " — ", chat_name, "\n\nЕжедневный график матов: ",
+            "включён" if enabled else "выключен",
         )
         rows: list[list[Button]] = []
         if self._can_manage_chat(ctx, chat_id):
@@ -204,21 +203,21 @@ class SettingsFeature(Feature):
     async def cb_notify_tab(self, ctx: FeatureContext):
         await self.paginate(ctx, "notify", metadata="")
 
-    @paginated("notify", per_page=50, header="", parse_mode="markdown")
+    @paginated("notify", per_page=50, header="", parse_mode="HTML")
     def notify_page(self, ctx: FeatureContext, metadata: str):
         chat = ctx.update.effective_chat
         chat_id = chat.id if chat else 0
 
         def render(batch):
-            lines = ["🔔 *Уведомления* — личные настройки", ""]
+            lines = [tg.join("🔔 ", tg.bold("Уведомления"), " — личные настройки"), ""]
             for key, field in self._NOTIFY_FIELDS.items():
                 title, desc = self._NOTIFY_LABELS[key]
                 mark = "✅" if self._notify_state(ctx, field) else "❌"
-                lines.append(f"{mark} *{title}*")
-                lines.append(f"   _{desc}_")
+                lines.append(tg.join(mark, " ", tg.bold(title)))
+                lines.append(tg.join("   ", tg.italic(desc)))
             lines.append("")
             lines.append("Тогл — личный, действует во всех чатах.")
-            return "\n".join(lines)
+            return tg.join(*lines, sep="\n")
 
         rows: list[list[Button]] = []
         for key, field in self._NOTIFY_FIELDS.items():
@@ -334,7 +333,7 @@ class SettingsFeature(Feature):
 
     # ── Paginators ──────────────────────────────────────────────────────────
 
-    @paginated("caps", per_page=50, header="", parse_mode="markdown")
+    @paginated("caps", per_page=50, header="", parse_mode="HTML")
     def caps_page(self, ctx: FeatureContext, metadata: str):
         chat_id = int(metadata) if metadata else 0
         if not self._can_view_chat(ctx, chat_id):
@@ -351,18 +350,18 @@ class SettingsFeature(Feature):
         notify_summary = self._notifications_summary(ctx)
 
         def render(batch: list[str]) -> str:
-            lines = [f"📦 *Функции* — {escape_markdown(chat_name)}", ""]
+            lines = [tg.join("📦 ", tg.bold("Функции"), " — ", chat_name), ""]
             for cap in items:
                 state = self._cap_state(settings, cap)
                 feats = self._cap_feature_summary(cap, settings)
-                lines.append(f"{icons[state]} *{_cap_label(cap)}*")
+                lines.append(tg.join(icons[state], " ", tg.bold(_cap_label(cap))))
                 if feats:
-                    lines.append(f"   _{feats}_")
-            lines.append(f"{icons[notify_state]} *Уведомления* _(личные)_")
-            lines.append(f"   _{notify_summary}_")
+                    lines.append(tg.join("   ", tg.italic(feats)))
+            lines.append(tg.join(icons[notify_state], " ", tg.bold("Уведомления"), " ", tg.italic("(личные)")))
+            lines.append(tg.join("   ", tg.italic(notify_summary)))
             lines.append("")
             lines.append("Тап по строке — тогл группы. ⚙ — детали.")
-            return "\n".join(lines)
+            return tg.join(*lines, sep="\n")
 
         rows: list[list[Button]] = []
         for cap in items:
@@ -384,7 +383,7 @@ class SettingsFeature(Feature):
         extra = Keyboard(rows)
         return items, render, extra
 
-    @paginated("feats", per_page=50, header="", parse_mode="markdown")
+    @paginated("feats", per_page=50, header="", parse_mode="HTML")
     def feats_page(self, ctx: FeatureContext, metadata: str):
         parts = metadata.split("|", 1)
         chat_id = int(parts[0]) if parts and parts[0] else 0
@@ -405,7 +404,7 @@ class SettingsFeature(Feature):
         from steward.features.registry import features_in_group
 
         def render(batch):
-            lines = [f"📦 *{cap_label}* — {escape_markdown(chat_name)}", ""]
+            lines = [tg.join("📦 ", tg.bold(cap_label), " — ", chat_name), ""]
             for cls in classes:
                 slug = _slug(cls)
                 disabled = slug in settings.disabled_features
@@ -414,24 +413,22 @@ class SettingsFeature(Feature):
                 label = self._feature_button_label(cls)
                 desc = (getattr(cls, "description", "") or "").strip()
                 bundle = features_in_group(cls)
+                parts = [icon, " ", tg.bold(label)]
                 if len(bundle) > 1:
                     extras = ", ".join(
                         c.__name__.removesuffix("Feature") for c in bundle[1:]
                     )
-                    suffix = f" _(+ {extras})_"
-                else:
-                    suffix = ""
-                line = f"{icon} *{label}*{suffix}"
+                    parts.extend((" ", tg.italic(f"(+ {extras})")))
                 if desc:
-                    line += f" — {desc}"
-                lines.append(line)
+                    parts.extend((" — ", desc))
+                lines.append(tg.join(*parts))
                 if cap == "stats" and slug == "curse":
                     chart_icon = "✅" if settings.curse_daily_chart_enabled else "❌"
-                    lines.append(f"   {chart_icon} _Ежедневный график матов_")
+                    lines.append(tg.join("   ", chart_icon, " ", tg.italic("Ежедневный график матов")))
             if not cap_enabled:
                 lines.append("")
-                lines.append("_Группа выключена. Тогл фичи включит её._")
-            return "\n".join(lines)
+                lines.append(tg.italic("Группа выключена. Тогл фичи включит её."))
+            return tg.join(*lines, sep="\n")
 
         rows: list[list[Button]] = []
         for cls in classes:
@@ -464,7 +461,7 @@ class SettingsFeature(Feature):
         extra = Keyboard(rows)
         return classes, render, extra
 
-    @paginated("admins", per_page=50, header="👥 Чат-админы", parse_mode="markdown")
+    @paginated("admins", per_page=50, header="👥 Чат-админы", parse_mode="HTML")
     def admins_page(self, ctx: FeatureContext, metadata: str):
         chat_id = int(metadata) if metadata else 0
         can_manage = self._can_manage_chat(ctx, chat_id)
@@ -485,11 +482,11 @@ class SettingsFeature(Feature):
         def render(batch):
             chat = ctx.repository.get_chat(chat_id)
             name = chat.name if chat else str(chat_id)
-            lines = [f"*{escape_markdown(name)}*", ""]
+            lines = [tg.bold(name), ""]
             for u in batch:
                 badge = "★ chat-admin" if u.id in settings.chat_admins else ""
-                lines.append(f"• {escape_markdown(display(u))} {badge}".rstrip())
-            return "\n".join(lines)
+                lines.append(f"• {display(u)} {badge}".rstrip())
+            return tg.join(*lines, sep="\n")
 
         rows: list[list[Button]] = []
         if can_manage:
@@ -505,7 +502,7 @@ class SettingsFeature(Feature):
 
     # ── Roles tab (full editor lives in stage 6 below) ──────────────────────
 
-    @paginated("roles", per_page=50, header="🎭 Роли", parse_mode="markdown")
+    @paginated("roles", per_page=50, header="🎭 Роли", parse_mode="HTML")
     def roles_page(self, ctx: FeatureContext, metadata: str):
         if not ctx.repository.is_admin(ctx.user_id):
             return [], (lambda batch: "Только global-admin"), None
@@ -520,9 +517,9 @@ class SettingsFeature(Feature):
             for r in batch:
                 count_users = sum(1 for ur in ctx.repository.db.user_roles if ur.role_id == r.id)
                 lines.append(
-                    f"• *{escape_markdown(r.name)}* — {count_users} чел · {len(r.permissions)} прав"
+                    tg.join("• ", tg.bold(r.name), f" — {count_users} чел · {len(r.permissions)} прав")
                 )
-            return "\n".join(lines)
+            return tg.join(*lines, sep="\n")
 
         rows: list[list[Button]] = []
         for r in roles:
@@ -543,7 +540,7 @@ class SettingsFeature(Feature):
             return
         await self.paginate(ctx, "role_view", metadata=str(role_id))
 
-    @paginated("role_view", per_page=100, header="", parse_mode="markdown")
+    @paginated("role_view", per_page=100, header="", parse_mode="HTML")
     def role_view_page(self, ctx: FeatureContext, metadata: str):
         if not ctx.repository.is_admin(ctx.user_id):
             return [], (lambda batch: "Только global-admin"), None
@@ -568,10 +565,10 @@ class SettingsFeature(Feature):
 
         def render(batch):
             users_text = "\n".join(
-                f"  • @{escape_markdown(u.username)}" if u.username else f"  • id={u.id}"
+                f"  • @{u.username}" if u.username else f"  • id={u.id}"
                 for u in users_in_role
             ) or "  (никого)"
-            return f"🎭 *{escape_markdown(role.name)}*\n\nПользователи:\n{users_text}"
+            return tg.join("🎭 ", tg.bold(role.name), "\n\nПользователи:\n", users_text)
 
         rows: list[list[Button]] = []
         for perm in known:
@@ -657,7 +654,7 @@ class SettingsFeature(Feature):
         role = Role(id=next_id, name=name, permissions=set())
         ctx.repository.db.roles.append(role)
         await ctx.repository.save()
-        await ctx.reply(f"Роль *{name}* создана. /settings → 🎭 Роли")
+        await ctx.reply(tg.join("Роль ", tg.bold(name), " создана. /settings → 🎭 Роли"))
 
     @on_callback("settings:role_rename", schema="<role_id:int>")
     async def cb_role_rename(self, ctx: FeatureContext, role_id: int):
@@ -677,7 +674,7 @@ class SettingsFeature(Feature):
             return
         role.name = (new_name or "").strip() or role.name
         await ctx.repository.save()
-        await ctx.reply(f"Переименовано в *{role.name}*")
+        await ctx.reply(tg.join("Переименовано в ", tg.bold(role.name)))
 
     @on_callback("settings:role_user_add", schema="<role_id:int>")
     async def cb_role_user_add(self, ctx: FeatureContext, role_id: int):

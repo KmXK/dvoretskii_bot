@@ -7,6 +7,7 @@ import uuid
 from datetime import datetime
 
 from steward.data.models.birthday import Birthday
+from steward.framework import text as tg
 from steward.framework import (
     INITIATOR_ONLY,
     Feature,
@@ -114,7 +115,7 @@ class BirthdayFeature(Feature):
         lines = ["Дни рождения:", ""]
         for b in items:
             lines.append(f"{b.name} — {_format_date(b.day, b.month, b.year)}")
-        await ctx.reply("\n".join(lines))
+        await ctx.reply("\n".join(lines), markdown=False)
 
     @subcommand("remove <name:rest>", description="Удалить", admin=True)
     async def remove(self, ctx: FeatureContext, name: str):
@@ -163,7 +164,7 @@ class BirthdayFeature(Feature):
                 )
             )
         await self.birthdays.save()
-        await ctx.reply(f"Запомнил: {name} — {_format_date(day, month, year)}")
+        await ctx.reply(f"Запомнил: {name} — {_format_date(day, month, year)}", markdown=False)
 
     async def _lookup_celebrity(self, ctx: FeatureContext, name: str):
         if ctx.message is None:
@@ -264,7 +265,7 @@ class BirthdayFeature(Feature):
                 cut = self._format_single_cut(name, description, candidates[0])
             else:
                 cut = self._format_conflict_cut(name, description, candidates)
-            await ctx.edit(f"❌ Отменено\n\n{cut}", html=True)
+            await ctx.edit(tg.join("❌ Отменено\n\n", cut))
             return
         if idx < 0 or idx >= len(candidates):
             await ctx.edit("Неизвестный вариант")
@@ -293,29 +294,26 @@ class BirthdayFeature(Feature):
             f"{_format_date(chosen['day'], chosen['month'], chosen['year'])}"
         )
         cut = self._format_single_cut(name, description, chosen)
-        await ctx.edit(f"{summary}\n\n{cut}", html=True)
+        await ctx.edit(tg.join(summary, "\n\n", cut))
 
     @classmethod
-    def _format_single_cut(cls, name: str, description: str, candidate: dict) -> str:
+    def _format_single_cut(cls, name: str, description: str, candidate: dict) -> tg.Html:
         age = cls._age(candidate["year"])
         age_str = f" ({age} лет)" if age is not None else ""
         sources = candidate.get("sources") or []
         src_lines = "\n".join(f"• {url}" for url in sources[:5]) or "—"
-        return (
-            f"<blockquote expandable>"
-            f"🎂 <b>{name}</b>\n"
-            f"📅 {_format_date(candidate['day'], candidate['month'], candidate['year'])}{age_str}\n\n"
-            f"{description}\n\n"
-            f"📎 <b>Источники</b>:\n{src_lines}"
-            f"</blockquote>"
-        )
+        return tg.expandable(tg.join(
+            "🎂 ", tg.bold(name), "\n📅 ",
+            _format_date(candidate["day"], candidate["month"], candidate["year"]),
+            age_str, "\n\n", description, "\n\n📎 ", tg.bold("Источники"), ":\n", src_lines,
+        ))
 
     @classmethod
     def _format_conflict_body(
         cls, name: str, description: str, candidates: list[dict],
-    ) -> str:
+    ) -> tg.Html:
         lines = [
-            f"🎂 <b>{name}</b>",
+            tg.join("🎂 ", tg.bold(name)),
             "",
             description,
             "",
@@ -327,11 +325,11 @@ class BirthdayFeature(Feature):
             srcs = c.get("sources") or []
             lines.append("")
             lines.append(
-                f"<b>{i}. {_format_date(c['day'], c['month'], c['year'])}{age_str}</b>"
+                tg.bold(f"{i}. {_format_date(c['day'], c['month'], c['year'])}{age_str}")
             )
             for url in srcs[:3]:
                 lines.append(f"  • {url}")
-        return "\n".join(lines)
+        return tg.join(*lines, sep="\n")
 
     @classmethod
     def _format_conflict_view(
@@ -345,7 +343,7 @@ class BirthdayFeature(Feature):
         cls, name: str, description: str, candidates: list[dict],
     ) -> str:
         body = cls._format_conflict_body(name, description, candidates)
-        return f"<blockquote expandable>{body}</blockquote>"
+        return tg.expandable(body)
 
     @staticmethod
     def _parse_lookup_response(raw: str) -> dict:

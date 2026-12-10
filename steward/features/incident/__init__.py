@@ -16,7 +16,7 @@ from steward.framework import (
     paginated,
     subcommand,
 )
-from steward.helpers.formats import escape_markdown
+from steward.framework import text as tg
 
 
 def _format_when(ts: float) -> str:
@@ -116,10 +116,10 @@ class IncidentFeature(Feature):
         await self.incidents.save()
 
         mention = self._admin_mention()
-        body = f"🚨 Инцидент №{incident.id} зафиксирован\n\n{escape_markdown(text)}"
+        body = f"🚨 Инцидент №{incident.id} зафиксирован\n\n{text}"
         if mention:
             body = f"{body}\n\nЗовём {mention}"
-        await ctx.reply(body)
+        await ctx.reply(body, markdown=False)
 
     def _admin_mention(self) -> str:
         """Текстовое упоминание для созыва. Сначала пробуем @KmXKK
@@ -136,7 +136,7 @@ class IncidentFeature(Feature):
                 return f"@{user.username}"
         return ""
 
-    @paginated("incidents", per_page=10, header="📋 Инциденты")
+    @paginated("incidents", per_page=10, header="📋 Инциденты", parse_mode="HTML")
     def incidents_page(self, ctx: FeatureContext, metadata: str):
         chat_str, _, mode = metadata.partition(":")
         chat_id = int(chat_str)
@@ -166,8 +166,7 @@ class IncidentFeature(Feature):
                 ) or f"id{inc.author_id}"
                 when = _format_when(inc.created_at)
                 marker = "🟥" if _is_open(inc) else "✅"
-                safe = escape_markdown(inc.text)
-                lines.append(f"{marker} `{inc.id}`. {when} · {name}: {safe}")
-            return "\n".join(lines)
+                lines.append(tg.join(marker, " ", tg.code(str(inc.id)), f". {when} · {name}: {inc.text}"))
+            return tg.join(*lines, sep="\n")
 
         return items, render

@@ -65,7 +65,7 @@ class TranslateFeature(Feature):
             "message" in data
             and "unsupported target_language_code" in data["message"]
         ):
-            await ctx.reply(f"Язык {lang} не поддерживается для перевода")
+            await ctx.reply(f"Язык {lang} не поддерживается для перевода", markdown=False)
             return
         translated = data["translations"][0]["text"]
-        await ctx.reply(translated)
+        await ctx.reply(translated, markdown=False)

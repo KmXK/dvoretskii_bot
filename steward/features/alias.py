@@ -3,6 +3,7 @@ import logging
 from telegram import MessageEntity
 
 from steward.data.models.command_alias import CommandAlias
+from steward.framework import text as tg
 from steward.framework import (
     Feature,
     FeatureContext,
@@ -51,10 +52,10 @@ class AliasFeature(Feature):
                 "затем `#fine 1 100`."
             )
             return
-        lines = ["*Алиасы этого чата:*", ""]
+        lines = [tg.bold("Алиасы этого чата:"), ""]
         for a in sorted(items, key=lambda x: x.trigger.lower()):
-            lines.append(f"`{a.trigger}` → `{a.expansion}`")
-        await ctx.reply("\n".join(lines))
+            lines.append(tg.join(tg.code(a.trigger), " → ", tg.code(a.expansion)))
+        await ctx.reply(tg.join(*lines, sep="\n"))
 
     @subcommand("add <trigger:str> <expansion:rest>", description="Добавить/обновить алиас")
     async def add(self, ctx: FeatureContext, trigger: str, expansion: str):
@@ -84,18 +85,18 @@ class AliasFeature(Feature):
         verb = "обновлён" if existing is not None else "добавлен"
         hint = ""
         if not expansion.startswith("/"):
-            hint = "\n⚠️ Раскрытие не начинается с `/` — оно будет отправлено как обычный текст."
-        await ctx.reply(f"Алиас `{trigger}` → `{expansion}` {verb}.{hint}")
+            hint = "\n⚠️ Раскрытие не начинается с / — оно будет отправлено как обычный текст."
+        await ctx.reply(tg.join("Алиас ", tg.code(trigger), " → ", tg.code(expansion), f" {verb}.{hint}"))
 
     @subcommand("remove <trigger:str>", description="Удалить алиас")
     async def remove(self, ctx: FeatureContext, trigger: str):
         existing = self._find(ctx.chat_id, trigger.strip())
         if existing is None:
-            await ctx.reply(f"Алиаса `{trigger}` в этом чате нет.")
+            await ctx.reply(tg.join("Алиаса ", tg.code(trigger), " в этом чате нет."))
             return
         self.aliases_col.remove(existing)
         await self.aliases_col.save()
-        await ctx.reply(f"Алиас `{trigger}` удалён.")
+        await ctx.reply(tg.join("Алиас ", tg.code(trigger), " удалён."))
 
     @subcommand("rm <trigger:str>", description="Удалить алиас")
     async def remove_alt(self, ctx: FeatureContext, trigger: str):

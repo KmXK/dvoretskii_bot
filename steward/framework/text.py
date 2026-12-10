@@ -19,12 +19,24 @@ def literal(value: str) -> Html:
     return Html(escape(value))
 
 
-def join(*parts: str) -> Html:
-    return Html("".join(part if isinstance(part, Html) else literal(part) for part in parts))
+def join(*parts: str, sep: str = "") -> Html:
+    return Html(literal(sep).join(part if isinstance(part, Html) else literal(part) for part in parts))
 
 
 def bold(value: str) -> Html:
     return Html(f"<b>{join(value)}</b>")
+
+
+def italic(value: str) -> Html:
+    return Html(f"<i>{join(value)}</i>")
+
+
+def code(value: str) -> Html:
+    return Html(f"<code>{literal(value)}</code>")
+
+
+def pre(value: str) -> Html:
+    return Html(f"<pre>{literal(value)}</pre>")
 
 
 def link(label: str, url: str) -> Html:

@@ -322,7 +322,7 @@ class CurseFeature(Feature):
             return
         user_id = _resolve_user_id(self, user, ctx.chat_id)
         if user_id is None:
-            await ctx.reply(f"Не нашёл юзера {user}.")
+            await ctx.reply(f"Не нашёл юзера {user}.", markdown=False)
             return
         participant = self.curse_participants.find_by(user_id=user_id)
         if participant is None:
@@ -550,7 +550,8 @@ class CurseFeature(Feature):
 
         if remaining <= 0:
             await ctx.reply(
-                f"Наказание засчитано: {paid} {punishment.title}. Долг закрыт."
+                f"Наказание засчитано: {paid} {punishment.title}. Долг закрыт.",
+                markdown=False,
             )
             return
 
