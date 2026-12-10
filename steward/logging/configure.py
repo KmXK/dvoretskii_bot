@@ -3,6 +3,7 @@ import logging
 import coloredlogs
 
 from steward.logging.logging_filters import ReplaceFilter
+from steward.logging.web_log import enable_web_log
 
 
 def configure_logging(
@@ -40,6 +41,11 @@ def configure_logging(
         #        ],
     ]:
         logging.getLogger("httpx").addFilter(filter)
+
+    try:
+        enable_web_log(token)
+    except OSError:
+        logging.exception("Cannot open the web app log")
 
     global logger
     logger = logging.getLogger(__name__)  # logger for current application

@@ -100,7 +100,7 @@ SETTINGS_ONLY = (
 )
 
 APPLICATION = (
-    Entry("logs.LogsFeature", "logs"),
+    Entry("logs.LogsFeature", "logs", http="steward.features.logs.http"),
     Entry("_special.ai_router.AiRouterHandler", "airouterhandler"),
     Entry("_special.help.HelpFeature", "help"),
 )
