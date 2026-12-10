@@ -92,9 +92,16 @@ Before updating the code, back up the active database. Git pulls from
 
 ### Admin log access
 
-A signed-in bot admin can view the journal at `/admin/logs` or open **Логи бота**
-under **Администрирование** in the Mini App. The page shows the latest 500 lines
-and refreshes automatically while open.
+A signed-in bot admin can view the journal at `/admin/logs` or open **Логи контейнеров**
+under **Администрирование** in the Mini App. The page refreshes while open and
+can filter the latest 500 events by container, level, or text. Expand a row to
+read the full log entry or stack trace.
+
+Compose forwards service stdout/stderr to the `log-collector` on the host's
+loopback UDP port 15140. Set `CONTAINER_LOG_PORT` in `.env` if that port is in
+use. The collector keeps two rotating files of about 2 MiB per service in the
+`container-logs` Docker volume. Container history starts when Compose enables
+this driver. Docker also keeps its local log cache for `docker compose logs`.
 
 A signed-in bot admin can open `/api/admin/logs?limit=100` on the Mini App
 domain. The response is UTF-8 plain text, oldest line first. The default is
@@ -102,6 +109,10 @@ domain. The response is UTF-8 plain text, oldest line first. The default is
 writes its Python log records to `data/logs/bot.log` and keeps one rotated
 file of about 2 MiB. Both files survive container replacement. Collection
 starts with the first launch of this version.
+
+Use `/api/admin/logs?format=json&container=all` for the structured journal,
+or replace `all` with a Compose service name. A `container` query without
+`format=json` returns that container's recent entries as plain text.
 
 An agent can use the Mini App's existing device pairing flow. Start pairing
 as a device and have the admin approve the Telegram link, or use the

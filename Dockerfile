@@ -13,6 +13,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 
 WORKDIR /app
 
+RUN install -d -o 1000 -g 1000 -m 0700 /app/container-logs
+
 COPY requirements*.txt ./
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install -r ${REQUIREMENTS}
