@@ -33,6 +33,12 @@ class OpenRouterModel:
     FAST = "google/gemini-2.5-flash"
 
 
+OPENROUTER_PRESETS = {
+    "grok": OpenRouterModel.GROK_4_FAST,
+    "deepseek": OpenRouterModel.DEEPSEEK,
+}
+
+
 def get_prompt(prompt_name: str):
     with open(f"prompts/{prompt_name}.txt", "r", encoding="utf-8") as f:
         return f.read()
@@ -554,9 +560,11 @@ def _text_routes(model: str) -> list[tuple[str, str]]:
     routes = []
     if selected == "gpt" and configured_keys():
         routes.append(("openai", model))
-    elif selected in ("grok", "deepseek") and environ.get("OPENROUTER_KEY"):
-        primary = OpenRouterModel.GROK_4_FAST if selected == "grok" else OpenRouterModel.DEEPSEEK
-        if model == OpenRouterModel.GROK_4_FAST_ONLINE:
+    elif environ.get("OPENROUTER_KEY") and (
+        selected in OPENROUTER_PRESETS or (_ai_settings and selected in _ai_settings.ai_openrouter_models)
+    ):
+        primary = OPENROUTER_PRESETS.get(selected, selected)
+        if model == OpenRouterModel.GROK_4_FAST_ONLINE and not primary.endswith(":online"):
             primary += ":online"
         routes.append(("openrouter", primary))
 

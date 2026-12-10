@@ -68,6 +68,7 @@ from .user_fact import UserFact
 class Database:
     admin_ids: set[int] = field(default_factory=set)
     ai_provider: str = "gpt"
+    ai_openrouter_models: list[str] = field(default_factory=list)
     ai_messages: dict[str, AiMessage] = field(default_factory=dict)
     army: list[Army] = field(default_factory=list)
     chats: list[Chat] = field(default_factory=list)
