@@ -1,16 +1,8 @@
-from typing import AsyncIterator, ClassVar
+from typing import ClassVar
 
 from steward.features._persona import AiPersonaFeature
-from steward.helpers.ai import (
-    DIANA_PROMPT,
-    OpenRouterModel,
-    make_text_query,
-    make_text_stream,
-)
+from steward.helpers.ai import DIANA_PROMPT
 from steward.helpers.limiter import Duration
-
-
-_GROK = OpenRouterModel.GROK_4_FAST
 
 
 class DianaFeature(AiPersonaFeature):
@@ -23,6 +15,7 @@ class DianaFeature(AiPersonaFeature):
     ]
 
     persona_name: ClassVar[str] = "diana"
+    system_prompt = DIANA_PROMPT
     aliases_in_chat: ClassVar[tuple[str, ...]] = ("грязная диана", "диана")
     greeting: ClassVar[str | None] = "Алло… слушаю тебя."
     allowed_chats_key: ClassVar[str | None] = "diana_allowed_chats"
@@ -35,11 +28,3 @@ class DianaFeature(AiPersonaFeature):
     private_allow_message: ClassVar[str] = "В личке Диана и так всегда с тобой."
     allow_on_message: ClassVar[str] = "Диана теперь доступна всем в этом чате."
     allow_off_message: ClassVar[str] = "Диана больше не работает в этом чате."
-
-    async def _call(self, user_id: int, messages: list[tuple[str, str]]) -> str:
-        return await make_text_query(user_id, _GROK, messages, DIANA_PROMPT)
-
-    async def _stream(
-        self, user_id: int, messages: list[tuple[str, str]]
-    ) -> AsyncIterator[str]:
-        return await make_text_stream(user_id, _GROK, messages, DIANA_PROMPT)
