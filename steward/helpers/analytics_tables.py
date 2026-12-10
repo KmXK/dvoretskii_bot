@@ -4,7 +4,7 @@ import re
 import sys
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from html import unescape
+from html import escape, unescape
 from math import isfinite
 from pathlib import Path
 
@@ -119,6 +119,49 @@ class QueryResult:
                 break
             rows.append(line)
         return tg.join(header, tg.join(*rows, sep=separator), sep="\n\n")
+
+    def rich_table(self, *, collapsible: bool) -> str:
+        if not self.rows:
+            return "<p>Нет строк для выбранных условий.</p>"
+
+        numeric = {
+            col for col in self.columns
+            if all(row[col] is None or isinstance(row[col], (int, float)) for row in self.rows)
+        }
+        heading = []
+        for col in self.columns:
+            align = "right" if col in numeric else "left"
+            heading.append(f'<th align="{align}">{escape(col)}</th>')
+        table_start = "<table striped compact><tr>" + "".join(heading) + "</tr>"
+        rows = []
+        # Leave room for headings, notes and the surrounding blocks in the rich message.
+        remaining = 24000
+        for row in self.rows[:480]:
+            values = [_cell(col, row[col]) for col in self.columns]
+            remaining -= sum(map(len, values))
+            if remaining < 0:
+                break
+            cells = []
+            for col, value in zip(self.columns, values):
+                align = "right" if col in numeric else "left"
+                cells.append(f'<td align="{align}">{escape(value)}</td>')
+            rows.append("<tr>" + "".join(cells) + "</tr>")
+
+        def table(body: list[str]) -> str:
+            return table_start + "".join(body) + "</table>"
+
+        shown = len(rows)
+        if collapsible:
+            html = f"<details><summary>Данные графика · {shown}</summary>{table(rows)}</details>"
+        elif shown > 12:
+            html = table(rows[:8]) + (
+                f"<details><summary>Ещё строк: {shown - 8}</summary>{table(rows[8:])}</details>"
+            )
+        else:
+            html = table(rows)
+        if shown < len(self.rows):
+            html += f"<footer>Показано строк: {shown} из {len(self.rows)}</footer>"
+        return html
 
 
 def _records(db, table):
