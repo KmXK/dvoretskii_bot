@@ -35,8 +35,7 @@ export default function Panorama({ round, mapsKey, keyCount, onGuess, countdown 
   useEffect(() => {
     if (!widget) return
     const node = viewport.current
-    // At narrow widths the widget can put its street title and provider link in the
-    // same part of the header. Give them separate space, then fit the whole view.
+    // Keep the widget in its wide layout so the address and map link stay in its header.
     const fit = () => node.style.setProperty('--widget-scale', String(Math.min(1, node.clientWidth / 560) || 1))
     fit()
     const observer = new ResizeObserver(fit)
@@ -89,18 +88,15 @@ export default function Panorama({ round, mapsKey, keyCount, onGuess, countdown 
     <div ref={frame} className={expanded
       ? 'fixed inset-0 z-[100] flex flex-col bg-black pt-[max(env(safe-area-inset-top),var(--tg-content-safe-area-inset-top,0px))] pb-[max(env(safe-area-inset-bottom),var(--tg-content-safe-area-inset-bottom,0px))]'
       : 'relative flex h-[48svh] min-h-64 max-h-[34rem] flex-col overflow-hidden rounded-2xl bg-black'}>
-      <div ref={viewport} className="relative min-h-0 flex-1 overflow-hidden">
+      <div ref={viewport} className="relative min-h-0 flex-1 overflow-clip">
+        {/* Clip the cross-origin widget’s 64px header above the viewport. Anchor its credits at the bottom. */}
         {widget
           ? <iframe key={retry} src={round.panorama} title="Уличная панорама раунда"
-              allow="fullscreen 'none'" className="absolute left-0 top-0 block origin-top-left border-0"
-              style={{ width: 'calc(100% / var(--widget-scale, 1))', height: 'calc(100% / var(--widget-scale, 1))',
+              allow="fullscreen 'none'" className="absolute bottom-0 left-0 block origin-bottom-left border-0"
+              style={{ width: 'calc(100% / var(--widget-scale, 1))', height: 'calc((100% + 64px) / var(--widget-scale, 1))',
                 transform: 'scale(var(--widget-scale, 1))' }} />
-          : <div ref={box} className="absolute inset-0" />}
-        {/* The cross-origin widget puts its address at top right (up to half the width),
-            beside its controls. Keep the provider link at top left and the credits below visible. */}
-        <div className={widget
-          ? 'absolute right-0 top-0 flex h-16 w-[calc(50%+76px*var(--widget-scale,1))] items-center justify-end rounded-bl-xl bg-spotify-dark px-3'
-          : 'absolute right-3 top-3'}>
+          : <div ref={box} className="belarus-panorama-player absolute inset-0" />}
+        <div className="absolute right-3 top-3">
           <button ref={toggleButton} type="button" aria-pressed={expanded} onClick={toggle}
             className="flex min-h-11 items-center gap-2 rounded-xl bg-spotify-dark px-3 font-semibold text-white">
             {expanded ? <Minimize size={18} /> : <Maximize size={18} />}
