@@ -11,6 +11,7 @@ from telegram.request import BaseRequest
 
 from steward.bot.context import ChatBotContext
 from steward.data.repository import Repository, Storage
+from tests.telegram_markup import visible_text
 
 CHAT_ID = -100123456789
 DEFAULT_USER_ID = 12345
@@ -51,6 +52,13 @@ class MockRequest(BaseRequest):
             except Exception:
                 pass
         self.calls.append((endpoint, params))
+        if params.get("parse_mode"):
+            try:
+                for field in ("text", "caption"):
+                    if field in params:
+                        visible_text(params[field], params["parse_mode"])
+            except ValueError as exc:
+                return 400, json.dumps({"ok": False, "error_code": 400, "description": str(exc)}).encode()
 
         chat = {"id": CHAT_ID, "type": "group", "title": "Test"}
         msg = {

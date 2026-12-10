@@ -39,7 +39,8 @@ class TimezoneFeature(Feature):
         if result is None:
             await ctx.reply(
                 f"❌ Город «{q}» не найден.\n"
-                "Попробуй название по-английски или укажи смещение, например +3"
+                "Попробуй название по-английски или укажи смещение, например +3",
+                markdown=False,
             )
             return
         await ctx.reply(_display(result))

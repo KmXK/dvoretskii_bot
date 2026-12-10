@@ -37,6 +37,7 @@ from steward.framework import (
     subcommand,
     wizard,
 )
+from steward.framework import text as tg
 from steward.helpers.bills_money import minor_from_float, minor_to_display
 from steward.helpers.bills_notifications import send_bill_notification
 from steward.helpers.bills_person_match import match_name, update_chat_last_seen
@@ -262,15 +263,15 @@ class BillsFeature(Feature):
         )
         if status == "added":
             await self.repository.save()
-            await ctx.reply(f"✅ В этом чате «{nick}» = {person.display_name}.")
+            await ctx.reply(f"✅ В этом чате «{nick}» = {person.display_name}.", markdown=False)
         elif status == "exists":
-            await ctx.reply(f"«{nick}» уже указывает на {person.display_name}.")
+            await ctx.reply(f"«{nick}» уже указывает на {person.display_name}.", markdown=False)
         elif status == "conflict":
             other = self.repository.get_bill_person(entry.person_id)
-            await ctx.reply(
-                f"«{nick}» в этом чате уже занят: {other.display_name if other else '?'}.\n"
-                f"Удали через `/bills nick remove {nick}` или выбери другой ник."
-            )
+            await ctx.reply(tg.join(
+                f"«{nick}» в этом чате уже занят: {other.display_name if other else '?'}.\n",
+                "Удали через ", tg.code(f"/bills nick remove {nick}"), " или выбери другой ник.",
+            ))
         else:
             await ctx.reply("Не получилось.")
 
@@ -285,9 +286,9 @@ class BillsFeature(Feature):
         removed = self.repository.remove_chat_nickname(ctx.chat_id, nick)
         if removed:
             await self.repository.save()
-            await ctx.reply(f"✅ «{nick}» удалена.")
+            await ctx.reply(f"✅ «{nick}» удалена.", markdown=False)
         else:
-            await ctx.reply(f"«{nick}» не найдена.")
+            await ctx.reply(f"«{nick}» не найдена.", markdown=False)
 
     async def _show_nicks(self, ctx: FeatureContext):
         by_id = self._persons()
@@ -304,16 +305,16 @@ class BillsFeature(Feature):
             if not grouped:
                 await ctx.reply("Кличек пока нет. Задавай в чатах: `/bills nick <ник> = @user`.")
                 return
-            lines = ["📛 *Клички по чатам:*"]
+            lines = [tg.bold("📛 Клички по чатам:")]
             for cid, nicks in grouped.items():
                 chat = chats_by_id.get(cid)
                 title = chat.name if chat else f"chat {cid}"
-                lines.append(f"\n*{title}*")
+                lines.append(tg.join("\n", tg.bold(title)))
                 for n in sorted(nicks, key=lambda x: x.nick.casefold()):
                     p = by_id.get(n.person_id)
                     pname = p.display_name if p else "?"
                     lines.append(f"  • {n.nick} → {pname}")
-            await ctx.reply("\n".join(lines))
+            await ctx.reply(tg.join(*lines, sep="\n"))
             return
 
         nicks = self.repository.list_chat_nicknames(ctx.chat_id)
@@ -323,12 +324,12 @@ class BillsFeature(Feature):
                 "или ответом на сообщение — `/bills bind <ник>`."
             )
             return
-        lines = ["📛 *Клички этого чата:*"]
+        lines = [tg.bold("📛 Клички этого чата:")]
         for n in sorted(nicks, key=lambda x: x.nick.casefold()):
             p = by_id.get(n.person_id)
             pname = p.display_name if p else "?"
             lines.append(f"  • {n.nick} → {pname}")
-        await ctx.reply("\n".join(lines))
+        await ctx.reply(tg.join(*lines, sep="\n"))
 
     async def _show_chat_aliases(self, ctx: FeatureContext):
         if self._is_dm(ctx.chat_id, ctx.user_id):
@@ -340,26 +341,26 @@ class BillsFeature(Feature):
             if not chats:
                 await ctx.reply("Ты пока не в общих чатах с ботом.")
                 return
-            lines = ["💬 *Чаты, доступные тебе:*"]
+            lines = [tg.bold("💬 Чаты, доступные тебе:")]
             for c in chats:
                 aliases_str = (
                     f"  · алиасы: {', '.join(c.aliases)}" if c.aliases else ""
                 )
-                lines.append(f"  • *{c.name}* (id `{c.id}`){aliases_str}")
+                lines.append(tg.join("  • ", tg.bold(c.name), " (id ", tg.code(str(c.id)), ")", aliases_str))
             lines.append(
-                "\nЧтобы добавить алиас — зайди в чат и выполни `/bills chat <alias>`."
+                tg.join("\nЧтобы добавить алиас — зайди в чат и выполни ", tg.code("/bills chat <alias>"), ".")
             )
-            await ctx.reply("\n".join(lines))
+            await ctx.reply(tg.join(*lines, sep="\n"))
             return
         chat = self.repository.get_chat(ctx.chat_id)
         if not chat:
             await ctx.reply("Этот чат пока не учтён.")
             return
         aliases_str = ", ".join(chat.aliases) if chat.aliases else "(нет)"
-        await ctx.reply(
-            f"💬 *{chat.name}*\nАлиасы: {aliases_str}\n\n"
-            f"Добавить: `/bills chat <alias>` · Удалить: `/bills chat remove <alias>`"
-        )
+        await ctx.reply(tg.join(
+            "💬 ", tg.bold(chat.name), "\nАлиасы: ", aliases_str, "\n\nДобавить: ",
+            tg.code("/bills chat <alias>"), " · Удалить: ", tg.code("/bills chat remove <alias>"),
+        ))
 
     async def _bind_via_reply(self, ctx: FeatureContext, nick: str, *, self_bind: bool):
         if self._is_dm(ctx.chat_id, ctx.user_id):
@@ -401,20 +402,21 @@ class BillsFeature(Feature):
         )
         if status == "conflict":
             other = self.repository.get_bill_person(entry.person_id)
-            await ctx.reply(
-                f"«{nick}» в этом чате уже занят: {other.display_name if other else '?'}.\n"
-                f"Удали через `/bills nick remove {nick}` или выбери другой ник."
-            )
+            await ctx.reply(tg.join(
+                f"«{nick}» в этом чате уже занят: {other.display_name if other else '?'}.\n",
+                "Удали через ", tg.code(f"/bills nick remove {nick}"), " или выбери другой ник.",
+            ))
             return
         await self.repository.save()
         if status == "exists":
-            await ctx.reply(f"✅ «{nick}» уже = {person.display_name}.")
+            await ctx.reply(f"✅ «{nick}» уже = {person.display_name}.", markdown=False)
         else:
             await ctx.reply(
                 f"✅ Запомнил: в этом чате «{nick}» = {person.display_name} "
                 f"(@{target_user.username})."
                 if target_user.username else
-                f"✅ Запомнил: в этом чате «{nick}» = {person.display_name}."
+                f"✅ Запомнил: в этом чате «{nick}» = {person.display_name}.",
+                markdown=False,
             )
 
     def _unbound_persons_for_chat(self, chat_id: int) -> list:
@@ -741,7 +743,8 @@ class BillsFeature(Feature):
         if added:
             await self.repository.save()
         await ctx.reply(
-            f"✅ Добавлено {len(added)} псевдонимов для {person.display_name}: {', '.join(added)}"
+            f"✅ Добавлено {len(added)} псевдонимов для {person.display_name}: {', '.join(added)}",
+            markdown=False,
         )
 
     # -- Per-chat nicknames --
@@ -800,9 +803,9 @@ class BillsFeature(Feature):
             removed = self.repository.remove_chat_alias(ctx.chat_id, target)
             if removed:
                 await self.repository.save()
-                await ctx.reply(f"✅ Алиас «{target}» удалён.")
+                await ctx.reply(f"✅ Алиас «{target}» удалён.", markdown=False)
             else:
-                await ctx.reply(f"Алиас «{target}» не найден.")
+                await ctx.reply(f"Алиас «{target}» не найден.", markdown=False)
             return
         if self._is_dm(ctx.chat_id, ctx.user_id):
             await ctx.reply(
@@ -813,13 +816,14 @@ class BillsFeature(Feature):
         result = self.repository.add_chat_alias(ctx.chat_id, alias)
         if result == "added":
             await self.repository.save()
-            await ctx.reply(f"✅ Чат теперь также откликается на «{alias}».")
+            await ctx.reply(f"✅ Чат теперь также откликается на «{alias}».", markdown=False)
         elif result == "exists":
-            await ctx.reply(f"Алиас «{alias}» уже задан.")
+            await ctx.reply(f"Алиас «{alias}» уже задан.", markdown=False)
         elif result == "conflict":
             owner = self.repository.find_chat_by_alias(alias)
             await ctx.reply(
-                f"«{alias}» уже занят чатом «{owner.name if owner else '?'}»."
+                f"«{alias}» уже занят чатом «{owner.name if owner else '?'}».",
+                markdown=False,
             )
         else:
             await ctx.reply("Не получилось.")
@@ -1422,7 +1426,7 @@ class BillsFeature(Feature):
             state.parsed_transactions, by_id, state.currency, state.resolved_map,
         )
         await ctx.edit(
-            f"✏️ Редактирование «{bill.name}» (#{bill.id})\n\n{preview}",
+            f"✏️ Редактирование «{fmt.md_inline(bill.name)}» (#{bill.id})\n\n{preview}",
             keyboard=fmt.kb_confirm(self),
         )
         if ctx.callback_query and ctx.callback_query.message:
@@ -1659,7 +1663,8 @@ class BillsFeature(Feature):
         else:
             await ctx.edit(
                 f"💸 Платёж {minor_to_display(amount, currency)} → {creditor.display_name} зарегистрирован.\n"
-                f"Ждём подтверждения."
+                f"Ждём подтверждения.",
+                markdown=False,
             )
 
     # In-session callback schemas (registered so feature.cb() can build buttons; bodies
@@ -1737,6 +1742,7 @@ class BillsFeature(Feature):
             await ctx.edit(
                 f"Предложение для «{bill.name}».\nОтправляй фото, голосовые или текст.",
                 keyboard=fmt.kb_collect(self, state.context_items),
+                markdown=False,
             )
         except Exception:
             pass
@@ -1814,7 +1820,8 @@ class BillsFeature(Feature):
         await self.repository.save()
         if approve:
             await ctx.edit(
-                f"✅ Одобрено, {len(suggestion.proposed_tx)} позиций добавлено в «{bill.name}»."
+                f"✅ Одобрено, {len(suggestion.proposed_tx)} позиций добавлено в «{bill.name}».",
+                markdown=False,
             )
         else:
             await ctx.edit("❌ Предложение отклонено.")

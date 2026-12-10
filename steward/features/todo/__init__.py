@@ -58,6 +58,7 @@ class TodoFeature(Feature):
         await ctx.reply(
             f'Событие "{todo.text}" завершено!\n\nХотите добавить достижение?',
             keyboard=kb,
+            markdown=False,
         )
 
     @subcommand("remove <id:int>", description="Удалить")
@@ -68,7 +69,7 @@ class TodoFeature(Feature):
             return
         self.todos.remove(todo)
         await self.todos.save()
-        await ctx.reply(f'Событие "{todo.text}" удалено')
+        await ctx.reply(f'Событие "{todo.text}" удалено', markdown=False)
 
     @subcommand("<text:rest>", description="Добавить событие", catchall=True)
     async def add(self, ctx: FeatureContext, text: str):
@@ -93,7 +94,7 @@ class TodoFeature(Feature):
             pass
         await self.start_wizard("todo:ask_reward", ctx, todo_id=todo_id)
 
-    @paginated("todos", per_page=10, header="Список событий")
+    @paginated("todos", per_page=10, header="Список событий", parse_mode="HTML")
     def todos_page(self, ctx: FeatureContext, metadata: str):
         chat_id = int(metadata)
         if chat_id != ctx.chat_id:

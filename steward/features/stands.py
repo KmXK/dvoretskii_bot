@@ -41,7 +41,7 @@ class StandsFeature(Feature):
 
     @subcommand("", description="Список")
     async def view(self, ctx: FeatureContext):
-        await ctx.reply(self._build_list(ctx.chat_id))
+        await ctx.reply(self._build_list(ctx.chat_id), markdown=False)
 
     @subcommand("add <name:rest>", description="Добавить пользователя")
     async def add(self, ctx: FeatureContext, name: str):
@@ -52,7 +52,8 @@ class StandsFeature(Feature):
         if existing is not None:
             await ctx.reply(
                 f"Пользователь «{stand_name}» уже привязан к "
-                f"@{existing.username or existing.id}"
+                f"@{existing.username or existing.id}",
+                markdown=False,
             )
             return
         owner_ids: dict[str, int] = {}
@@ -74,13 +75,13 @@ class StandsFeature(Feature):
             raise ValidationArgumentsError()
         user = self._visible_by_stand(ctx.chat_id, stand_name)
         if user is None:
-            await ctx.reply(f"Пользователь «{stand_name}» не найден.")
+            await ctx.reply(f"Пользователь «{stand_name}» не найден.", markdown=False)
             return
         user.stand_name = None
         user.stand_description = None
         user.stand_aliases = []
         await self.users.save()
-        await ctx.reply(f"Пользователь «{stand_name}» удален.")
+        await ctx.reply(f"Пользователь «{stand_name}» удален.", markdown=False)
 
     @wizard(
         "stands:add",
@@ -115,13 +116,14 @@ class StandsFeature(Feature):
 
         if target.stand_name and target.stand_name.strip():
             await ctx.reply(
-                f"У @{target.username or target.id} уже есть пользователь «{target.stand_name}»."
+                f"У @{target.username or target.id} уже есть пользователь «{target.stand_name}».",
+                markdown=False,
             )
             return
 
         same = self._by_stand(stand_name)
         if same is not None and same.id != target.id:
-            await ctx.reply(f"Пользователь «{stand_name}» уже привязан к другому владельцу.")
+            await ctx.reply(f"Пользователь «{stand_name}» уже привязан к другому владельцу.", markdown=False)
             return
 
         target.stand_name = stand_name
@@ -130,7 +132,8 @@ class StandsFeature(Feature):
         await self.users.save()
         await ctx.reply(
             f"Готово. Пользователь «{target.stand_name}» сохранен для "
-            f"@{target.username or target.id}."
+            f"@{target.username or target.id}.",
+            markdown=False,
         )
         asyncio.create_task(
             self._extract_aliases(target.id, stand_name, description)

@@ -199,7 +199,7 @@ class FuckFeature(Feature):
         identifier = target.strip().split()[0] if target.strip() else ""
         resolved = await self._resolve_target(ctx, identifier=identifier)
         if resolved is None:
-            await ctx.reply(f"Не нашёл {identifier}. Либо имя без @ скрыто, либо такого юзера нет.")
+            await ctx.reply(f"Не нашёл {identifier}. Либо имя без @ скрыто, либо такого юзера нет.", markdown=False)
             return
         target_id, target_name = resolved
         await self._run(ctx, target_id, target_name)
@@ -397,11 +397,11 @@ class SexFeature(FuckFeature):
     async def do_pair(self, ctx: FeatureContext, a: str, b: str):
         ra = await self._resolve_target_arg(a)
         if ra is None:
-            await ctx.reply(f"Не нашёл {a}. Либо приватность, либо нет такого юзера.")
+            await ctx.reply(f"Не нашёл {a}. Либо приватность, либо нет такого юзера.", markdown=False)
             return
         rb = await self._resolve_target_arg(b)
         if rb is None:
-            await ctx.reply(f"Не нашёл {b}. Либо приватность, либо нет такого юзера.")
+            await ctx.reply(f"Не нашёл {b}. Либо приватность, либо нет такого юзера.", markdown=False)
             return
         a_id, a_name = ra
         b_id, b_name = rb

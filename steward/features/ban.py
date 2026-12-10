@@ -46,7 +46,7 @@ class BanFeature(Feature):
         sender_id = ctx.user_id
         user = self._resolve_user(identifier, chat_id)
         if user is None:
-            await ctx.reply(f"Пользователь {identifier} не найден")
+            await ctx.reply(f"Пользователь {identifier} не найден", markdown=False)
             return
         if user.id == sender_id:
             return
@@ -58,7 +58,7 @@ class BanFeature(Feature):
         self.banned.replace_all(keep)
         await self.banned.save()
         display = f"@{user.username}" if user.username else str(user.id)
-        await ctx.reply(f"Бан для {display} снят")
+        await ctx.reply(f"Бан для {display} снят", markdown=False)
 
     @subcommand("<identifier:str> <duration:rest>", description="Забанить пользователя")
     async def ban(self, ctx: FeatureContext, identifier: str, duration: str):
@@ -68,7 +68,7 @@ class BanFeature(Feature):
 
         user = self._resolve_user(identifier, chat_id)
         if user is None:
-            await ctx.reply(f"Пользователь {identifier} не найден")
+            await ctx.reply(f"Пользователь {identifier} не найден", markdown=False)
             return
         delta = parse_duration(duration)
         if delta is None:
@@ -81,7 +81,8 @@ class BanFeature(Feature):
         await self.banned.save()
         display = f"@{user.username}" if user.username else str(user.id)
         await ctx.reply(
-            f"Бан для {display} включен на {format_timedelta(delta)}. Сообщения будут удаляться."
+            f"Бан для {display} включен на {format_timedelta(delta)}. Сообщения будут удаляться.",
+            markdown=False,
         )
 
     def _resolve_user(self, identifier: str, chat_id: int) -> User | None:

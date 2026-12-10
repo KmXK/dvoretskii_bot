@@ -36,28 +36,28 @@ class AdminFeature(Feature):
             await ctx.reply("Админов нет")
             return
         lines = [self._display(uid) for uid in ids]
-        await ctx.reply("\n".join(["Админы:", "", *lines]))
+        await ctx.reply("\n".join(["Админы:", "", *lines]), markdown=False)
 
     @subcommand("add <target:str>", description="Добавить админа (@username или id)")
     async def add(self, ctx: FeatureContext, target: str):
         user_id, error = self._resolve(target)
         if user_id is None:
-            await ctx.reply(error)
+            await ctx.reply(error, markdown=False)
             return
         if not self.admin_ids.add(user_id):
             await ctx.reply("Такой админ уже есть")
             return
         await self.admin_ids.save()
-        await ctx.reply(f"Админ {self._display(user_id)} добавлен")
+        await ctx.reply(f"Админ {self._display(user_id)} добавлен", markdown=False)
 
     @subcommand("remove <target:str>", description="Удалить админа (@username или id)")
     async def remove(self, ctx: FeatureContext, target: str):
         user_id, error = self._resolve(target)
         if user_id is None:
-            await ctx.reply(error)
+            await ctx.reply(error, markdown=False)
             return
         if not self.admin_ids.remove(user_id):
             await ctx.reply("Ошибка. Админа с таким id не существует")
             return
         await self.admin_ids.save()
-        await ctx.reply(f"Админ {self._display(user_id)} удалён")
+        await ctx.reply(f"Админ {self._display(user_id)} удалён", markdown=False)

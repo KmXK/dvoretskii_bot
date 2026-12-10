@@ -2,7 +2,7 @@ import logging
 import tempfile
 from pathlib import Path
 
-from steward.framework import Feature, FeatureContext, subcommand
+from steward.framework import Feature, FeatureContext, subcommand, text as tg
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.media import fetch_tg_file_to, run_ffmpeg
 
@@ -12,11 +12,11 @@ _RATE_LIMIT = "SHAZAM_REQUESTS"
 
 
 def _format_track(track: dict) -> str:
-    title = track.get("title", "?")
-    artist = track.get("subtitle", "?")
+    title = track.get("title") or "?"
+    artist = track.get("subtitle") or "?"
     shazam_url = track.get("url", "")
 
-    lines = [f"🎵 <b>{title}</b> — {artist}"]
+    lines = [tg.join("🎵 ", tg.bold(title), " — ", artist)]
 
     hub = track.get("hub", {})
     providers = hub.get("providers", [])
@@ -26,13 +26,13 @@ def _format_track(track: dict) -> str:
         actions = provider.get("actions", [])
         uri = next((a.get("uri", "") for a in actions if a.get("uri")), "")
         if uri and caption:
-            links.append(f'<a href="{uri}">{caption}</a>')
+            links.append(tg.link(caption, uri))
     if links:
-        lines.append(" | ".join(links))
+        lines.append(tg.join(*links, sep=" | "))
     elif shazam_url:
-        lines.append(f'<a href="{shazam_url}">Shazam</a>')
+        lines.append(tg.link("Shazam", shazam_url))
 
-    return "\n".join(lines)
+    return tg.join(*lines, sep="\n")
 
 
 def _file_id_from_message(message) -> str | None:

@@ -26,7 +26,7 @@ from steward.framework import (
     subcommand,
     wizard,
 )
-from steward.helpers.formats import escape_markdown, format_lined_list
+from steward.helpers.formats import format_lined_list
 from steward.helpers.tg_update_helpers import get_message
 from steward.helpers.tiktok import (
     POLL_MINUTES, fetch_profile, find_tiktok_link, resolve_username, tiktok_session,
@@ -162,7 +162,7 @@ class SubscribeFeature(Feature):
 
         await ctx.reply(f"Подписка на {subscription.display_name} (ID {id}) удалена", markdown=False)
 
-    @paginated("subs", per_page=15, header="Подписки чата")
+    @paginated("subs", per_page=15, header="Подписки чата", parse_mode="HTML")
     def subs_page(self, ctx: FeatureContext, metadata: str):
         chat_id = int(metadata)
         if chat_id != ctx.chat_id:
@@ -177,7 +177,7 @@ class SubscribeFeature(Feature):
                     if sub.source == "tiktok"
                     else ", ".join(t.strftime("%H:%M") for t in sub.times)
                 )
-                return f"{escape_markdown(sub.display_name)} ({sub.id}) - {schedule}"
+                return f"{sub.display_name} ({sub.id}) - {schedule}"
 
             return format_lined_list(
                 items=[(sub.id, fmt(sub)) for sub in batch],

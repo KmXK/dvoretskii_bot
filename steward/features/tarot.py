@@ -185,4 +185,4 @@ class TarotFeature(Feature):
                 os.unlink(out_path)
         except Exception as e:
             logger.exception("Tarot failed: %s", e)
-            await ctx.reply(f"Произошла ошибка при гадании на картах таро: {e}")
+            await ctx.reply(f"Произошла ошибка при гадании на картах таро: {e}", markdown=False)

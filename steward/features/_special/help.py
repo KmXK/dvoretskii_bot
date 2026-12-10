@@ -105,19 +105,19 @@ class HelpFeature(Feature):
     async def details(self, ctx: FeatureContext, command: str):
         handler = _find_handler(self._handlers, command)
         if handler is None:
-            await ctx.reply(f"Команда {command!r} не найдена")
+            await ctx.reply(f"Команда {command!r} не найдена", markdown=False)
             return
         if handler.only_for_admin and not ctx.repository.is_admin(ctx.user_id):
-            await ctx.reply(f"Команда {command!r} не найдена")
+            await ctx.reply(f"Команда {command!r} не найдена", markdown=False)
             return
         if getattr(handler, "only_for_chat_admin", False) and not (
             ctx.repository.is_admin(ctx.user_id)
             or ctx.repository.is_chat_admin(ctx.user_id, ctx.chat_id)
         ):
-            await ctx.reply(f"Команда {command!r} не найдена")
+            await ctx.reply(f"Команда {command!r} не найдена", markdown=False)
             return
         if not _is_capability_visible(handler, ctx):
-            await ctx.reply(f"Команда {command!r} не найдена")
+            await ctx.reply(f"Команда {command!r} не найдена", markdown=False)
             return
         text = handler.help() if handler.help else None
         if not text:
