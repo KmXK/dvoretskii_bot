@@ -332,6 +332,8 @@ async def test_followup_reconstructs_original_reply_and_forward_author(monkeypat
     ("/ai позови Ваню", "[[mention:1]]\nКирилл зовёт.", True, True),
     ("/ai позови Ваню", "[[mention:999]]\nКирилл зовёт.", True, False),
     ("/ai не тегай Ваню", "Хорошо.", False, False),
+    ("/ai позови Ваню, но без уведомления", "Хорошо.", False, False),
+    ("/ai позови Ваню, но не нужно пинговать", "Хорошо.", False, False),
     ("/ai упомяни Ваню в рассказе", "Хорошо.", False, False),
 ])
 async def test_ai_notification_is_a_new_reply_only_for_explicit_resolved_mention(
