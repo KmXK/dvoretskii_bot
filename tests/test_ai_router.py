@@ -328,6 +328,51 @@ async def test_followup_reconstructs_original_reply_and_forward_author(monkeypat
     assert [entry["ответ_на"] for entry in details[1:]] == [299, 300, 301]
 
 
+@pytest.mark.parametrize(("incoming", "model_output", "requested", "notify"), [
+    ("/ai позови Ваню", "[[mention:1]]\nКирилл зовёт.", True, True),
+    ("/ai позови Ваню", "[[mention:999]]\nКирилл зовёт.", True, False),
+    ("/ai не тегай Ваню", "Хорошо.", False, False),
+    ("/ai упомяни Ваню в рассказе", "Хорошо.", False, False),
+])
+async def test_ai_notification_is_a_new_reply_only_for_explicit_resolved_mention(
+    monkeypatch, incoming, model_output, requested, notify,
+):
+    ctx = make_context("ai", incoming.removeprefix("/ai "))
+    ctx.message.id = 40
+    ctx.message.reply_text.return_value = SimpleNamespace(id=41)
+    ctx.repository.db.users = [
+        User(id=123, first_name="Ivan", username="vmt1n", chat_ids=[ctx.message.chat.id]),
+    ]
+
+    async def stream(uid, messages):
+        assert ("Кого можно позвать" in str(messages)) == requested
+        yield model_output
+
+    monkeypatch.setattr(ai, "_offline_stream", stream)
+    monkeypatch.setattr(ai, "_needs_web", AsyncMock(return_value=False))
+    monkeypatch.setattr(ai, "_online_aware_placeholder", AsyncMock(return_value=None))
+    monkeypatch.setattr(ai_context, "_remember_facts_bg", AsyncMock())
+
+    async def edit_placeholder(message, chunks, *, placeholder_upgrade):
+        await placeholder_upgrade
+        assert [chunk async for chunk in chunks] == ["Хорошо."]
+        return SimpleNamespace(id=41)
+
+    monkeypatch.setattr(ai_context, "stream_reply", edit_placeholder)
+    assert await ai.AIFeature().chat(ctx)
+    if not requested:
+        ctx.message.reply_text.assert_not_awaited()
+    else:
+        ctx.message.reply_text.assert_awaited_once()
+        args, kwargs = ctx.message.reply_text.await_args
+        assert (kwargs.get("disable_notification") is False) == notify
+        if notify:
+            assert args[0] == '<a href="tg://user?id=123">Ivan</a>, Кирилл зовёт.'
+        else:
+            assert args[0] == "Уточни, кого позвать."
+        ai._online_aware_placeholder.assert_not_awaited()
+
+
 @pytest.mark.parametrize(("root", "allowed"), [
     ("Дворецкий, подскажи", True), ("/ai@testbot привет", True),
     ("/ai@otherbot привет", False), ("/aimodel", False), ("", False), ("привет", False),

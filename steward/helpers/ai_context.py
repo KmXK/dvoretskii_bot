@@ -15,7 +15,13 @@ from telethon.utils import get_peer_id
 from steward.bot.context import ChatBotContext
 from steward.data.models.ai_message import AiMessage
 from steward.helpers.ai_address import starts_ai_dialogue
-from steward.helpers.tg_streaming import stream_reply
+from steward.helpers.ai_mentions import (
+    MENTION_HINT,
+    mention_candidates,
+    mention_context,
+    send_mention_response,
+)
+from steward.helpers.tg_streaming import stream_reply, typing_status
 from steward.helpers.thinking import try_contextual_placeholder
 from steward.helpers.user_language import language_prompt_for
 from steward.helpers.user_memory import (
@@ -64,8 +70,22 @@ DIALOGUE_SYSTEM_HINT = (
     "Личный контекст относится к автору последней реплики. "
     "Справку и личный контекст учитывай по теме вопроса. "
     "Имена, упомянутые в тексте реплик, не определяют их авторов. "
+    "В обычном разговоре обращайся по имени, без @username и ссылок для упоминаний. "
+    "Для уведомления нужен явный запрос позвать человека и отдельная инструкция. "
     "Закончи ответ, когда ответил на вопрос."
 )
+
+
+def _dialogue_policy(context, text, handler_name, messages):
+    candidates = mention_candidates(context, text, handler_name)
+    if candidates:
+        return [
+            ("system", DIALOGUE_SYSTEM_HINT + "\n" + MENTION_HINT),
+            *messages[:-1],
+            ("user", mention_context(candidates)),
+            messages[-1],
+        ], candidates
+    return [("system", DIALOGUE_SYSTEM_HINT), *messages], candidates
 
 
 def _speaker(speaker_numbers, sender_id, sender):
@@ -358,12 +378,15 @@ async def execute_ai_request(
     )
     if language_hint:
         messages = [("system", language_hint), *messages]
-    messages = [("system", DIALOGUE_SYSTEM_HINT), *messages]
+    messages, candidates = _dialogue_policy(context, text, handler_name, messages)
     response = ai_call(context.message.from_user.id, messages)
     if isawaitable(response):
         response = await response
 
-    bot_message = await context.message.reply_markdown(response)
+    if candidates:
+        bot_message = await send_mention_response(context.message, response, candidates)
+    else:
+        bot_message = await context.message.reply_markdown(response)
 
     await remember_ai_reply(context, bot_message, handler_name)
 
@@ -375,7 +398,7 @@ async def execute_ai_request_streaming(
     handler_name: str,
     *,
     quick_call: Callable[[str], str | Awaitable[str]] | None = None,
-    placeholder_upgrade: Awaitable[str | None] | None = None,
+    placeholder_upgrade: Callable[[], Awaitable[str | None]] | None = None,
     post_process: PostProcessCallable | None = None,
 ):
     """Same shape as execute_ai_request, but streams tokens into the Telegram
@@ -387,7 +410,7 @@ async def execute_ai_request_streaming(
       - After the reply, the user's latest message is quietly analysed in
         the background for new facts to remember.
 
-    `placeholder_upgrade` overrides the default contextual-placeholder task.
+    `placeholder_upgrade` creates a replacement for the default placeholder task.
     Pass it when the caller already knows what kind of phrase to show (e.g.
     a "going online" hint when routing through web-search).
 
@@ -412,33 +435,41 @@ async def execute_ai_request_streaming(
     if language_hint:
         messages = [("system", language_hint), *messages]
 
-    messages = [("system", DIALOGUE_SYSTEM_HINT), *messages]
-
-    upgrade_task: asyncio.Task[str | None] | None = None
-    if placeholder_upgrade is not None:
-        upgrade_task = asyncio.create_task(_await_awaitable(placeholder_upgrade))
-    elif quick_call is not None:
-        upgrade_task = asyncio.create_task(
-            try_contextual_placeholder(text, quick_call)
-        )
+    messages, candidates = _dialogue_policy(context, text, handler_name, messages)
 
     captured: list[str] = []
-    stream_for_reply = ai_stream_call(user_id, messages)
-    if post_process is not None:
-        stream_for_reply = _captured_stream(stream_for_reply, captured)
+    if candidates:
+        # A mention added by edit does not produce a new-message notification.
+        async with typing_status(context.message):
+            stream = ai_stream_call(user_id, messages)
+            if isawaitable(stream):
+                stream = await stream
+            response = "".join([chunk async for chunk in stream])
+            bot_message = await send_mention_response(context.message, response, candidates)
+        captured.append(response)
+    else:
+        upgrade_task: asyncio.Task[str | None] | None = None
+        if placeholder_upgrade is not None:
+            upgrade_task = asyncio.create_task(_await_awaitable(placeholder_upgrade()))
+        elif quick_call is not None:
+            upgrade_task = asyncio.create_task(
+                try_contextual_placeholder(text, quick_call)
+            )
 
-    try:
-        # If stream is an awaitable, let stream_reply resolve it AFTER sending
-        # the placeholder — this keeps the placeholder reply instant even when
-        # stream init (classifier, web search, etc.) takes seconds.
-        bot_message = await stream_reply(
-            context.message,
-            stream_for_reply,
-            placeholder_upgrade=upgrade_task,
-        )
-    finally:
-        if upgrade_task is not None and not upgrade_task.done():
-            upgrade_task.cancel()
+        stream_for_reply = ai_stream_call(user_id, messages)
+        if post_process is not None:
+            stream_for_reply = _captured_stream(stream_for_reply, captured)
+
+        try:
+            # Resolve the stream after sending the placeholder.
+            bot_message = await stream_reply(
+                context.message,
+                stream_for_reply,
+                placeholder_upgrade=upgrade_task,
+            )
+        finally:
+            if upgrade_task is not None and not upgrade_task.done():
+                upgrade_task.cancel()
 
     if post_process is not None:
         result = post_process(bot_message, "".join(captured))
