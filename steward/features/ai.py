@@ -10,6 +10,7 @@ from steward.helpers.ai import (
     make_text_stream,
 )
 from steward.helpers.ai_context import (
+    dialogue_message_text,
     execute_ai_request_streaming,
     register_ai_handler,
 )
@@ -60,7 +61,7 @@ async def _needs_web(text: str, previous: str = "") -> bool:
 def _last_user_text(msgs: list[tuple[str, str]]) -> str:
     for role, content in reversed(msgs):
         if role == "user":
-            return content
+            return dialogue_message_text(content)
     return ""
 
 
@@ -96,7 +97,7 @@ async def _offline_stream(uid, msgs):
 
 
 async def _dialogue_needs_web(msgs):
-    previous = msgs[-2][1] if len(msgs) >= 2 and msgs[-2][0] == "assistant" else ""
+    previous = dialogue_message_text(msgs[-2][1]) if len(msgs) >= 2 and msgs[-2][0] == "assistant" else ""
     return await _needs_web(_last_user_text(msgs), previous)
 
 
