@@ -329,8 +329,8 @@ async def test_followup_reconstructs_original_reply_and_forward_author(monkeypat
 
 
 @pytest.mark.parametrize(("incoming", "model_output", "requested", "notify"), [
-    ("/ai позови Ваню", "[[mention:1]]\nКирилл зовёт.", True, True),
-    ("/ai позови Ваню", "[[mention:999]]\nКирилл зовёт.", True, False),
+    ("/ai позови Ваню", "[[mention:1|Ваня]]\nIvan, Ваня, Кирилл зовёт.", True, True),
+    ("/ai позови Ваню", "[[mention:999|Ваня]]\nКирилл зовёт.", True, False),
     ("/ai не тегай Ваню", "Хорошо.", False, False),
     ("/ai позови Ваню, но без уведомления", "Хорошо.", False, False),
     ("/ai позови Ваню, но не нужно пинговать", "Хорошо.", False, False),
@@ -369,10 +369,22 @@ async def test_ai_notification_is_a_new_reply_only_for_explicit_resolved_mention
         args, kwargs = ctx.message.reply_text.await_args
         assert (kwargs.get("disable_notification") is False) == notify
         if notify:
-            assert args[0] == '<a href="tg://user?id=123">Ivan</a>, Кирилл зовёт.'
+            assert args[0] == '<a href="tg://user?id=123">Ваня</a>, Кирилл зовёт.'
         else:
             assert args[0] == "Уточни, кого позвать."
         ai._online_aware_placeholder.assert_not_awaited()
+
+
+async def test_self_mention_uses_only_one_localized_address():
+    from steward.helpers.ai_mentions import send_mention_response
+
+    ctx = make_text_context("/ai позови меня")
+    await send_mention_response(
+        ctx.message, "[[mention:1|Кирилл]]\nКирилл, ты сам себя позвал.",
+        [User(id=123, first_name="Kirill")],
+    )
+    args, _ = ctx.message.reply_text.await_args
+    assert args[0] == '<a href="tg://user?id=123">Кирилл</a>, ты сам себя позвал.'
 
 
 @pytest.mark.parametrize(("root", "allowed"), [

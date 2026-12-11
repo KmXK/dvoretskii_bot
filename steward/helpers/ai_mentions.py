@@ -18,17 +18,21 @@ _NO_NOTIFICATION = re.compile(
     r"не\s+(?:надо|нужно)\s+(?:тегать|тэгать|пинговать|уведомлять|беспокоить|звать))\b",
     re.IGNORECASE,
 )
-_TARGET = re.compile(r"\[\[mention:([1-9][0-9]{0,5})\]\]")
+_TARGET = re.compile(r"\[\[mention:([1-9][0-9]{0,5})\|([^|\[\]\r\n]{1,60})\]\]")
+_ADDRESS = re.compile(r"^([^,:\n]+)[,:]\s*")
 _HANDLE = re.compile(r"(?<![\w@])@(?=[a-zA-Z0-9_])")
 
 MENTION_HINT = (
     "Уведомляй только когда автор действительно хочет привлечь внимание участника "
     "сейчас. Упоминание имени, пример или цитата сами по себе не повод для уведомления. "
     "Если это просьба позвать и по списку и беседе однозначно "
-    "понятно, кого зовут, верни первой строкой [[mention:N]], где N — номер из списка "
-    "«Кого можно позвать». Со второй строки напиши сообщение для этого человека "
-    "без @username. Если совпадения нет или их несколько, уточни, кого позвать, "
-    "без строки [[mention:N]]."
+    "понятно, кого зовут, верни первой строкой [[mention:N|Имя]], где N — номер из списка "
+    "«Кого можно позвать», а Имя — обычное имя на языке беседы в именительном падеже. "
+    "Например, для «позови Ваню» укажи «Ваня», для «позови меня» возьми имя автора "
+    "последней реплики и напиши его на языке беседы. Со второй строки напиши, зачем "
+    "его зовут или что просили передать. Имя уже будет в теге, поэтому не повторяй "
+    "обращение в тексте. Если совпадения нет или их несколько, уточни, кого позвать, "
+    "без первой строки с тегом."
 )
 
 
@@ -48,13 +52,22 @@ def mention_context(candidates):
     return "Кого можно позвать, отдельная нумерация:\n" + json.dumps(roster, ensure_ascii=False)
 
 
+def _without_address(body, *names):
+    addresses = {name.strip().lstrip("@").casefold() for name in names if name}
+    while (match := _ADDRESS.match(body)) and match[1].strip().lstrip("@").casefold() in addresses:
+        body = body[match.end():]
+    return "" if body.strip().lstrip("@").casefold() in addresses else body
+
+
 async def send_mention_response(target, response, candidates):
     first, _, body = response.strip().partition("\n")
     match = _TARGET.fullmatch(first)
     if match is not None and (number := int(match[1])) <= len(candidates):
         user = candidates[number - 1]
-        name = user.first_name or user.stand_name or user.username or "Участник"
-        body = _TARGET.sub("", body).strip() or "тебя зовут."
+        name = match[2].strip() or user.first_name or user.stand_name or "Участник"
+        body = _without_address(
+            _TARGET.sub("", body).strip(), name, user.first_name, user.stand_name, user.username
+        ) or "тебя зовут."
         message = tg_text.join(
             tg_text.mention(user.id, name), ", ", _HANDLE.sub("@\u2060", body)[:3800]
         )
