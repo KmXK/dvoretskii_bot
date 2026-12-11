@@ -141,7 +141,7 @@ async def ask_streaming(ctx: FeatureContext, full_text: str):
         stream_call,
         "ai",
         quick_call=_quick_call,
-        placeholder_upgrade=_online_aware_placeholder(full_text, needs_web),
+        placeholder_upgrade=lambda: _online_aware_placeholder(full_text, needs_web),
     )
 
 
