@@ -1,10 +1,12 @@
 """Tests for the /ai online/offline router."""
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
 from steward.data.models.ai_message import AiMessage
+from steward.data.models.user import User
 from steward.features import ai, ai_related
 from steward.features._special import ai_router
 from steward.features.ai import _last_user_text, _needs_web
@@ -139,9 +141,191 @@ async def test_addressed_conversation_continues_across_replies(monkeypatch, firs
         assert repo.db.ai_messages[f"{ctx.message.chat.id}_{parent}"].explicit_dialogue
         ctx = make_text_context("А подробнее?", repo=repo)
         ctx.message.id = parent + 1
-        ctx.message.reply_to_message = SimpleNamespace(id=parent)
+        ctx.message.reply_to_message = make_text_context("Ответ бота").message
+        ctx.message.reply_to_message.id = parent
         assert await continuation.chat(ctx)
     assert stream.await_count == 3
+
+
+async def test_dialogue_attributes_each_turn_and_stand_to_its_telegram_author(monkeypatch):
+    ctx = make_text_context("Дворецкий, как дела?", user_id=101)
+    ctx.bot.id = 1
+    ctx.message.id = 20
+    ctx.message.from_user.first_name = "Ivan"
+    ctx.message.from_user.last_name = "Mautin"
+    ctx.message.from_user.username = "ivan"
+    repo = ctx.repository
+    chat_id = ctx.message.chat.id
+    repo.db.users = [
+        User(id=101, first_name="Ivan", username="ivan", chat_ids=[chat_id]),
+        User(
+            id=102, first_name="Alex", username="alex", chat_ids=[chat_id],
+            stand_name="Лёшка-буханка", stand_description="Описание Алекса",
+        ),
+    ]
+    history = {}
+    reply_ids = iter((21, 23))
+
+    async def send(target, chunks, *, placeholder_upgrade):
+        if placeholder_upgrade is not None:
+            await placeholder_upgrade
+        await chunks
+        return SimpleNamespace(id=next(reply_ids))
+
+    monkeypatch.setattr(
+        ai_context, "_get_message_by_id", AsyncMock(side_effect=lambda _, chat, mid: history.get(mid)),
+    )
+    monkeypatch.setattr(ai_context, "stream_reply", send)
+    monkeypatch.setattr(ai_context, "_remember_facts_bg", AsyncMock())
+    monkeypatch.setattr(ai, "_online_aware_placeholder", AsyncMock(return_value=None))
+    monkeypatch.setattr(ai, "_needs_web", AsyncMock(return_value=False))
+    stream = AsyncMock()
+    monkeypatch.setattr(ai, "_offline_stream", stream)
+    monkeypatch.setattr(ai_router, "make_text_query", AsyncMock(return_value="AI_ANSWER"))
+    monkeypatch.setattr(ai_router, "check_limit", lambda *a, **kw: None)
+
+    def author(turn):
+        return json.loads(turn[1].split("\n", 1)[0].removeprefix(ai_context.AUTHOR_PREFIX))
+
+    assert await ai_router.AiRouterHandler([]).chat(ctx)
+    _, messages = stream.call_args.args
+    assert messages[0] == ("system", ai_context.DIALOGUE_SYSTEM_HINT)
+    assert author(messages[-1])["имя"] == "Ivan Mautin"
+    assert _last_user_text(messages) == "как дела?"
+    profile = json.loads(messages[-2][1].split("\n", 1)[1])
+    assert profile["стенд"] == "Лёшка-буханка"
+    assert profile["участник"]["username"] == "alex"
+    assert profile["участник"]["номер"] != author(messages[-1])["номер"]
+
+    followup = make_text_context("А кто спрашивал?", user_id=102, repo=repo)
+    followup.bot.id = ctx.bot.id
+    followup.message.id = 22
+    followup.message.from_user.first_name = "Alex"
+    followup.message.from_user.username = "alex"
+    followup.message.reply_to_message = make_text_context("Всё хорошо!", user_id=ctx.bot.id).message
+    followup.message.reply_to_message.id = 21
+    history[20] = SimpleNamespace(
+        id=20, reply_to=None, raw_text=ctx.message.text, sender_id=101, sender=None, forward=None,
+    )
+    monkeypatch.setattr(ai_related, "get_ai_stream_handler", lambda _: ai._ai_stream)
+    monkeypatch.setattr(ai_related, "get_ai_quick_handler", lambda _: None)
+
+    assert await ai_related.AiRelatedFeature().chat(followup)
+    _, messages = stream.call_args.args
+    assert author(messages[-3])["username"] == "ivan"
+    assert messages[-2][0] == "assistant"
+    assert ai_context.dialogue_message_text(messages[-2][1]) == "Всё хорошо!"
+    assert author(messages[-1])["имя"] == "Alex"
+    profile = json.loads(messages[-4][1].split("\n", 1)[1])
+    assert profile["участник"]["номер"] == author(messages[-1])["номер"]
+    ai._needs_web.assert_awaited_with("А кто спрашивал?", "Всё хорошо!")
+
+
+@pytest.mark.parametrize("forwarded", [False, True])
+async def test_reply_targets_original_author_even_when_telegram_history_is_unavailable(forwarded):
+    ctx = make_text_context("Дворецкий, кто это?", user_id=10)
+    ctx.message.id = 100
+    ctx.message.from_user.first_name = "Kirill"
+    ctx.client = None
+    ivan = SimpleNamespace(id=11, first_name="Ivan", last_name="Mautin", username="vmt1n")
+    target = make_text_context("Это лютая имба", user_id=11).message
+    target.id = 50
+    target.from_user = ivan
+    if forwarded:
+        target.from_user = ctx.message.from_user
+        target.forward_origin = SimpleNamespace(type="user", sender_user=ivan)
+    ctx.message.reply_to_message = target
+    ctx.message.quote = SimpleNamespace(text="лютая имба")
+
+    messages = await ai_context._dialogue_messages(ctx, "кто это?", "ai")
+    target_info, question_info = [
+        json.loads(body.partition("\n")[0].removeprefix(ai_context.AUTHOR_PREFIX))
+        for _, body in messages
+    ]
+    assert question_info["имя"] == "Kirill"
+    assert question_info["ответ_на"] == target_info["сообщение"] == 50
+    assert question_info["цитата"] == "лютая имба"
+    if forwarded:
+        assert target_info["имя"] == "Kirill"
+        target_info = target_info["переслано_от"]
+    assert target_info["имя"] == "Ivan Mautin"
+    assert target_info["username"] == "vmt1n"
+
+
+async def test_recent_context_is_bounded_to_same_chat_and_topic_and_deduplicates_reply():
+    ctx = make_text_context("Дворецкий, продолжай")
+    ctx.message.id = 101
+    ctx.message.is_topic_message = True
+    ctx.message.message_thread_id = 5
+    direct = make_text_context("Точный вопрос").message
+    direct.id = 98
+    ctx.message.reply_to_message = direct
+    chat_id = ctx.message.chat.id
+    calls = []
+
+    async def recent(peer, *, ids):
+        calls.append((peer, ids))
+        for mid in ids:
+            topic = 6 if mid == 100 else 5
+            yield SimpleNamespace(
+                id=mid, chat_id=999 if mid == 99 else chat_id,
+                reply_to=SimpleNamespace(
+                    forum_topic=True, reply_to_top_id=topic, reply_to_msg_id=topic,
+                    reply_to_peer_id=None,
+                ),
+                raw_text=f"реплика {mid}", sender_id=10, sender=None, forward=None,
+            )
+
+    ctx.client.iter_messages = recent
+    ctx.client.get_messages = AsyncMock(return_value=None)
+    messages = await ai_context._dialogue_messages(ctx, "продолжай", "ai")
+    background = json.loads(messages[0][1].partition("\n")[2])
+    assert [entry["сообщение"] for entry in background] == list(range(79, 98))
+    assert ai_context.dialogue_message_text(messages[-2][1]) == "Точный вопрос"
+    assert ai_context.dialogue_message_text(messages[-1][1]) == "продолжай"
+    assert calls == [(chat_id, list(range(100, 0, -1)))]
+
+
+async def test_followup_reconstructs_original_reply_and_forward_author(monkeypatch):
+    ctx = make_text_context("Нет, я про того, чьё сообщение переслал", user_id=10)
+    ctx.bot.id = 1
+    ctx.message.id = 302
+    bot_reply = make_text_context("Это Лёшка?", user_id=1).message
+    bot_reply.id = 301
+    ctx.message.reply_to_message = bot_reply
+    chat_id = ctx.message.chat.id
+    ctx.repository.db.ai_messages[f"{chat_id}_301"] = AiMessage(0, 300, "ai")
+
+    ivan = SimpleNamespace(first_name="Ivan", last_name="Mautin", username="vmt1n")
+    forward = SimpleNamespace(sender_id=11, sender=ivan, chat_id=None, chat=None)
+    history = {
+        300: SimpleNamespace(
+            id=300, sender_id=10, sender=ctx.message.from_user, forward=None,
+            raw_text="Дворецкий, кто это?",
+            reply_to=SimpleNamespace(reply_to_msg_id=299, reply_to_peer_id=None),
+        ),
+        299: SimpleNamespace(
+            id=299, sender_id=10, sender=ctx.message.from_user, forward=forward,
+            raw_text="Это лютая имба", reply_to=None,
+        ),
+    }
+
+    async def unavailable(*args, **kwargs):
+        yield None
+        raise OSError("history is temporarily unavailable")
+
+    ctx.client.iter_messages = unavailable
+    monkeypatch.setattr(
+        ai_context, "_get_message_by_id", AsyncMock(side_effect=lambda _, chat, mid: history.get(mid)),
+    )
+    messages = await ai_context._dialogue_messages(ctx, ctx.message.text, "ai")
+    assert [role for role, _ in messages] == ["user", "user", "assistant", "user"]
+    details = [
+        json.loads(body.partition("\n")[0].removeprefix(ai_context.AUTHOR_PREFIX))
+        for _, body in messages
+    ]
+    assert details[0]["переслано_от"]["имя"] == "Ivan Mautin"
+    assert [entry["ответ_на"] for entry in details[1:]] == [299, 300, 301]
 
 
 @pytest.mark.parametrize(("root", "allowed"), [

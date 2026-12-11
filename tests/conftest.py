@@ -140,17 +140,22 @@ def _make_message_mock(
     message.photo = ()
     message.document = None
     message.message_thread_id = None
+    message.is_topic_message = False
     message.chat.type = "group"
     message.chat.id = chat_id
     message.chat_id = chat_id
+    message.sender_chat = None
     message.from_user.id = user_id
     message.from_user.username = "testuser"
     message.from_user.name = "testuser"
     message.from_user.first_name = "Test"
+    message.from_user.last_name = None
     message.from_user.is_bot = False
     message.message_id = 1
     message.reply_to_message = None
+    message.external_reply = None
     message.forward_origin = None
+    message.quote = None
 
     if is_command:
         entity = MagicMock()

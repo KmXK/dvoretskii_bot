@@ -96,7 +96,7 @@ class TestStandsView:
                 stand_description="shared user",
             ),
         ]
-        block = _chat_profiles(repo, -1002)
+        block = _chat_profiles(repo.users_in_chat(-1002), {})
 
         assert "CrazyDiamond" in block
         assert "StarPlatinum" not in block

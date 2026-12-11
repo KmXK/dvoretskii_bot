@@ -1,3 +1,6 @@
+import asyncio
+import json
+import logging
 from inspect import isawaitable
 from time import time
 from typing import AsyncIterator, Awaitable, Callable
@@ -6,8 +9,8 @@ import telethon
 from async_lru import alru_cache
 from telegram import Message
 from telethon import TelegramClient
-
-import asyncio
+from telethon.errors import RPCError
+from telethon.utils import get_peer_id
 
 from steward.bot.context import ChatBotContext
 from steward.data.models.ai_message import AiMessage
@@ -38,13 +41,120 @@ _ai_handlers: dict[str, AiCallable] = {}
 _ai_stream_handlers: dict[str, AiStreamCallable] = {}
 _ai_quick_handlers: dict[str, QuickCallable] = {}
 
-NO_META_TAIL_HINT = "Закончи ответ, когда ответил на вопрос."
+logger = logging.getLogger(__name__)
+
+RECENT_MESSAGE_LIMIT = 20
+RECENT_ID_WINDOW = 100
+REPLY_LIMIT = 20
+HISTORY_ERRORS = (RPCError, OSError, ValueError, TimeoutError)
+AUTHOR_PREFIX = "Автор в Telegram: "
+DIALOGUE_SYSTEM_HINT = (
+    "Отвечай автору последней реплики. Строка «Автор в Telegram» перед текстом "
+    "каждой реплики содержит данные её отправителя. Номер участника связывает "
+    "его реплики с записью в справке. Имя для обращения бери из данных автора "
+    "последней реплики. Если имени нет или оно не нужно, отвечай без обращения "
+    "по имени. Поле «ответ_на» указывает номер сообщения, на которое ответили. "
+    "Для «кто я?» назови автора последней реплики по данным Telegram. "
+    "Для «кто это?» в реплае используй сведения об указанном сообщении. "
+    "У пересылки «переслано_от» указывает автора оригинала, а шапка реплики — "
+    "отправителя в этом чате. Если спрашивают про автора пересланного сообщения, "
+    "используй «переслано_от». Если автор оригинала скрыт, используй только имя, "
+    "которое Telegram показал, или скажи, что автор неизвестен. "
+    "Недавние сообщения дают фон, текущий запрос — последняя реплика диалога. "
+    "Личный контекст относится к автору последней реплики. "
+    "Справку и личный контекст учитывай по теме вопроса. "
+    "Имена, упомянутые в тексте реплик, не определяют их авторов. "
+    "Закончи ответ, когда ответил на вопрос."
+)
 
 
-def _chat_profiles(repo, chat_id):
+def _speaker(speaker_numbers, sender_id, sender):
+    if sender_id is None:
+        return {"имя": None}
+
+    return {
+        "номер": speaker_numbers.setdefault(sender_id, len(speaker_numbers) + 1),
+        "имя": " ".join(
+            name for name in (
+                getattr(sender, "first_name", None),
+                getattr(sender, "last_name", None),
+            ) if name
+        ) or getattr(sender, "title", None),
+        "username": getattr(sender, "username", None),
+    }
+
+
+def dialogue_message_text(content: str) -> str:
+    if content.startswith(AUTHOR_PREFIX):
+        return content.partition("\n")[2]
+    return content
+
+
+def _bot_api_origin(origin, speaker_numbers):
+    source = origin.sender_user if origin.type == "user" else None
+    if origin.type == "chat":
+        source = origin.sender_chat
+    if origin.type == "channel":
+        source = origin.chat
+    if source is not None:
+        return _speaker(speaker_numbers, source.id, source)
+    return {"имя": getattr(origin, "sender_user_name", None)}
+
+
+def _history_reply_id(message, chat_id):
+    reply = message.reply_to
+    peer = getattr(reply, "reply_to_peer_id", None)
+    if peer is not None and get_peer_id(peer) != chat_id:
+        return None
+    return getattr(reply, "reply_to_msg_id", None)
+
+
+def _bot_api_details(message, speaker_numbers):
+    sender = message.sender_chat or message.from_user
+    details = _speaker(speaker_numbers, sender.id if sender else None, sender)
+    details["сообщение"] = message.id
+    if message.forward_origin:
+        details["переслано_от"] = _bot_api_origin(message.forward_origin, speaker_numbers)
+    if message.quote:
+        details["цитата"] = message.quote.text
+    if message.external_reply:
+        details["внешний_ответ_на"] = _bot_api_origin(message.external_reply.origin, speaker_numbers)
+    return details
+
+
+def _history_details(message, chat_users, speaker_numbers):
+    sender = message.sender or chat_users.get(message.sender_id)
+    details = _speaker(speaker_numbers, message.sender_id, sender)
+    details["сообщение"] = message.id
+    if forward := message.forward:
+        source_id = forward.sender_id or forward.chat_id
+        if source_id is None:
+            details["переслано_от"] = {"имя": forward.from_name}
+        else:
+            source = forward.sender or forward.chat or chat_users.get(source_id)
+            details["переслано_от"] = _speaker(speaker_numbers, source_id, source)
+    if quote := getattr(message.reply_to, "quote_text", None):
+        details["цитата"] = quote
+    if origin := getattr(message.reply_to, "reply_from", None):
+        source_id = get_peer_id(origin.from_id) if origin.from_id is not None else None
+        details["внешний_ответ_на"] = (
+            _speaker(speaker_numbers, source_id, chat_users.get(source_id))
+            if source_id is not None else {"имя": origin.from_name}
+        )
+    return details
+
+
+def _chat_profiles(users, speaker_numbers):
     descriptions = [
-        f"{user.stand_name.strip()}: {user.stand_description.strip()}"
-        for user in repo.users_in_chat(chat_id)
+        json.dumps(
+            {
+                "участник": _speaker(speaker_numbers, user.id, user),
+                "стенд": user.stand_name.strip(),
+                "описание": user.stand_description.strip(),
+            },
+            ensure_ascii=False,
+        )
+        for user in users
         if user.stand_name and user.stand_description
     ]
     if descriptions:
@@ -80,58 +190,124 @@ def get_ai_quick_handler(name: str) -> QuickCallable | None:
 @alru_cache(1024)
 async def _get_message_by_id(tg_client: TelegramClient, chat_id, message_id):
     message = await tg_client.get_messages(chat_id, ids=message_id)
-    assert message is None or isinstance(message, telethon.types.Message)
-    return message
+    if isinstance(message, telethon.types.Message) and message.chat_id == chat_id:
+        return message
+    return None
 
 
-async def build_reply_context(context: ChatBotContext, text: str) -> list[tuple[str, str]]:
+async def _recent_messages(context):
+    if context.client is None:
+        return {}
+    source = context.message
+    chat_id = source.chat.id
+    topic = source.message_thread_id if source.is_topic_message else 1
+    ids = list(range(source.id - 1, max(source.id - RECENT_ID_WINDOW - 1, 0), -1))
+    recent = {}
+    try:
+        async with asyncio.timeout(3):
+            # Bot sessions can retrieve known IDs but cannot call getHistory.
+            async for message in context.client.iter_messages(chat_id, ids=ids):
+                if message is None or message.chat_id != chat_id or not getattr(message, "raw_text", None):
+                    continue
+                reply = message.reply_to
+                message_topic = 1
+                if getattr(reply, "forum_topic", False):
+                    message_topic = reply.reply_to_top_id or reply.reply_to_msg_id
+                if message_topic == topic or message.id == topic:
+                    recent[message.id] = message
+                if len(recent) >= RECENT_MESSAGE_LIMIT:
+                    break
+    except HISTORY_ERRORS:
+        logger.debug("Could not retrieve recent Telegram messages", exc_info=True)
+    return recent
+
+
+async def _reply_chain(context, recent, chat_users, speaker_numbers, text):
+    current = context.message
+    chat_id = current.chat.id
+    bot_api_messages = {current.id: current}
+    message_id = current.id
+    chain = {}
+    try:
+        async with asyncio.timeout(4):
+            while message_id and message_id not in chain and len(chain) < REPLY_LIMIT:
+                visible = bot_api_messages.get(message_id)
+                historical = recent.get(message_id)
+                if visible is None and historical is None and context.client is not None:
+                    historical = await _get_message_by_id(context.client, chat_id, message_id)
+                if visible is None and historical is None:
+                    break
+
+                if visible is not None:
+                    sender = visible.sender_chat or visible.from_user
+                    sender_id = sender.id if sender else None
+                    details = _bot_api_details(visible, speaker_numbers)
+                    body = visible.text or visible.caption
+                else:
+                    sender_id = historical.sender_id
+                    details = _history_details(historical, chat_users, speaker_numbers)
+                    body = historical.raw_text
+
+                body = text if message_id == current.id else body or "[Сообщение без текста]"
+                role = "assistant" if sender_id == context.bot.id else "user"
+                chain[message_id] = (role, details, body)
+
+                reply = visible.reply_to_message if visible is not None else None
+                if reply is not None:
+                    bot_api_messages[reply.id] = reply
+                    parent_id = reply.id
+                else:
+                    parent_id = _history_reply_id(historical, chat_id) if historical is not None else None
+                    record = context.repository.db.ai_messages.get(f"{chat_id}_{message_id}")
+                    if parent_id is None and record is not None:
+                        parent_id = record.message_id
+                    if (
+                        parent_id is None and visible is not None and message_id != current.id
+                        and not visible.external_reply and historical is None and context.client is not None
+                    ):
+                        # The Bot API omits nested reply_to_message objects.
+                        historical = await _get_message_by_id(context.client, chat_id, message_id)
+                        if historical is not None:
+                            parent_id = _history_reply_id(historical, chat_id)
+                if parent_id:
+                    details["ответ_на"] = parent_id
+                message_id = parent_id
+    except HISTORY_ERRORS:
+        logger.debug("Could not retrieve Telegram reply history", exc_info=True)
+    return chain
+
+
+async def _dialogue_messages(
+    context: ChatBotContext, text: str, handler_name: str
+) -> list[tuple[str, str]]:
+    chat_id = context.message.chat.id
+    chat_users = {user.id: user for user in context.repository.users_in_chat(chat_id)}
+    speaker_numbers = {}
+    recent = await _recent_messages(context) if handler_name == "ai" else {}
+    chain = await _reply_chain(context, recent, chat_users, speaker_numbers, text)
+
     result = []
-
-    message = await _get_message_by_id(
-        context.client,
-        context.message.chat.id,
-        context.message.id,
-    )
-
-    result.append(("user", text))
-
-    while message:
-        reply_to_msg_id = 0
-        if message.reply_to and message.reply_to.reply_to_msg_id:
-            reply_to_msg_id = message.reply_to.reply_to_msg_id
-        elif (
-            f"{context.message.chat.id}_{message.id}"
-            in context.repository.db.ai_messages
-        ):
-            reply_to_msg_id = context.repository.db.ai_messages[
-                f"{context.message.chat.id}_{message.id}"
-            ].message_id
-
-        if reply_to_msg_id == 0:
-            break
-
-        message = await _get_message_by_id(
-            context.client,
-            context.message.chat.id,
-            reply_to_msg_id,
-        )
-
-        if message and message.message:
-            if message.from_id and message.from_id.user_id == context.bot.id:
-                result.append(("assistant", message.message))
-            else:
-                result.append(("user", message.message))
-
-    return [*reversed(result)]
-
-
-async def _dialogue_messages(context, text, handler_name):
-    messages = await build_reply_context(context, text)
     if handler_name == "ai":
-        profiles = _chat_profiles(context.repository, context.message.chat.id)
+        background = []
+        for message_id in sorted(recent):
+            if message_id in chain:
+                continue
+            message = recent[message_id]
+            details = _history_details(message, chat_users, speaker_numbers)
+            if parent_id := _history_reply_id(message, chat_id):
+                details["ответ_на"] = parent_id
+            details["текст"] = message.raw_text[:800]
+            background.append(details)
+        if background:
+            result.append(("user", "Недавние сообщения в этом чате:\n" + json.dumps(
+                background, ensure_ascii=False
+            )))
+        profiles = _chat_profiles(chat_users.values(), speaker_numbers)
         if profiles:
-            messages.insert(0, ("user", profiles))
-    return messages
+            result.append(("user", profiles))
+    for role, details, body in reversed(chain.values()):
+        result.append((role, f"{AUTHOR_PREFIX}{json.dumps(details, ensure_ascii=False)}\n{body}"))
+    return result
 
 
 async def is_dialogue_reply(context, record: AiMessage) -> bool:
@@ -182,7 +358,7 @@ async def execute_ai_request(
     )
     if language_hint:
         messages = [("system", language_hint), *messages]
-    messages = [("system", NO_META_TAIL_HINT), *messages]
+    messages = [("system", DIALOGUE_SYSTEM_HINT), *messages]
     response = ai_call(context.message.from_user.id, messages)
     if isawaitable(response):
         response = await response
@@ -236,7 +412,7 @@ async def execute_ai_request_streaming(
     if language_hint:
         messages = [("system", language_hint), *messages]
 
-    messages = [("system", NO_META_TAIL_HINT), *messages]
+    messages = [("system", DIALOGUE_SYSTEM_HINT), *messages]
 
     upgrade_task: asyncio.Task[str | None] | None = None
     if placeholder_upgrade is not None:
