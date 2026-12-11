@@ -12,11 +12,19 @@ _REQUEST = re.compile(
     r"позови|призови|тегни|тэгни|тегай)\s+(?!ли\b)\S",
     re.IGNORECASE,
 )
+_NO_NOTIFICATION = re.compile(
+    r"\b(?:без\s+(?:пуш\w*|уведомлен\w*|тег\w*|тэг\w*)|"
+    r"не\s+(?:тегай|тэгай|тегни|тэгни|пингуй|уведомляй|беспокой|зови)|"
+    r"не\s+(?:надо|нужно)\s+(?:тегать|тэгать|пинговать|уведомлять|беспокоить|звать))\b",
+    re.IGNORECASE,
+)
 _TARGET = re.compile(r"\[\[mention:([1-9][0-9]{0,5})\]\]")
 _HANDLE = re.compile(r"(?<![\w@])@(?=[a-zA-Z0-9_])")
 
 MENTION_HINT = (
-    "Пользователь явно попросил позвать участника. Если по списку и беседе однозначно "
+    "Уведомляй только когда автор действительно хочет привлечь внимание участника "
+    "сейчас. Упоминание имени, пример или цитата сами по себе не повод для уведомления. "
+    "Если это просьба позвать и по списку и беседе однозначно "
     "понятно, кого зовут, верни первой строкой [[mention:N]], где N — номер из списка "
     "«Кого можно позвать». Со второй строки напиши сообщение для этого человека "
     "без @username. Если совпадения нет или их несколько, уточни, кого позвать, "
@@ -27,7 +35,7 @@ MENTION_HINT = (
 def mention_candidates(context, request, handler_name):
     if handler_name != "ai" or context.message.chat.type not in ("group", "supergroup"):
         return []
-    if not _REQUEST.match(request):
+    if not _REQUEST.match(request) or _NO_NOTIFICATION.search(request):
         return []
     return context.repository.users_in_chat(context.message.chat.id)
 
