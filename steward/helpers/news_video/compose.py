@@ -221,6 +221,7 @@ def make_video(
         fps=fps,
         codec="libx264",
         audio_codec="aac",
+        temp_audiofile_path=str(output_path.parent),
         threads=2,
         logger=None,
         preset="medium",
