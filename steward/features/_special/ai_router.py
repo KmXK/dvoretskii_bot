@@ -8,6 +8,7 @@ from telegram import MessageEntity
 
 from steward.bot.context import ChatBotContext
 from steward.features.admin_stats import agent_question, deliver_stats
+from steward.features.ai import ask_streaming
 from steward.features.remind import RemindFeature
 from steward.features.reminder_dialogue import SUMMARY_REQUEST
 from steward.framework import text as tg
@@ -21,6 +22,8 @@ from steward.framework import (
 )
 from steward.handlers.handler import Handler
 from steward.helpers.ai import Model, get_prompt, make_text_query
+from steward.helpers.ai_address import BUTLER_ADDRESS
+from steward.helpers.ai_context import remember_ai_reply
 from steward.helpers.command_validation import ValidationArgumentsError
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.tg_streaming import typing_status
@@ -29,7 +32,6 @@ logger = logging.getLogger(__name__)
 
 ROUTER_PROMPT = get_prompt("router")
 
-TRIGGERS = ["дворецкий", "уважаемый"]
 MAX_PENDING = 100
 
 
@@ -81,22 +83,14 @@ class AiRouterHandler(Feature):
         if not text or text.startswith("/"):
             return False
 
-        user_request, matched = self._extract_request(
-            text, ctx.bot.username
-        )
-        if not matched and ctx.message.reply_to_message:
-            reply_msg = ctx.message.reply_to_message
-            # Реплай на текстовое сообщение бота → продолжение диалога,
-            # реплай на медиа (тикток, голосовое, фото) → юзер комментирует
-            # контент, бот не должен лезть с ответом.
-            if (
-                self._is_bot_message(reply_msg, ctx.bot)
-                and not self._is_media_message(reply_msg)
-            ):
-                user_request = text
-                matched = True
-        if not matched or not user_request:
+        address = BUTLER_ADDRESS.match(text)
+        if not address:
             return False
+        user_request = text[address.end():].strip()
+        if not user_request:
+            greeting = await ctx.reply("Слушаю.")
+            await remember_ai_reply(ctx, greeting, "ai")
+            return True
 
         summary = SUMMARY_REQUEST.fullmatch(user_request)
         if summary or re.match(r"напомни(?:те)?\b", user_request, re.I):
@@ -178,7 +172,8 @@ class AiRouterHandler(Feature):
                 commands[-1] += "\n" + stripped
 
         if not commands:
-            return await self._fallback_to_ai(chat_ctx, user_request)
+            await ask_streaming(ctx, user_request)
+            return True
         return await self._present_commands(ctx, chat_ctx, commands)
 
     async def _present_commands(
@@ -212,7 +207,8 @@ class AiRouterHandler(Feature):
             cb.button("✅ Выполнить", action="ok", initiator=user_id, key=key),
             cb.button("❌ Отмена", action="no", initiator=user_id, key=key),
         )
-        await ctx.reply(tg.join("🤖 ", commands_text), keyboard=keyboard)
+        sent = await ctx.reply(tg.join("🤖 ", commands_text), keyboard=keyboard)
+        await remember_ai_reply(ctx, sent, "ai")
         return True
 
     @on_callback(
@@ -287,45 +283,6 @@ class AiRouterHandler(Feature):
                 name += f" {user.last_name}"
             return f"{name} (id: {user.id})"
         return ""
-
-    async def _fallback_to_ai(self, chat_ctx: ChatBotContext, user_request: str) -> bool:
-        self._patch_message(chat_ctx.message, f"/ai {user_request}")
-        for handler in self._handlers:
-            if handler is self:
-                continue
-            try:
-                if hasattr(handler, "chat") and await handler.chat(chat_ctx):
-                    return True
-            except Exception:
-                continue
-        return False
-
-    @staticmethod
-    def _is_bot_message(message, bot) -> bool:
-        if message.from_user and message.from_user.id == bot.id:
-            return True
-        origin = getattr(message, "forward_origin", None)
-        if origin and hasattr(origin, "sender_user") and origin.sender_user:
-            return origin.sender_user.id == bot.id
-        return False
-
-    @staticmethod
-    def _is_video_message(message) -> bool:
-        if getattr(message, "video", None) or getattr(message, "video_note", None):
-            return True
-        document = getattr(message, "document", None)
-        mime_type = (getattr(document, "mime_type", "") or "").lower()
-        return mime_type.startswith("video/")
-
-    @staticmethod
-    def _is_media_message(message) -> bool:
-        """True для любого нетекстового сообщения — реплай на такое мы не
-        трактуем как обращение к боту: юзер просто комментирует контент."""
-        media_attrs = (
-            "video", "video_note", "voice", "audio", "photo",
-            "sticker", "animation", "document",
-        )
-        return any(getattr(message, a, None) for a in media_attrs)
 
     @staticmethod
     def _parse_debt_table(text: str) -> list[tuple[str, str, str]]:
@@ -409,15 +366,6 @@ class AiRouterHandler(Feature):
                 continue
             result.append(line)
         return "\n".join(result)
-
-    def _extract_request(self, text: str, bot_username: str | None) -> tuple[str, bool]:
-        text_lower = text.lower()
-        if bot_username and text_lower.startswith(f"@{bot_username.lower()}"):
-            return text[len(bot_username) + 1:].strip(" ,:"), True
-        for trigger in TRIGGERS:
-            if text_lower.startswith(trigger):
-                return text[len(trigger):].strip(" ,:"), True
-        return "", False
 
     def _handler_visible(self, handler: Handler, user_id: int, chat_id: int | None) -> bool:
         if handler.only_for_admin and not self.repository.is_admin(user_id):

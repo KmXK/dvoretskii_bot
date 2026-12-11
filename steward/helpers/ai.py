@@ -8,7 +8,7 @@ from typing import AsyncIterator
 
 import httpx
 from aiohttp import ClientSession
-from openai import DefaultHttpxClient, OpenAI, Timeout
+from openai import APIStatusError, DefaultHttpxClient, OpenAI, Timeout
 
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.openai_provider import configured_keys, openai_parts
@@ -329,6 +329,8 @@ async def make_openrouter_stream(
     model,
     messages: list[tuple[str, str]],
     system_prompt: str = "",
+    *,
+    max_tokens: int | None = None,
 ) -> AsyncIterator[str]:
     """Async generator yielding content deltas from OpenRouter (stream=True).
 
@@ -338,14 +340,34 @@ async def make_openrouter_stream(
     """
     client = _ensure_openrouter_client()
     _check_openrouter_limits(user_id)
-    payload = _openrouter_payload(model, messages, system_prompt)
+    payload = _openrouter_payload(model, messages, system_prompt, max_tokens)
 
     loop = asyncio.get_running_loop()
     q: asyncio.Queue[tuple[str, str | None]] = asyncio.Queue()
 
+    # OpenRouter reserves the estimated cost before opening the stream.
+    # Retry a temporary reservation conflict once, before any text is delivered.
+    create = client.chat.completions.create
+    try:
+        stream = await asyncio.to_thread(create, **payload, stream=True)
+    except APIStatusError as error:
+        body = error.body if isinstance(error.body, dict) else {}
+        details = body.get("error", body)
+        metadata = details.get("metadata") if isinstance(details, dict) else None
+        if (
+            error.status_code != 402
+            or not isinstance(metadata, dict)
+            or metadata.get("limit_source") != "openrouter_in_flight_budget"
+        ):
+            raise
+        delay = error.response.headers.get("retry-after", "1")
+        if not delay.isdecimal():
+            raise
+        await asyncio.sleep(int(delay))
+        stream = await asyncio.to_thread(create, **payload, stream=True)
+
     def _pump():
         try:
-            stream = client.chat.completions.create(**payload, stream=True)
             for event in stream:
                 try:
                     delta = event.choices[0].delta.content

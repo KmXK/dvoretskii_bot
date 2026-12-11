@@ -16,20 +16,16 @@ def _repository():
 
 async def test_full_text_without_summary_skips_summary_model(monkeypatch, tmp_path):
     summary_stream = AsyncMock()
-    register_target = AsyncMock()
+    repo = _repository()
     monkeypatch.setattr(
         "steward.features.voice_video.transcription._summary_stream",
         summary_stream,
-    )
-    monkeypatch.setattr(
-        "steward.features.voice_video.transcription._register_ai_reply_target",
-        register_target,
     )
     reply_target = MagicMock()
     reply_target.reply_html = AsyncMock(return_value=MagicMock())
 
     result = await create_transcription_reply(
-        _repository(),
+        repo,
         reply_target,
         tmp_path / "audio.ogg",
         None,
@@ -42,6 +38,7 @@ async def test_full_text_without_summary_skips_summary_model(monkeypatch, tmp_pa
 
     assert result == "Полный распознанный текст"
     summary_stream.assert_not_awaited()
+    assert repo.db.ai_messages == {}
     sent_html = reply_target.reply_html.await_args.args[0]
     assert "Полный распознанный текст" in sent_html
 

@@ -6,3 +6,4 @@ class AiMessage:
     timestamp: float
     message_id: int
     handler: str = ""
+    explicit_dialogue: bool = False

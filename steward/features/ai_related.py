@@ -1,10 +1,15 @@
+from steward.features._persona import strip_trigger
+from steward.features.diana import DianaFeature
+from steward.features.pasha import PashaFeature
 from steward.framework import Feature, FeatureContext, on_message
+from steward.helpers.ai_address import BUTLER_ADDRESS
 from steward.helpers.ai_context import (
     execute_ai_request,
     execute_ai_request_streaming,
     get_ai_handler,
     get_ai_quick_handler,
     get_ai_stream_handler,
+    is_dialogue_reply,
 )
 
 
@@ -27,7 +32,13 @@ class AiRelatedFeature(Feature):
         key = f"{ctx.message.chat.id}_{ctx.message.reply_to_message.id}"
         if key not in ctx.repository.db.ai_messages:
             return False
+        # An explicit address starts a new conversation, including a change of persona.
+        aliases = PashaFeature.aliases_in_chat + DianaFeature.aliases_in_chat
+        if BUTLER_ADDRESS.match(ctx.message.text) or strip_trigger(ctx.message.text, aliases) is not None:
+            return False
         ai_message = ctx.repository.db.ai_messages[key]
+        if not await is_dialogue_reply(ctx, ai_message):
+            return False
         stream_call = get_ai_stream_handler(ai_message.handler)
         if stream_call:
             quick_call = get_ai_quick_handler(ai_message.handler)

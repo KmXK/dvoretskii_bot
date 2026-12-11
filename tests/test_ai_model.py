@@ -340,8 +340,8 @@ async def test_persona_handlers_always_use_grok(monkeypatch, selection):
         await persona.init()
         name = persona.persona_name
         assert await ai_context.get_ai_handler(name)(42, messages) == "ответ"
-        query.assert_awaited_with(42, ai.OpenRouterModel.GROK_4_FAST, messages, prompt)
+        query.assert_awaited_with(42, ai.OpenRouterModel.GROK_4_FAST, messages, prompt, max_tokens=1024)
         await ai_context.get_ai_stream_handler(name)(42, messages)
-        stream.assert_awaited_with(42, ai.OpenRouterModel.GROK_4_FAST, messages, prompt)
+        stream.assert_awaited_with(42, ai.OpenRouterModel.GROK_4_FAST, messages, prompt, max_tokens=1024)
         await ai_context.get_ai_quick_handler(name)("фраза ожидания")
-        query.assert_awaited_with(0, ai.OpenRouterModel.GROK_4_FAST, [("user", "фраза ожидания")])
+        query.assert_awaited_with(0, ai.OpenRouterModel.GROK_4_FAST, [("user", "фраза ожидания")], max_tokens=256)
