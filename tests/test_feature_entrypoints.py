@@ -96,7 +96,7 @@ async def test_passive_chat_collection_is_idempotent(monkeypatch):
 async def test_ai_continuation_leaves_slash_commands_to_the_dispatcher(monkeypatch):
     ctx = FeatureContext(**vars(make_context("id")))
     ctx.message.reply_to_message = SimpleNamespace(id=12)
-    ctx.repository.db.ai_messages[f"{ctx.chat_id}_12"] = SimpleNamespace(handler="ai")
+    ctx.repository.db.ai_messages[f"{ctx.chat_id}_12"] = SimpleNamespace(handler="ai", explicit_dialogue=True)
     stream = AsyncMock()
     monkeypatch.setattr(ai_related, "get_ai_stream_handler", lambda _: stream)
     monkeypatch.setattr(ai_related, "get_ai_quick_handler", lambda _: None)
@@ -133,3 +133,25 @@ async def test_highcast_cleanup_targets_the_original_message():
     assert await feature.cleanup_sent(ctx) is True
     assert ctx.bot.set_message_reaction.await_args.kwargs["message_id"] == 55
     ctx.message.delete.assert_awaited_once()
+
+
+@pytest.mark.parametrize(("feature_cls", "address"), [
+    (PashaFeature, "Пашка, привет"),
+    (DianaFeature, "Диана, привет"),
+])
+async def test_named_persona_wins_over_existing_dialogue(monkeypatch, feature_cls, address):
+    from steward.features import _persona
+    from tests.conftest import make_text_context
+
+    ctx = make_text_context(address)
+    ctx.message.chat.type = "private"
+    ctx.message.reply_to_message = SimpleNamespace(id=11)
+    ctx.repository.db.ai_messages[f"{ctx.message.chat.id}_11"] = SimpleNamespace(handler="ai", explicit_dialogue=True)
+    assert not await ai_related.AiRelatedFeature().chat(ctx)
+    persona = feature_cls()
+    persona.repository = ctx.repository
+    monkeypatch.setattr(persona, "_within_rate", lambda _: True)
+    execute = AsyncMock()
+    monkeypatch.setattr(_persona, "execute_ai_request_streaming", execute)
+    assert await persona.chat(ctx)
+    assert execute.await_args.args[1:] == ("привет", persona._stream, persona.persona_name)

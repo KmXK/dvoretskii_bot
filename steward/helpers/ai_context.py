@@ -11,6 +11,7 @@ import asyncio
 
 from steward.bot.context import ChatBotContext
 from steward.data.models.ai_message import AiMessage
+from steward.helpers.ai_address import starts_ai_dialogue
 from steward.helpers.tg_streaming import stream_reply
 from steward.helpers.thinking import try_contextual_placeholder
 from steward.helpers.user_language import language_prompt_for
@@ -133,6 +134,42 @@ async def _dialogue_messages(context, text, handler_name):
     return messages
 
 
+async def is_dialogue_reply(context, record: AiMessage) -> bool:
+    # Older "ai" records also covered unsolicited replies and transcriptions.
+    # Trace only registered turns until we find the user's original invocation.
+    chat_id = context.message.chat.id
+    seen = set()
+    while record.handler == "ai" and not record.explicit_dialogue:
+        if record.message_id in seen:
+            return False
+        seen.add(record.message_id)
+        source = await _get_message_by_id(context.client, chat_id, record.message_id)
+        if not source or source.sender_id == context.bot.id:
+            return False
+        if starts_ai_dialogue(source.message or "", context.bot.username):
+            return True
+        record = context.repository.db.ai_messages.get(f"{chat_id}_{source.reply_to_msg_id}")
+        if record is None or record.handler != "ai":
+            return False
+    return True
+
+
+async def remember_ai_reply(context, bot_message, handler_name: str):
+    if bot_message is None:
+        return
+    context.repository.db.ai_messages[
+        f"{context.message.chat.id}_{bot_message.id}"
+    ] = AiMessage(time(), context.message.id, handler_name, explicit_dialogue=True)
+
+    if len(context.repository.db.ai_messages) > 1000:
+        oldest = min(
+            context.repository.db.ai_messages,
+            key=lambda k: context.repository.db.ai_messages[k].timestamp,
+        )
+        del context.repository.db.ai_messages[oldest]
+    await context.repository.save()
+
+
 async def execute_ai_request(
     context: ChatBotContext,
     text: str,
@@ -152,17 +189,7 @@ async def execute_ai_request(
 
     bot_message = await context.message.reply_markdown(response)
 
-    context.repository.db.ai_messages[
-        f"{context.message.chat.id}_{bot_message.id}"
-    ] = AiMessage(time(), context.message.id, handler_name)
-
-    if len(context.repository.db.ai_messages) > 1000:
-        oldest = min(
-            context.repository.db.ai_messages,
-            key=lambda k: context.repository.db.ai_messages[k].timestamp,
-        )
-        del context.repository.db.ai_messages[oldest]
-    await context.repository.save()
+    await remember_ai_reply(context, bot_message, handler_name)
 
 
 async def execute_ai_request_streaming(
@@ -247,17 +274,7 @@ async def execute_ai_request_streaming(
             _remember_facts_bg(context.repository, user_id, text, quick_call)
         )
 
-    context.repository.db.ai_messages[
-        f"{context.message.chat.id}_{bot_message.id}"
-    ] = AiMessage(time(), context.message.id, handler_name)
-
-    if len(context.repository.db.ai_messages) > 1000:
-        oldest = min(
-            context.repository.db.ai_messages,
-            key=lambda k: context.repository.db.ai_messages[k].timestamp,
-        )
-        del context.repository.db.ai_messages[oldest]
-    await context.repository.save()
+    await remember_ai_reply(context, bot_message, handler_name)
 
 
 async def _captured_stream(

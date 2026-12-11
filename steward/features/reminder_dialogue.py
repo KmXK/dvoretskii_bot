@@ -9,6 +9,7 @@ from uuid import uuid4
 from steward.delayed_action.reminder import CompletedReminder, ReminderDelayedAction, ReminderGenerator
 from steward.framework import Feature, FeatureContext, Keyboard, on_callback, on_message
 from steward.helpers import reminder_ai
+from steward.helpers.ai_address import BUTLER_ADDRESS
 from steward.helpers.reminder_request import describe_reminder, next_reminder_id, parse_reminder_request
 from steward.helpers.reminder_time import MINSK
 
@@ -171,7 +172,7 @@ class ReminderDialogue(Feature):
             if (source.text or "").startswith(("🕒 Уточнение", "🔔 Черновик")):
                 await ctx.reply("Этот черновик закрыт. Ответь на последнее сообщение или начни новое напоминание.")
                 return True
-        if ctx.chat_id > 0 and not source and not raw.lower().startswith(("дворецкий", "уважаемый", "@")):
+        if ctx.chat_id > 0 and not source and not BUTLER_ADDRESS.match(raw):
             questions = [(k, d) for k, d in self.drafts.items() if d.mode == "question" and d.card_id is not None
                          and d.chat_id == ctx.chat_id and d.user_id == ctx.user_id and d.expires > monotonic()]
             if len(questions) == 1 and not (_REMIND.match(raw) or SUMMARY_REQUEST.fullmatch(raw)):

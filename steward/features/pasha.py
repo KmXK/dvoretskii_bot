@@ -16,7 +16,7 @@ class PashaFeature(AiPersonaFeature):
 
     persona_name: ClassVar[str] = "pasha"
     system_prompt = PASHA_PROMPT
-    aliases_in_chat: ClassVar[tuple[str, ...]] = ("пашок", "пп")
+    aliases_in_chat: ClassVar[tuple[str, ...]] = ("пашка", "паша", "пашок", "пп")
     greeting: ClassVar[str | None] = "Слушаю..."
     rate_limit: ClassVar[int] = 7
     rate_window: ClassVar[int] = 20 * Duration.SECOND

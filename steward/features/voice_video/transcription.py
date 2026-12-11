@@ -9,7 +9,6 @@ from typing import Any, AsyncIterator, Callable
 from telegram.constants import ParseMode
 from telegram.error import BadRequest, RetryAfter
 
-from steward.data.models.ai_message import AiMessage
 from steward.features.voice_video.conversion import run_ffmpeg
 from steward.features.voice_video.visual import describe_video
 from steward.helpers.ai import Model, make_text_stream
@@ -531,14 +530,11 @@ async def create_transcription_reply(
                     parse_mode=ParseMode.HTML,
                     reply_markup=markup,
                 )
-                bot_message = edit_message
             except Exception as edit_err:
                 logger.warning("failed to edit message with transcription: %s", edit_err)
-                bot_message = await reply_target.reply_html(spoiler_html)
+                await reply_target.reply_html(spoiler_html)
         else:
-            bot_message = await reply_target.reply_html(spoiler_html)
-        if bot_message is not None:
-            await _register_ai_reply_target(repository, reply_target, bot_message)
+            await reply_target.reply_html(spoiler_html)
         return transcription
 
     try:
@@ -554,14 +550,13 @@ async def create_transcription_reply(
                     parse_mode=ParseMode.HTML,
                     reply_markup=markup,
                 )
-                bot_message = edit_message
             except Exception as edit_err:
                 logger.warning("failed to edit message with spoiler: %s", edit_err)
-                bot_message = await reply_target.reply_html(fallback_html)
+                await reply_target.reply_html(fallback_html)
         else:
-            bot_message = await reply_target.reply_html(fallback_html)
+            await reply_target.reply_html(fallback_html)
     else:
-        bot_message = await _stream_summary_with_spoiler(
+        await _stream_summary_with_spoiler(
             reply_target,
             stream,
             spoiler_html,
@@ -569,24 +564,4 @@ async def create_transcription_reply(
             reply_markup_provider=reply_markup_provider,
         )
 
-    if bot_message is not None:
-        await _register_ai_reply_target(repository, reply_target, bot_message)
     return transcription
-
-
-async def _register_ai_reply_target(repository, reply_target, bot_message) -> None:
-    try:
-        chat_id = reply_target.chat.id
-        msg_id = bot_message.message_id
-        repository.db.ai_messages[f"{chat_id}_{msg_id}"] = AiMessage(
-            time.time(), reply_target.message_id, "ai"
-        )
-        if len(repository.db.ai_messages) > 1000:
-            oldest = min(
-                repository.db.ai_messages,
-                key=lambda k: repository.db.ai_messages[k].timestamp,
-            )
-            del repository.db.ai_messages[oldest]
-        await repository.save()
-    except Exception as e:
-        logger.debug("failed to register transcription as ai reply target: %s", e)

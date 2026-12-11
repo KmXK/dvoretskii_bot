@@ -9,6 +9,7 @@ from telegram.error import BadRequest, EndPointNotFound, TelegramError
 from steward.framework import Feature, FeatureContext, on_message
 from steward.framework import text as tg
 from steward.helpers.admin_agent import ADMIN_REQUIRED
+from steward.helpers.ai_address import BUTLER_ADDRESS
 from steward.helpers.analytics_chart import ChartReport
 from steward.helpers.analytics_tables import visible_report_text
 from steward.helpers.limiter import Duration, check_limit
@@ -180,11 +181,8 @@ def agent_question(msg, bot) -> str | None:
     name = parts[0].lower()
     if name == "/agent" or (name.startswith("/agent@") and name == f"/agent@{bot.username}".lower()):
         return parts[1] if len(parts) == 2 else ""
-    address = re.match(r"^(дворецкий|уважаемый|@\w+)[\s,:]+", msg.text, re.I)
+    address = BUTLER_ADDRESS.match(msg.text)
     if not address:
-        return None
-    trigger = address[1].lower()
-    if trigger.startswith("@") and trigger != f"@{bot.username}".lower():
         return None
     question = msg.text[address.end():]
     if re.match(r"агент\b", question, re.I) or re.match(

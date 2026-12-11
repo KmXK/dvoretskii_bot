@@ -19,12 +19,11 @@ from steward.framework import (
     on_callback,
     on_message,
 )
+from steward.helpers.ai_address import BUTLER_ADDRESS
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.video_trim import create_trimmed_audio_reply, create_trimmed_video_reply, parse_trim_range, range_from_link_message
 
 logger = logging.getLogger("download_controller")
-
-_AI_TRIGGERS = ("дворецкий", "уважаемый")
 
 
 class DownloadFeature(Feature):
@@ -76,11 +75,7 @@ class DownloadFeature(Feature):
         if ctx.message is None or not ctx.message.text:
             return False
         text = ctx.message.text
-        text_lower = text.lower()
-        bot_username = ctx.bot.username
-        if bot_username and text_lower.startswith(f"@{bot_username.lower()}"):
-            return False
-        if any(text_lower.startswith(t) for t in _AI_TRIGGERS):
+        if BUTLER_ADDRESS.match(text):
             return False
         found = find_download_urls(text)
         if not found:

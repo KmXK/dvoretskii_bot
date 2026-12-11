@@ -122,7 +122,7 @@ async def _quick_call(prompt: str) -> str:
     return await make_text_query(0, Model.FAST, [("user", prompt)], "")
 
 
-async def _ask_streaming(ctx: FeatureContext, full_text: str):
+async def ask_streaming(ctx: FeatureContext, full_text: str):
     """Shared streaming entry for /ai. Classifies online/offline once, then
     feeds the right stream call and a matching placeholder phrase."""
     user_query = _strip_command_prefix(full_text)
@@ -158,8 +158,8 @@ class AIFeature(Feature):
     @subcommand("<text:rest>", description="Запрос к ИИ", catchall=True)
     async def ask(self, ctx: FeatureContext, text: str):
         full_text = ctx.message.text if ctx.message else text
-        await _ask_streaming(ctx, full_text)
+        await ask_streaming(ctx, full_text)
 
     @subcommand("", description="Без аргументов")
     async def empty(self, ctx: FeatureContext):
-        await _ask_streaming(ctx, ctx.message.text or "")
+        await ask_streaming(ctx, ctx.message.text or "")

@@ -116,7 +116,7 @@ async def test_player_question_reaches_agent_in_every_chat(monkeypatch, chat_id,
 ])
 def test_addressed_activity_requests_go_directly_to_agent(question):
     ctx = stats_context()
-    ctx.message.text = "@testbot, " + question
+    ctx.message.text = "Дворецкий, " + question
     assert agent_question(ctx.message, ctx.bot) == question
 
 
@@ -136,7 +136,7 @@ def test_other_group_messages_keep_their_normal_route(text):
 async def test_player_list_requires_bot_admin_in_group(monkeypatch):
     ctx = stats_context(admin=False)
     ctx.repository.chat_settings_for(CHAT_ID).chat_admins.add(DEFAULT_USER_ID)
-    ctx.message.text = "@testbot, " + BELARUS_QUESTION
+    ctx.message.text = "Дворецкий, " + BELARUS_QUESTION
     query = model(monkeypatch)
     assert await AdminStatsFeature().chat(ctx)
     assert "администраторам бота" in get_reply_text(ctx.message.reply_text)

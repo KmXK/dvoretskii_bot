@@ -23,6 +23,7 @@ from steward.framework import (
     on_message,
     subcommand,
 )
+from steward.helpers.ai_address import BUTLER_ADDRESS
 from steward.helpers.curse_processing import process_transcribed_curse_text
 from steward.helpers.message_origin import resolve_message_author
 
@@ -53,25 +54,21 @@ def _voice_prompt_phrase() -> str:
 
 _REQUEST_MAX_DURATION_SEC = 15
 
-_DVORETSKII_TRIGGERS = ("дворецк", "уважаем")
-
 
 def _detect_dvoretskii_prefix(text: str) -> str | None:
-    """Если расшифровка начинается с «Дворецкий»/«Уважаемый» (опционально
+    """Если расшифровка начинается с «Дворецкий» (опционально
     после «Имя:» из диаризации), возвращает текст для роутера, иначе None."""
     if not text:
         return None
     s = text.strip()
+    if BUTLER_ADDRESS.match(s):
+        return s
     # Убираем метку говорящего «Имя: ...» если присутствует
     if ":" in s[:60]:
         head, _, rest = s.partition(":")
         if len(head) <= 40 and "\n" not in head:
             s = rest.strip()
-    low = s.lower()
-    for trig in _DVORETSKII_TRIGGERS:
-        if low.startswith(trig):
-            return s
-    return None
+    return s if BUTLER_ADDRESS.match(s) else None
 
 
 @dataclasses.dataclass

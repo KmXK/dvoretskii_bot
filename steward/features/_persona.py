@@ -10,13 +10,11 @@ The base owns the Grok calls, handler registration, rate limits, chat triggers,
 greeting and optional per-chat allowlist.
 """
 
-from time import time
 from typing import Any, AsyncIterator, Awaitable, Callable, ClassVar
 
 from pyrate_limiter import BucketFullException
 from telegram import Message
 
-from steward.data.models.ai_message import AiMessage
 from steward.framework import (
     Feature,
     FeatureContext,
@@ -29,10 +27,13 @@ from steward.helpers.ai import OpenRouterModel, make_openrouter_query, make_open
 from steward.helpers.ai_context import (
     execute_ai_request_streaming,
     register_ai_handler,
+    remember_ai_reply,
 )
 from steward.helpers.limiter import Duration, check_limit
 
 
+_REPLY_MAX_TOKENS = 1024
+_QUICK_MAX_TOKENS = 256
 _TRIGGER_SEPARATORS = " ,:.!?\n\t—-"
 
 
@@ -83,18 +84,22 @@ class AiPersonaFeature(Feature):
 
     async def _call(self, user_id: int, messages: list[tuple[str, str]]) -> str:
         return await make_openrouter_query(
-            user_id, OpenRouterModel.GROK_4_FAST, messages, self.system_prompt
+            user_id, OpenRouterModel.GROK_4_FAST, messages, self.system_prompt,
+            max_tokens=_REPLY_MAX_TOKENS,
         )
 
     async def _stream(
         self, user_id: int, messages: list[tuple[str, str]]
     ) -> AsyncIterator[str]:
         return await make_openrouter_stream(
-            user_id, OpenRouterModel.GROK_4_FAST, messages, self.system_prompt
+            user_id, OpenRouterModel.GROK_4_FAST, messages, self.system_prompt,
+            max_tokens=_REPLY_MAX_TOKENS,
         )
 
     async def _quick_call(self, prompt: str) -> str:
-        return await make_openrouter_query(0, OpenRouterModel.GROK_4_FAST, [("user", prompt)])
+        return await make_openrouter_query(
+            0, OpenRouterModel.GROK_4_FAST, [("user", prompt)], max_tokens=_QUICK_MAX_TOKENS,
+        )
 
     async def _post_process(
         self, bot_message: Message, full_text: str
@@ -171,12 +176,7 @@ class AiPersonaFeature(Feature):
         if self.greeting is None:
             return
         sent = await ctx.reply(self.greeting)
-        if sent is None or ctx.message is None:
-            return
-        ctx.repository.db.ai_messages[f"{ctx.chat_id}_{sent.id}"] = AiMessage(
-            time(), ctx.message.id, self.persona_name
-        )
-        await ctx.repository.save()
+        await remember_ai_reply(ctx, sent, self.persona_name)
 
     @subcommand("", description="Начать разговор")
     async def _persona_start(self, ctx: FeatureContext):
