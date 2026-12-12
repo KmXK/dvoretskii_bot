@@ -1,5 +1,5 @@
 from steward.data.models.reward import Reward
-from steward.data.models.todo_item import TodoItem
+from steward.features.todo.service import Todos
 from steward.framework import (
     INITIATOR_ONLY,
     Feature,
@@ -10,6 +10,7 @@ from steward.framework import (
     on_callback,
     paginated,
     subcommand,
+    tool,
     wizard,
 )
 from steward.helpers.emoji import extract_emoji, format_reward_html
@@ -28,29 +29,60 @@ class TodoFeature(Feature):
         "«покажи список дел» → /todo",
     ]
 
-    todos = collection("todo_items")
     rewards = collection("rewards")
-    users = collection("users")
+
+    @staticmethod
+    def _tasks(ctx):
+        return Todos(ctx.repository, {ctx.chat_id})
+
+    @tool()
+    async def todo_list(self, ctx):
+        """Список открытых задач текущего чата с номерами."""
+        return [{"id": t.id, "text": t.text} for t in self._tasks(ctx).list()]
+
+    @tool(confirm="Добавить задачу «{text}»?")
+    async def todo_add(self, ctx, text: str):
+        """Добавить задачу в текущий чат."""
+        todo = await self._tasks(ctx).add(text)
+        return f"Событие добавлено (id: {todo.id})"
+
+    def _task_label(self, ctx, id):
+        todo = self._tasks(ctx).get(id)
+        if todo is None:
+            raise ValueError("Событие не найдено")
+        return f"№{id} «{todo.text}»"
+
+    def _confirm_done(self, ctx, id):
+        return f"Завершить задачу {self._task_label(ctx, id)}?"
+
+    @tool(confirm=_confirm_done)
+    async def todo_done(self, ctx, id: int):
+        """Завершить задачу текущего чата по номеру."""
+        todo, changed = await self._tasks(ctx).set_done(id, True)
+        if todo is None:
+            return "Событие не найдено"
+        return f'Событие "{todo.text}" завершено!' if changed else "Событие уже завершено"
+
+    def _confirm_remove(self, ctx, id):
+        return f"Удалить задачу {self._task_label(ctx, id)}?"
+
+    @tool(confirm=_confirm_remove)
+    async def todo_remove(self, ctx, id: int):
+        """Удалить задачу текущего чата по номеру."""
+        todo = await self._tasks(ctx).remove(id)
+        return f'Событие "{todo.text}" удалено' if todo else "Событие не найдено"
 
     @subcommand("", description="Список")
-    async def list_default(self, ctx: FeatureContext):
-        await self.paginate(ctx, "todos", metadata=str(ctx.chat_id))
-
     @subcommand("list", description="Список")
-    async def list_alias(self, ctx: FeatureContext):
+    async def list_default(self, ctx: FeatureContext):
         await self.paginate(ctx, "todos", metadata=str(ctx.chat_id))
 
     @subcommand("done <id:int>", description="Отметить выполненным")
     async def done(self, ctx: FeatureContext, id: int):
-        todo = self.todos.find_by(id=id, chat_id=ctx.chat_id)
-        if todo is None:
-            await ctx.reply("Событие не найдено")
+        todo, changed = await self._tasks(ctx).set_done(id, True)
+        if not changed:
+            await ctx.reply("Событие уже завершено" if todo else "Событие не найдено")
             return
-        if todo.is_done:
-            await ctx.reply("Событие уже завершено")
-            return
-        todo.is_done = True
-        await self.todos.save()
         kb = Keyboard.row(
             self.cb("todo:reward").button("Да",  answer="yes", todo_id=id, initiator=ctx.user_id),
             self.cb("todo:reward").button("Нет", answer="no",  todo_id=id, initiator=ctx.user_id),
@@ -63,19 +95,11 @@ class TodoFeature(Feature):
 
     @subcommand("remove <id:int>", description="Удалить")
     async def remove(self, ctx: FeatureContext, id: int):
-        todo = self.todos.find_by(id=id, chat_id=ctx.chat_id)
-        if todo is None:
-            await ctx.reply("Событие не найдено")
-            return
-        self.todos.remove(todo)
-        await self.todos.save()
-        await ctx.reply(f'Событие "{todo.text}" удалено', markdown=False)
+        await ctx.reply(await self.todo_remove(ctx, id), markdown=False)
 
     @subcommand("<text:rest>", description="Добавить событие", catchall=True)
     async def add(self, ctx: FeatureContext, text: str):
-        todo = self.todos.add(TodoItem(id=0, chat_id=ctx.chat_id, text=text))
-        await self.todos.save()
-        await ctx.reply(f"Событие добавлено (id: {todo.id})")
+        await ctx.reply(await self.todo_add(ctx, text))
 
     @on_callback(
         "todo:reward",
@@ -100,7 +124,7 @@ class TodoFeature(Feature):
         if chat_id != ctx.chat_id:
             return [], (lambda batch: "Нет доступа к событиям другого чата"), None
 
-        items = [t for t in self.todos if t.chat_id == chat_id and not t.is_done]
+        items = self._tasks(ctx).list()
         render = lambda batch: format_lined_list(
             items=[(t.id, t.text) for t in batch], delimiter=". "
         )

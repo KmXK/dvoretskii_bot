@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion as Motion, AnimatePresence } from 'framer-motion'
 import { ListChecks } from 'lucide-react'
 import Loader from '../components/Loader'
 import { api } from '../api/client'
@@ -10,7 +10,7 @@ function TodoItem({ todo, onToggle }) {
   const handleToggle = async () => {
     setToggling(true)
     try {
-      const updated = await api.patch(`/api/todos/${todo.id}`)
+      const updated = await api.patch(`/api/todos/${todo.id}`, { is_done: !todo.is_done })
       onToggle(updated)
     } catch { /* noop */ } finally {
       setToggling(false)
@@ -18,7 +18,7 @@ function TodoItem({ todo, onToggle }) {
   }
 
   return (
-    <motion.div
+    <Motion.div
       layout
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
@@ -49,7 +49,7 @@ function TodoItem({ todo, onToggle }) {
         </p>
         <span className="text-xs text-spotify-text/50 mt-1 block">#{todo.id}</span>
       </div>
-    </motion.div>
+    </Motion.div>
   )
 }
 
@@ -91,7 +91,7 @@ export default function TodoPage() {
   }
 
   return (
-    <motion.div
+    <Motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -136,7 +136,7 @@ export default function TodoPage() {
 
           <AnimatePresence initial={false}>
             {showDone && (
-              <motion.div
+              <Motion.div
                 initial={{ opacity: 0, height: 0 }}
                 animate={{ opacity: 1, height: 'auto' }}
                 exit={{ opacity: 0, height: 0 }}
@@ -146,11 +146,11 @@ export default function TodoPage() {
                 {done.map(todo => (
                   <TodoItem key={todo.id} todo={todo} onToggle={handleToggle} />
                 ))}
-              </motion.div>
+              </Motion.div>
             )}
           </AnimatePresence>
         </>
       )}
-    </motion.div>
+    </Motion.div>
   )
 }

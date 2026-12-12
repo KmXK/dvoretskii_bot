@@ -31,11 +31,10 @@ class TestTodoList:
 
     async def test_done_items_not_shown(self):
         repo = repo_with_todos()
-        visible = [
-            t for t in repo.db.todo_items
-            if t.chat_id == CHAT_ID and not t.is_done
-        ]
-        assert len(visible) == 2
+        repo.db.todo_items.append(TodoItem(4, -10, "чужая"))
+        reply, ok = await invoke(TodoFeature, "/todo list", repo)
+        assert ok and "купить молоко" in reply and "позвонить маме" in reply
+        assert "already done" not in reply and "чужая" not in reply
 
     async def test_empty_list(self):
         repo = make_repository()
@@ -87,3 +86,19 @@ class TestTodoRemove:
         assert ok
         assert "не найдено" in reply
         assert len(repo.db.todo_items) == 3
+
+
+async def test_done_offers_reward_only_on_change():
+    repo = repo_with_todos()
+    first, _ = await invoke(TodoFeature, "/todo done 1", repo)
+    second, _ = await invoke(TodoFeature, "/todo done 1", repo)
+    assert "достижение" in first and "уже завершено" in second
+    assert repo.db.todo_items[0].is_done
+
+
+async def test_other_chat_cannot_finish_or_remove_todo():
+    repo = repo_with_todos()
+    for action in ("done", "remove"):
+        reply, _ = await invoke(TodoFeature, f"/todo {action} 1", repo, chat_id=-10)
+        assert "не найдено" in reply
+    assert repo.db.todo_items == repo_with_todos().db.todo_items

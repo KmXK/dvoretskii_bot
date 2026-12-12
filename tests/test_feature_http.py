@@ -15,6 +15,7 @@ from tests.conftest import make_repository
 async def web_client():
     repo = make_repository()
     repo.db.users.append(User(42, "user", [-10]))
+    repo.chat_settings_for(-10).enabled_capabilities.add("trackers")
     repo.db.todo_items.append(TodoItem(1, -10, "проверить"))
     async with TestClient(TestServer(create_app(repo, NoopMetricsEngine()))) as client:
         client.session.cookie_jar.update_cookies({SESSION_COOKIE: make_session_token(42)})
@@ -40,6 +41,23 @@ async def test_todo_update_is_visible_in_list(web_client):
     assert updated["is_done"] and updated["text"] == "проверить"
     assert await (await web_client.get("/api/todos")).json() == [updated]
     assert (await web_client.patch("/api/todos/99")).status == 404
+
+
+async def test_todo_explicit_state_is_repeatable_and_scoped(web_client):
+    repo = web_client.server.app["repository"]
+    repo.db.todo_items.append(TodoItem(2, -20, "чужая"))
+    repo.chat_settings_for(-20).enabled_capabilities.add("trackers")
+    for done in (True, True, False):
+        response = await web_client.patch("/api/todos/1", json={"is_done": done})
+        assert response.status == 200 and (await response.json())["is_done"] is done
+    assert (await web_client.patch("/api/todos/1", json={"is_done": "false"})).status == 400
+    assert (await web_client.patch("/api/todos/2", json={"is_done": True})).status == 404
+    assert not repo.db.todo_items[1].is_done
+    assert [t["id"] for t in await (await web_client.get("/api/todos")).json()] == [1]
+
+    repo.chat_settings_for(-10).disabled_features.add("todo")
+    assert await (await web_client.get("/api/todos")).json() == []
+    assert (await web_client.patch("/api/todos/1")).status == 404
 
 
 async def test_birthday_update_and_removal(web_client):
