@@ -44,6 +44,14 @@ class Handler:
         """AI prompt for command routing — detailed instructions for the AI model."""
         return None
 
+    def available_to(self, ctx) -> bool:
+        """Shared visibility for help and agent tools, evaluated against current settings."""
+        if self.only_for_admin and not ctx.repository.is_admin(ctx.user_id):
+            return False
+        if self.only_for_chat_admin and not ctx.repository.is_chat_admin(ctx.user_id, ctx.chat_id):
+            return False
+        return ctx.repository.is_capability_enabled(ctx.chat_id, type(self))
+
     @property
     def capability(self) -> str | None:
         from steward.features.registry import capability_of

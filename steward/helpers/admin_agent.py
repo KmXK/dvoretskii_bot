@@ -1,4 +1,3 @@
-import json
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -6,6 +5,7 @@ from dataclasses import dataclass
 from pyrate_limiter import BucketFullException
 
 from steward.framework import FeatureContext
+from steward.helpers.agent_protocol import parse_action
 from steward.helpers.ai import Model, make_text_query
 from steward.metrics.base import MetricQueryError
 
@@ -41,13 +41,8 @@ async def run_admin_agent(
         try:
             if not isinstance(raw, str):
                 return "Не удалось прочитать ответ модели. Попробуй позже."
-            raw = raw.strip()
-            if raw.startswith("```") and raw.endswith("```"):
-                raw = raw[3:-3].removeprefix("json").strip()
-            action = json.loads(raw)
-            if not isinstance(action, dict):
-                raise ValueError("Ожидается объект JSON")
-            tool = tools.get(action.pop("tool", None))
+            name, action = parse_action(raw)
+            tool = tools.get(name)
             if tool is None:
                 raise ValueError("Неизвестный инструмент")
             observation = await tool.execute(action)

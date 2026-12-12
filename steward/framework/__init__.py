@@ -24,6 +24,7 @@ from steward.framework.keyboard import Button, Keyboard
 from steward.framework.pagination import paginated
 from steward.framework.registry import bucket, init_features
 from steward.framework.subcommand import Subcommand, parse_pattern, subcommand
+from steward.framework.tool import tool
 from steward.framework.types import FeatureContext
 from steward.framework.wizard import (
     CustomStepSpec,

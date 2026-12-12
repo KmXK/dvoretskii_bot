@@ -25,6 +25,7 @@ from steward.framework.pagination import (
     call_paginator,
 )
 from steward.framework.subcommand import Subcommand, sort_subcommands
+from steward.framework.tool import Tool
 from steward.framework.types import (
     FeatureContext,
     from_callback_context,
@@ -61,6 +62,7 @@ class Feature(Handler):
     custom_help: str | None = None
     custom_prompt: str | None = None
 
+    _tools: list[Tool]
     _subcommands: list[Subcommand]
     _callbacks: list[CallbackRoute]
     _wizards: dict[str, WizardSpec]
@@ -82,6 +84,7 @@ class Feature(Handler):
 
     @classmethod
     def _collect_declarations(cls) -> None:
+        tools: list[Tool] = []
         subcommands: list[Subcommand] = []
         callbacks: list[CallbackRoute] = []
         wizards: dict[str, WizardSpec] = {}
@@ -102,6 +105,10 @@ class Feature(Handler):
                 if attr is None:
                     continue
                 seen.add(attr_name)
+                if spec := getattr(attr, "_feature_tool", None):
+                    if getattr(attr, "_feature_subcommands", None):
+                        raise TypeError("Keep @tool and @subcommand separate so command checks cannot be skipped")
+                    tools.append(spec)
                 for sub in getattr(attr, "_feature_subcommands", []) or []:
                     subcommands.append(sub)
                 for cb in getattr(attr, "_feature_callbacks", []) or []:
@@ -122,6 +129,7 @@ class Feature(Handler):
                 if getattr(attr, "_feature_on_reaction", False):
                     reaction_handlers.append(attr)
 
+        cls._tools = tools
         cls._subcommands = sort_subcommands(subcommands)
         cls._callbacks = callbacks
         cls._wizards = wizards
