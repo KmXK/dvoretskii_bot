@@ -58,6 +58,9 @@ def application_handlers(log_file: str | None) -> list[Handler]:
                 handlers.append(cls(log_file))
         else:
             handlers.append(cls(handlers))
+    by_key = {_ENTRIES[type(h)].key: h for h in handlers}
+    for key in ("ai", "airelated"):
+        by_key[key].agent = by_key["airouterhandler"]
     return handlers
 
 

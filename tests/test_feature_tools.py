@@ -1,0 +1,187 @@
+"""Exercise the real feature catalog, model boundary and Telegram callbacks offline."""
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from steward.bot.context import CallbackBotContext
+from steward.data.models.todo_item import TodoItem
+from steward.features._special import ai_router
+from steward.features.registry import application_handlers
+from steward.framework import Feature, tool
+from steward.framework.types import from_chat_context
+from tests.conftest import CHAT_ID, DEFAULT_USER_ID, get_reply_text, make_context, make_text_context
+
+
+@pytest.fixture
+def app(monkeypatch):
+    ctx = make_text_context("Дворецкий, какие дела?")
+    ctx.message.id = 10
+    ctx.message.reply_text.return_value.id = 11
+    handlers = application_handlers(None)
+    for handler in handlers:
+        handler.repository = ctx.repository
+    settings = ctx.repository.chat_settings_for(CHAT_ID)
+    settings.enabled_capabilities.update({"trackers", "chat_meta", "ai"})
+    ctx.repository.db.todo_items = [TodoItem(1, CHAT_ID, "молоко"), TodoItem(2, -2, "чужое")]
+    model = AsyncMock()
+    monkeypatch.setattr(ai_router, "make_text_query", model)
+    monkeypatch.setattr(ai_router, "check_limit", lambda *a, **kw: None)
+    return ctx, handlers[-2], model
+
+
+async def click(ctx, agent, *, button=0, user=DEFAULT_USER_ID, chat=CHAT_ID):
+    markup = ctx.message.reply_text.await_args.kwargs["reply_markup"]
+    cb = MagicMock(data=markup.inline_keyboard[0][button].callback_data)
+    cb.from_user.id = user
+    cb.message.chat.id = chat
+    cb.answer = AsyncMock()
+    cb.edit_message_text = AsyncMock()
+    update = MagicMock(message=None, edited_message=None, callback_query=cb)
+    await agent.callback(CallbackBotContext(ctx.repository, ctx.bot, ctx.client, update, ctx.tg_context, ctx.metrics, cb))
+    return cb
+
+
+async def test_two_lookups_and_followup_share_one_agent(app):
+    ctx, agent, model = app
+    model.side_effect = [
+        '{"tool":"todo_list"}', '```json\n{"tool":"local_time","query":"Минск"}\n```',
+        '{"tool":"answer","text":"Купить молоко"}', '{"tool":"todo_done","id":1}',
+    ]
+    assert await agent.chat(ctx)
+    history, prompt = model.await_args.args[2:4]
+    assert "молоко" in history[2][1] and "чужое" not in str(history)
+    assert "Europe/Minsk" in history[4][1]
+    assert "todo_done(id: int)" in prompt and "my_debts" not in prompt
+    assert "notify_everyone" not in prompt
+    assert get_reply_text(ctx.message.reply_text) == "Купить молоко"
+    follow = make_text_context("Отметь выполненной", repo=ctx.repository)
+    follow.message.reply_to_message = make_text_context("Купить молоко").message
+    follow.message.reply_to_message.id = 11
+    related = next(h for h in agent._handlers if type(h).__name__ == "AiRelatedFeature")
+    assert await related.chat(follow)
+    assert "молоко" in get_reply_text(follow.message.reply_text)
+    assert not ctx.repository.db.todo_items[0].is_done
+
+
+async def test_slash_ai_uses_same_tools_and_preserves_input(app):
+    ctx, agent, model = app
+    command = make_context("ai", "добавь молоко", repo=ctx.repository)
+    model.return_value = '{"tool":"todo_add","text":"молоко"}'
+    ai = next(h for h in agent._handlers if h.command == "ai")
+    assert await ai.chat(command)
+    assert len(ctx.repository.db.todo_items) == 2
+    assert "молоко" in get_reply_text(command.message.reply_text)
+    await click(command, agent, user=42)
+    await click(command, agent, chat=-2)
+    assert len(ctx.repository.db.todo_items) == 2
+    await click(command, agent)
+    await click(command, agent)
+    assert len(ctx.repository.db.todo_items) == 3
+    assert command.message.text == "/ai добавь молоко"
+
+
+@pytest.mark.parametrize("reason", ["disabled", "changed", "cancel", "expiry"])
+async def test_stale_or_cancelled_proposal_never_executes(app, reason, monkeypatch):
+    ctx, agent, model = app
+    model.return_value = '{"tool":"todo_remove","id":1}'
+    await agent.chat(ctx)
+    if reason == "disabled":
+        ctx.repository.chat_settings_for(CHAT_ID).disabled_features.add("todo")
+    elif reason == "changed":
+        ctx.repository.db.todo_items[0].text = "другая задача"
+    elif reason == "expiry":
+        monkeypatch.setattr(ai_router, "monotonic", lambda: float("inf"))
+    await click(ctx, agent, button=int(reason == "cancel"))
+    assert not agent._pending
+    assert len(ctx.repository.db.todo_items) == 2
+
+
+@pytest.mark.parametrize("action", [
+    '/todo remove 1', '{"tool":"unknown"}', '{"tool":"todo_remove","id":true}',
+    '{"tool":"todo_done","id":2}', '{"tool":"todo_add","text":"запись","chat_id":-2}',
+    '{"tool":"my_debts"}', '{"tool":"notify_everyone"}', '{"tool":"todo_list","user_id":3}',
+])
+async def test_unavailable_or_malformed_call_cannot_dispatch(app, action):
+    ctx, agent, model = app
+    model.return_value = action
+    await agent.chat(ctx)
+    assert model.await_count == ai_router.MAX_STEPS
+    assert len(ctx.repository.db.todo_items) == 2 and not agent._pending
+    assert "уточнить" in get_reply_text(ctx.message.reply_text)
+
+
+async def test_revocation_during_model_call_blocks_disclosure(app):
+    ctx, agent, model = app
+    async def reply(*args, **kwargs):
+        if model.await_count == 1:
+            return '{"tool":"todo_list"}'
+        ctx.repository.chat_settings_for(CHAT_ID).disabled_features.add("todo")
+        return '{"tool":"answer","text":"молоко"}'
+    model.side_effect = reply
+    await agent.chat(ctx)
+    assert "Доступ" in get_reply_text(ctx.message.reply_text)
+
+
+async def test_private_role_and_permission_checks(app, monkeypatch):
+    ctx, agent, _ = app
+    class Restricted(Feature):
+        only_chat_admin = True
+
+        @tool(permission="manage")
+        async def sample(self, ctx):
+            """Пример."""
+            return []
+
+    agent._handlers.append(Restricted())
+    available = lambda: agent._available(from_chat_context(ctx))
+    assert "sample" not in available()
+    ctx.repository.chat_settings_for(CHAT_ID).chat_admins.add(DEFAULT_USER_ID)
+    assert "sample" in available()
+    monkeypatch.setattr(ctx.repository, "has_permission", lambda uid, perm: perm != "manage")
+    assert "sample" not in available()
+    dm = make_text_context("Дворецкий", repo=ctx.repository, chat_id=DEFAULT_USER_ID)
+    assert "my_debts" in agent._available(from_chat_context(dm))
+
+
+def test_tool_contract_requires_typed_arguments():
+    with pytest.raises(TypeError, match="chat_id"):
+        @tool()
+        async def bad(self, ctx, chat_id: int):
+            """Параметр зарезервирован."""
+
+
+async def test_notification_waits_for_confirmation_and_uses_callback_chat(app):
+    ctx, agent, model = app
+    ctx.repository.chat_settings_for(CHAT_ID).enabled_capabilities.add("fun")
+    ctx.client.get_participants = AsyncMock(return_value=[])
+    model.return_value = '{"tool":"notify_everyone","extra":"в 18:00"}'
+    await agent.chat(ctx)
+    assert "в 18:00" in get_reply_text(ctx.message.reply_text)
+    ctx.client.get_participants.assert_not_awaited()
+    await click(ctx, agent)
+    ctx.client.get_participants.assert_awaited_once_with(CHAT_ID)
+
+
+async def test_no_web_handoff_after_internal_read(app, monkeypatch):
+    ctx, agent, model = app
+    stream = AsyncMock()
+    monkeypatch.setattr(ai_router, "ask_streaming", stream)
+    model.side_effect = [
+        '{"tool":"todo_list"}', '{"tool":"chat"}', '{"tool":"answer","text":"Купить молоко"}',
+    ]
+    await agent.chat(ctx)
+    stream.assert_not_awaited()
+    assert get_reply_text(ctx.message.reply_text) == "Купить молоко"
+
+
+def test_tool_names_unique_across_application_and_match_developer_map():
+    from tools.feature import FeatureMap
+    from steward.features.registry import feature_slug
+
+    view = FeatureMap()
+    names = {"answer", "analytics", "chat"}
+    for feature in application_handlers(None):
+        for spec in feature._tools:
+            assert spec.name not in names
+            assert spec.name in view.tools[feature_slug(type(feature))]
+            names.add(spec.name)

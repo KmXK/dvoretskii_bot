@@ -16,6 +16,8 @@ from steward.helpers.ai_context import (
 class AiRelatedFeature(Feature):
     """Продолжает цепочку ответов на сообщение AI через исходный обработчик."""
 
+    agent = None
+
     @on_message
     async def reply_thread(self, ctx: FeatureContext) -> bool:
         if (
@@ -39,6 +41,8 @@ class AiRelatedFeature(Feature):
         ai_message = ctx.repository.db.ai_messages[key]
         if not await is_dialogue_reply(ctx, ai_message):
             return False
+        if ai_message.handler == "ai" and self.agent and await self.agent.respond(ctx, ctx.message.text):
+            return True
         stream_call = get_ai_stream_handler(ai_message.handler)
         if stream_call:
             quick_call = get_ai_quick_handler(ai_message.handler)

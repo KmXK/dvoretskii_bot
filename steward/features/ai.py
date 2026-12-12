@@ -146,6 +146,7 @@ async def ask_streaming(ctx: FeatureContext, full_text: str):
 
 
 class AIFeature(Feature):
+    agent = None
     command = "ai"
     description = "Поговорить с ИИ"
 
@@ -158,6 +159,8 @@ class AIFeature(Feature):
 
     @subcommand("<text:rest>", description="Запрос к ИИ", catchall=True)
     async def ask(self, ctx: FeatureContext, text: str):
+        if self.agent and await self.agent.respond(ctx, text):
+            return
         full_text = ctx.message.text if ctx.message else text
         await ask_streaming(ctx, full_text)
 

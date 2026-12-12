@@ -130,7 +130,7 @@ async def test_addressed_conversation_continues_across_replies(monkeypatch, firs
     monkeypatch.setattr(ai, "_offline_stream", stream)
     monkeypatch.setattr(ai_related, "get_ai_stream_handler", lambda handler: stream if handler == "ai" else None)
     monkeypatch.setattr(ai_related, "get_ai_quick_handler", lambda _: None)
-    monkeypatch.setattr(ai_router, "make_text_query", AsyncMock(return_value="AI_ANSWER"))
+    monkeypatch.setattr(ai_router, "make_text_query", AsyncMock(return_value='{"tool":"chat"}'))
     monkeypatch.setattr(ai_router, "check_limit", lambda *a, **kw: None)
 
     ctx.message.id = 20
@@ -181,7 +181,7 @@ async def test_dialogue_attributes_each_turn_and_stand_to_its_telegram_author(mo
     monkeypatch.setattr(ai, "_needs_web", AsyncMock(return_value=False))
     stream = AsyncMock()
     monkeypatch.setattr(ai, "_offline_stream", stream)
-    monkeypatch.setattr(ai_router, "make_text_query", AsyncMock(return_value="AI_ANSWER"))
+    monkeypatch.setattr(ai_router, "make_text_query", AsyncMock(return_value='{"tool":"chat"}'))
     monkeypatch.setattr(ai_router, "check_limit", lambda *a, **kw: None)
 
     def author(turn):

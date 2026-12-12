@@ -160,7 +160,7 @@ class AliasFeature(Feature):
     def _patch_message(message, command: str) -> None:
         """Rewrite the live message so downstream handlers see `command`.
 
-        Mirrors AiRouterHandler._patch_message. Adds a BOT_COMMAND entity only
+        Adds a BOT_COMMAND entity only
         when the expansion is a slash-command; plain-text expansions flow as a
         normal message.
         """

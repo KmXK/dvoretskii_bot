@@ -51,7 +51,7 @@ def model(monkeypatch, *responses):
 
 
 def router(monkeypatch, ctx):
-    monkeypatch.setattr("steward.features._special.ai_router.make_text_query", AsyncMock(return_value="BOT_ANALYTICS"))
+    monkeypatch.setattr("steward.features._special.ai_router.make_text_query", AsyncMock(return_value='{"tool":"analytics"}'))
     monkeypatch.setattr("steward.features._special.ai_router.check_limit", lambda *a, **kw: True)
     handler = AiRouterHandler([])
     handler.repository = ctx.repository
@@ -89,7 +89,7 @@ async def test_player_question_reaches_agent_in_every_chat(monkeypatch, chat_id,
         "sql": ("SELECT COUNT(DISTINCT user_id) AS количество, GROUP_CONCAT(DISTINCT first_name) AS игроки "
                 f"FROM belarus_daily_guesses JOIN users ON users.id = user_id WHERE day = '{today}'"),
     }), REPORT)
-    classify = AsyncMock(return_value="AI_ANSWER")
+    classify = AsyncMock(return_value='{"tool":"chat"}')
     monkeypatch.setattr("steward.features._special.ai_router.make_text_query", classify)
     monkeypatch.setattr("steward.features.routing.has_active_session_in_chat", lambda _: chat_id < 0)
 
@@ -211,7 +211,7 @@ async def test_uneditable_status_delivers_separate_reply(monkeypatch):
 async def test_addressed_question_and_agent_share_ai_model(monkeypatch, provider):
     ctx = stats_context()
     ctx.message.text = "Дворецкий, сравни аудиторию функций за неделю"
-    actions = ["BOT_ANALYTICS", MEASURE, REPORT]
+    actions = ['{"tool":"analytics"}', MEASURE, REPORT]
     nvidia = AsyncMock(side_effect=actions if provider == "nvidia" else RuntimeError("unavailable"))
     openrouter = AsyncMock(side_effect=actions)
     monkeypatch.setattr(ai, "nvidia_is_configured", lambda: provider != "openrouter")

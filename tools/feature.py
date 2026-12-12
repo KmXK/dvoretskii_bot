@@ -24,7 +24,7 @@ NEIGHBORS = {
 # Test modules exercising an adapter indirectly through Telegram, HTTP or a worker.
 EXTRA_CHECKS = {
     "adminstats": ("agent_analytics", "admin_stats_agent"),
-    "airouterhandler": ("ai_router",), "ai": ("ai_clients", "thinking", "tg_streaming"),
+    "airouterhandler": ("ai_router", "feature_tools", "lookup_tools", "chat_data_tools"), "ai": ("ai_clients", "thinking", "tg_streaming"),
     "bills": ("bill_*", "bills_*"), "download": ("download_*", "inline_*", "*_download", "tiktok_quality"),
     "voicevideo": ("voice_video_*", "transcription_*"), "transcribe": ("transcri*",),
     "crypto": ("crypto",), "tennis": ("*tennis*", "padel_engine"),
@@ -53,11 +53,17 @@ class FeatureMap:
     def __init__(self):
         self.by_key = {entry.key: entry for entry in ENTRIES}
         self.aliases = {}
+        self.tools = {}
         self.descriptions = {key: game.description for key, game in WEB_GAMES.items()}
         for entry in ENTRIES:
             module, _, name = entry.target.rpartition(".")
             tree = ast.parse(module_file("steward.features." + module).read_text())
             cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == name)
+            self.tools[entry.key] = [
+                node.name for node in cls.body if isinstance(node, ast.AsyncFunctionDef)
+                and any(isinstance(d, ast.Call) and isinstance(d.func, ast.Name) and d.func.id == "tool"
+                        for d in node.decorator_list)
+            ]
             attrs = {t.id: n.value.value for n in cls.body if isinstance(n, ast.Assign)
                      and isinstance(n.value, ast.Constant) for t in n.targets if isinstance(t, ast.Name)}
             self.descriptions[entry.key] = attrs.get("description") or ast.get_docstring(cls) or ast.get_docstring(tree) or ""
@@ -100,11 +106,17 @@ class FeatureMap:
         if not selected:
             # Unknown or currently indirect coverage: use the full suite.
             return [ROOT / "tests"]
+        if entry and entry.http:
+            selected.add(ROOT / "tests/test_feature_http.py")
+        if self.tools.get(key):
+            selected.add(ROOT / "tests/test_feature_tools.py")
         selected.update(ROOT / "tests" / f for f in ("test_feature_catalog.py", "test_startup.py", "test_no_raw_telegram_in_features.py"))
         return sorted(selected)
 
     def describe(self, key):
         print(f"{key} — {self.descriptions[key]}")
+        if tools := self.tools.get(key):
+            print("Инструменты агента —", ", ".join(tools))
         modules = self.modules(key)
         paths = {module_file(module) for module in modules}
         for path in sorted(paths):
