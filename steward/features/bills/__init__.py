@@ -35,6 +35,7 @@ from steward.framework import (
     resource_author,
     step,
     subcommand,
+    tool,
     wizard,
 )
 from steward.framework import text as tg
@@ -536,6 +537,29 @@ class BillsFeature(Feature):
             bills = []
         bills.sort(key=lambda b: (b.closed, -b.id))
         return person, is_admin, bills
+
+    @tool(private=True)
+    async def my_debts(self, ctx: FeatureContext):
+        """Кому я должен и кто должен мне по всем моим счетам. Только в личке, суммы по валютам."""
+        if not self._is_dm(ctx.chat_id, ctx.user_id):
+            raise ValueError("Личные долги доступны только в личке с ботом.")
+        person = self.repository.get_bill_person_by_telegram_id(ctx.user_id)
+        if not person:
+            return []
+        bills = self.repository.get_bills_v2_for_person(person.id)
+        people = self._persons()
+        rows = []
+        for currency in sorted({b.currency for b in bills}):
+            owe, owed, _ = fmt._compute_balances(
+                [b for b in bills if b.currency == currency], person.id, self.repository.db.bill_payments_v2,
+            )
+            for direction, amounts in (("i_owe", owe), ("owed_to_me", owed)):
+                for other, amount in amounts.items():
+                    rows.append({
+                        "direction": direction, "person": fmt.pname(other, people),
+                        "currency": currency, "amount": minor_to_display(amount, currency),
+                    })
+        return rows
 
     # -- Subcommands --
 

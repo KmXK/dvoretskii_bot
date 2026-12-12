@@ -9,6 +9,7 @@ from steward.framework import (
     collection,
     paginated,
     subcommand,
+    tool,
 )
 from steward.helpers.reminder_request import format_completed, format_reminder, preview_text, parse_reminder_request
 from steward.helpers.reminder_time import MissingReminderClock, parse_reminder_time
@@ -112,6 +113,20 @@ class RemindFeature(ReminderDialogue):
 
         await self.store_reminder(ctx, generator, text, (source or ctx.message).message_id)
 
+    def _active_reminders(self, chat_id: int):
+        return sorted(
+            (a for a in self.delayed_actions if isinstance(a, ReminderDelayedAction) and a.chat_id == chat_id),
+            key=lambda r: r.generator.next_fire,
+        )
+
+    @tool()
+    async def chat_reminders(self, ctx: FeatureContext):
+        """Активные напоминания текущего чата по времени Минска. mine отмечает напоминания автора запроса."""
+        return [
+            {"mine": r.user_id == ctx.user_id, "reminder": format_reminder(r)}
+            for r in self._active_reminders(ctx.chat_id)
+        ]
+
     @paginated("reminders", per_page=10, parse_mode=None)
     def reminders_page(self, ctx: FeatureContext, metadata: str):
         chat_id = ctx.chat_id
@@ -124,11 +139,7 @@ class RemindFeature(ReminderDialogue):
             switch_meta = "active"
             render = lambda batch: header + "\n\n" + "\n".join(format_completed(r) for r in batch)
         else:
-            items = [
-                a for a in self.delayed_actions
-                if isinstance(a, ReminderDelayedAction) and a.chat_id == chat_id
-            ]
-            items.sort(key=lambda r: r.generator.next_fire)
+            items = self._active_reminders(chat_id)
             header = "📋 Активные напоминания · Минск"
             switch = "✅ Завершённые"
             switch_meta = "completed"
@@ -140,12 +151,7 @@ class RemindFeature(ReminderDialogue):
 
     async def _show_list(self, ctx: FeatureContext):
         chat_id = ctx.chat_id
-        active = [
-            a for a in self.delayed_actions
-            if isinstance(a, ReminderDelayedAction) and a.chat_id == chat_id
-        ]
-        completed = [r for r in self.completed_reminders if r.chat_id == chat_id]
-        if not active and not completed:
+        if not self._active_reminders(chat_id) and not any(r.chat_id == chat_id for r in self.completed_reminders):
             await ctx.reply("Напоминаний нет")
             return
         await self.paginate(ctx, "reminders", metadata="active")

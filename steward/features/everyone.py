@@ -1,6 +1,6 @@
 from telegram.constants import MessageLimit
 
-from steward.framework import Feature, FeatureContext, on_message, text as tg_text
+from steward.framework import Feature, FeatureContext, on_message, text as tg_text, tool
 
 
 _MAX_USERS_PER_REPLY = 25  # Up to 50 mentions, including the letters in "allooo".
@@ -42,17 +42,6 @@ class EveryoneFeature(Feature):
         "«призови всех на встречу завтра» → /everyone встреча завтра в 18:00",
     ]
     custom_help = "/everyone [текст] - призвать всех в чате"
-    custom_prompt = (
-        "▶ /everyone [текст] — призвать всех в чате\n"
-        "  [текст] — НЕОБЯЗАТЕЛЬНЫЙ. Подставляй его ТОЛЬКО если пользователь явно\n"
-        "  передал сообщение для призыва. Если он просто просит позвать/призвать всех\n"
-        "  без конкретного текста — верни голую команду /everyone, ничего не дописывай.\n"
-        "  Примеры:\n"
-        "  - «позови всех» → /everyone\n"
-        "  - «собери всех» → /everyone\n"
-        "  - «призови всех в чате» → /everyone\n"
-        "  - «призови всех на встречу завтра в 18:00» → /everyone встреча завтра в 18:00"
-    )
 
     @on_message
     async def everyone(self, ctx: FeatureContext) -> bool:
@@ -72,9 +61,15 @@ class EveryoneFeature(Feature):
                 break
         else:
             return False
+        await self.notify_everyone(ctx, extra)
+        return True
+
+    @tool(confirm="Позвать всех участников этого чата?\n{extra}")
+    async def notify_everyone(self, ctx, extra: str = ""):
+        """Позвать всех в чате. Передай extra только если пользователь указал сообщение."""
         users = [
             user
-            for user in await ctx.client.get_participants(ctx.message.chat.id)
+            for user in await ctx.client.get_participants(ctx.chat_id)
             if user.id != ctx.user_id and not user.bot
         ]
         for call, tags in _mention_groups(users):
@@ -87,4 +82,4 @@ class EveryoneFeature(Feature):
                 await ctx.reply(extra, markdown=False)
                 await ctx.reply(tags, html=True)
             extra = ""
-        return True
+        return f"Позвал участников: {len(users)}." if users else "Некого позвать."
