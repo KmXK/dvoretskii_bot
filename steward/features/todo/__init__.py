@@ -35,7 +35,7 @@ class TodoFeature(Feature):
     def _tasks(ctx):
         return Todos(ctx.repository, {ctx.chat_id})
 
-    @tool()
+    @tool(data="chat")
     async def todo_list(self, ctx):
         """Список открытых задач текущего чата с номерами."""
         return [{"id": t.id, "text": t.text} for t in self._tasks(ctx).list()]

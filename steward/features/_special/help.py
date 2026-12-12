@@ -60,7 +60,7 @@ class HelpFeature(Feature):
         super().__init__()
         self._handlers = handlers
 
-    @tool()
+    @tool(data="chat")
     async def command_help(self, ctx, command: str = ""):
         """Справка по команде или список доступных команд. Подскажи ручной вызов, если нужной операции нет."""
         if not command:

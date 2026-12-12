@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from steward.bot.context import CallbackBotContext
+from steward.data.models.role import Role, UserRole
 from steward.data.models.todo_item import TodoItem
 from steward.features._special import ai_router
 from steward.features.registry import application_handlers
@@ -99,6 +100,7 @@ async def test_stale_or_cancelled_proposal_never_executes(app, reason, monkeypat
 @pytest.mark.parametrize("action", [
     '/todo remove 1', '{"tool":"unknown"}', '{"tool":"todo_remove","id":true}',
     '{"tool":"todo_done","id":2}', '{"tool":"todo_add","text":"запись","chat_id":-2}',
+    '{"tool":"chat_top"}', '{"tool":"analytics"}', '{"tool":"my_activity","user_id":42}',
     '{"tool":"my_debts"}', '{"tool":"notify_everyone"}', '{"tool":"todo_list","user_id":3}',
 ])
 async def test_unavailable_or_malformed_call_cannot_dispatch(app, action):
@@ -122,12 +124,12 @@ async def test_revocation_during_model_call_blocks_disclosure(app):
     assert "Доступ" in get_reply_text(ctx.message.reply_text)
 
 
-async def test_private_role_and_permission_checks(app, monkeypatch):
+async def test_private_role_and_permission_checks(app):
     ctx, agent, _ = app
     class Restricted(Feature):
         only_chat_admin = True
 
-        @tool(permission="manage")
+        @tool(data="chat", permission="manage")
         async def sample(self, ctx):
             """Пример."""
             return []
@@ -136,8 +138,11 @@ async def test_private_role_and_permission_checks(app, monkeypatch):
     available = lambda: agent._available(from_chat_context(ctx))
     assert "sample" not in available()
     ctx.repository.chat_settings_for(CHAT_ID).chat_admins.add(DEFAULT_USER_ID)
+    assert "sample" not in available()
+    ctx.repository.db.roles.append(Role(id=11, name="Менеджер", permissions={"manage"}))
+    ctx.repository.db.user_roles.append(UserRole(user_id=DEFAULT_USER_ID, role_id=11))
     assert "sample" in available()
-    monkeypatch.setattr(ctx.repository, "has_permission", lambda uid, perm: perm != "manage")
+    ctx.repository.db.user_roles.clear()
     assert "sample" not in available()
     dm = make_text_context("Дворецкий", repo=ctx.repository, chat_id=DEFAULT_USER_ID)
     assert "my_debts" in agent._available(from_chat_context(dm))
@@ -145,7 +150,7 @@ async def test_private_role_and_permission_checks(app, monkeypatch):
 
 def test_tool_contract_requires_typed_arguments():
     with pytest.raises(TypeError, match="chat_id"):
-        @tool()
+        @tool(data="chat")
         async def bad(self, ctx, chat_id: int):
             """Параметр зарезервирован."""
 
@@ -185,3 +190,48 @@ def test_tool_names_unique_across_application_and_match_developer_map():
             assert spec.name not in names
             assert spec.name in view.tools[feature_slug(type(feature))]
             names.add(spec.name)
+
+
+@pytest.mark.parametrize("options", [{}, {"data": "all"}, {"data": "chat", "confirm": "OK"}, {"confirm": ""}])
+def test_registration_requires_a_scope_or_confirmation(options):
+    with pytest.raises(TypeError):
+        tool(**options)
+
+
+async def test_analytics_is_not_offered_or_dispatched_to_a_group_even_for_admins(app):
+    ctx, agent, model = app
+    ctx.repository.db.admin_ids.add(DEFAULT_USER_ID)
+    model.side_effect = ['{"tool":"analytics"}', '{"tool":"answer","text":"Нет доступа"}']
+    await agent.chat(ctx)
+    assert "analytics" not in model.await_args_list[0].args[3]
+    assert get_reply_text(ctx.message.reply_text) == "Нет доступа"
+
+
+async def test_revocation_while_reading_keeps_result_out_of_model_history(app):
+    ctx, agent, model = app
+
+    class Restricted(Feature):
+        only_admin = True
+
+        @tool(data="private")
+        async def sample(self, ctx):
+            """Пример."""
+            ctx.repository.db.admin_ids.clear()
+            return "ограниченные данные"
+
+    ctx.repository.db.admin_ids.add(DEFAULT_USER_ID)
+    agent._handlers.append(Restricted())
+    dm = make_text_context("Дворецкий, покажи", repo=ctx.repository, chat_id=DEFAULT_USER_ID)
+    model.return_value = '{"tool":"sample"}'
+    await agent.chat(dm)
+    assert model.await_count == 1
+    assert "ограниченные данные" not in str(model.await_args)
+    assert "Доступ" in get_reply_text(dm.message.reply_text)
+
+
+def test_no_tools_for_anonymous_sender_or_mismatched_dm(app):
+    ctx, agent, _ = app
+    ctx.message.from_user.is_bot = True
+    assert not agent._available(from_chat_context(ctx))
+    dm = make_text_context("Привет", repo=ctx.repository, chat_id=DEFAULT_USER_ID + 1)
+    assert not agent._available(from_chat_context(dm))

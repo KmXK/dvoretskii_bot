@@ -36,3 +36,7 @@ def resource_author(field: str, *, admin_bypass: bool = False) -> AccessPolicy:
         resource_field=field,
         admin_bypass=admin_bypass,
     )
+
+
+def can_analyze(ctx) -> bool:
+    return ctx.chat_id == ctx.user_id and ctx.user_id > 0 and ctx.repository.is_admin(ctx.user_id)

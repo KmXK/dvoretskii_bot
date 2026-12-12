@@ -4,12 +4,11 @@ from steward.features.stats.service import (
     PERIOD_LABELS,
     SCOPE_LABELS,
     STATS,
-    STATS_BY_NAME,
     format_line,
     format_monkey_section,
     format_section,
-    leaderboard_items,
     monkey_leaderboard,
+    personal_activity,
     Period,
     prev_period,
     promql,
@@ -24,6 +23,7 @@ from steward.framework import (
     subcommand,
     tool,
 )
+from steward.framework.access import can_analyze
 from steward.metrics.base import MetricQueryError
 
 MAIN_TOP_N = 3
@@ -36,18 +36,15 @@ class StatsFeature(Feature):
     description = "Статистика чата"
     help_examples = ["«покажи статистику» → /stats", "«статистика чата» → /stats"]
 
-    @tool()
-    async def chat_top(self, ctx: FeatureContext, metric: str, period: str = "day", limit: int = 5):
-        """Топ текущего чата по messages, reactions, curses, downloads или monkeys (баланс). Период day, month, alltime. До 15 мест."""
-        stat = STATS_BY_NAME.get(metric)
-        if not stat or not 1 <= limit <= DETAIL_TOP_N:
-            raise ValueError("Укажи известный показатель и от 1 до 15 мест")
-        window = Period(period)
+    @tool(data="personal")
+    async def my_activity(self, ctx: FeatureContext, period: str = "day"):
+        """Мои сообщения, реакции, мат и скачивания здесь. null означает отсутствие наблюдений.
+        day с полуночи, month с начала месяца, alltime за 540 дней. Время Минска.
+        """
         try:
-            items = await leaderboard_items(ctx.repository, ctx.metrics, stat, Scope.CHAT, window, ctx.chat_id, limit)
+            return await personal_activity(ctx.metrics, ctx.chat_id, ctx.user_id, Period(period))
         except MetricQueryError as exc:
             raise ValueError("Источник статистики недоступен") from exc
-        return {"metric": metric, "period": "current" if stat.is_db else period, "items": items}
 
     @subcommand("", description="Открыть статистику")
     async def show(self, ctx: FeatureContext):
@@ -68,7 +65,7 @@ class StatsFeature(Feature):
         offset: int,
         chat_id: int,
     ):
-        if scope == Scope.ALL.value and not ctx.repository.is_admin(ctx.user_id):
+        if scope == Scope.ALL.value and not can_analyze(ctx):
             scope = Scope.CHAT.value
         if scope == Scope.CHAT.value:
             chat_id = ctx.chat_id
@@ -92,7 +89,7 @@ class StatsFeature(Feature):
         idx: int,
         chat_id: int,
     ):
-        if scope == Scope.ALL.value and not ctx.repository.is_admin(ctx.user_id):
+        if scope == Scope.ALL.value and not can_analyze(ctx):
             scope = Scope.CHAT.value
         if scope == Scope.CHAT.value:
             chat_id = ctx.chat_id
@@ -168,7 +165,7 @@ class StatsFeature(Feature):
             "main",
             offset,
             chat_id,
-            ctx.repository.is_admin(ctx.user_id),
+            can_analyze(ctx),
         )
         cb_detail = self.cb("stats:detail")
         rows.append([
@@ -247,7 +244,7 @@ class StatsFeature(Feature):
             "detail",
             idx,
             chat_id,
-            ctx.repository.is_admin(ctx.user_id),
+            can_analyze(ctx),
         )
         cb_main = self.cb("stats:main")
         rows.append([

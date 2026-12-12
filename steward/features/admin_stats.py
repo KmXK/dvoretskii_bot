@@ -8,6 +8,7 @@ from telegram.error import BadRequest, EndPointNotFound, TelegramError
 
 from steward.framework import Feature, FeatureContext, on_message
 from steward.framework import text as tg
+from steward.framework.access import can_analyze
 from steward.helpers.admin_agent import ADMIN_REQUIRED
 from steward.helpers.ai_address import BUTLER_ADDRESS
 from steward.helpers.analytics_chart import ChartReport
@@ -83,7 +84,7 @@ async def deliver_stats(ctx: FeatureContext, question: str) -> bool:
         return False
     status = None
     try:
-        if not ctx.repository.is_admin(ctx.user_id):
+        if not can_analyze(ctx):
             await ctx.reply(ADMIN_REQUIRED, markdown=False)
             return True
         try:
@@ -104,17 +105,17 @@ async def deliver_stats(ctx: FeatureContext, question: str) -> bool:
         except Exception:
             logger.exception("Admin statistics failed")
             report = "Не удалось подготовить отчёт. Попробуй позже."
-        if isinstance(report, TableReport) and ctx.repository.is_admin(ctx.user_id):
+        if isinstance(report, TableReport) and can_analyze(ctx):
             if await _send_table(ctx, report):
                 return True
             report = report.fallback
-        if not ctx.repository.is_admin(ctx.user_id):
+        if not can_analyze(ctx):
             text = "Доступ к статистике отозван."
         elif isinstance(report, ChartReport):
             text = await _send_chart(ctx, report)
             if text is None:
                 return True
-            if not ctx.repository.is_admin(ctx.user_id):
+            if not can_analyze(ctx):
                 text = "Доступ к статистике отозван."
         else:
             text = _report_message(report)
@@ -128,7 +129,7 @@ async def deliver_stats(ctx: FeatureContext, question: str) -> bool:
             else:
                 status = None
                 return True
-            if not ctx.repository.is_admin(ctx.user_id):
+            if not can_analyze(ctx):
                 text = "Доступ к статистике отозван."
         await ctx.reply(text, markdown=False, disable_web_page_preview=True)
     except TelegramError:

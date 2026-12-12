@@ -25,7 +25,7 @@ NOW = datetime(2026, 12, 8, 15, 30, tzinfo=_ZONE)
 
 
 def setup():
-    ctx = make_text_context("/agent Построй диаграмму участников")
+    ctx = make_text_context("/agent Построй диаграмму участников", chat_id=DEFAULT_USER_ID)
     ctx.bot.do_api_request = AsyncMock()
     ctx.message.reply_text.return_value = AsyncMock()
     ctx.repository.db.admin_ids.add(DEFAULT_USER_ID)

@@ -24,7 +24,8 @@ NEIGHBORS = {
 # Test modules exercising an adapter indirectly through Telegram, HTTP or a worker.
 EXTRA_CHECKS = {
     "adminstats": ("agent_analytics", "admin_stats_agent"),
-    "airouterhandler": ("ai_router", "feature_tools", "lookup_tools", "chat_data_tools"), "ai": ("ai_clients", "thinking", "tg_streaming"),
+    "airouterhandler": ("ai_router", "feature_tools", "lookup_tools", "chat_data_tools", "ai_model"),
+    "ai": ("ai_clients", "thinking", "tg_streaming"),
     "bills": ("bill_*", "bills_*"), "download": ("download_*", "inline_*", "*_download", "tiktok_quality"),
     "voicevideo": ("voice_video_*", "transcription_*"), "transcribe": ("transcri*",),
     "crypto": ("crypto",), "tennis": ("*tennis*", "padel_engine"),

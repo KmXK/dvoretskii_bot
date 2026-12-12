@@ -119,11 +119,12 @@ class RemindFeature(ReminderDialogue):
             key=lambda r: r.generator.next_fire,
         )
 
-    @tool()
+    @tool(data="chat")
     async def chat_reminders(self, ctx: FeatureContext):
-        """Активные напоминания текущего чата по времени Минска. mine отмечает напоминания автора запроса."""
+        """Активные напоминания текущего чата с датой next_fire в ISO 8601. mine отмечает напоминания автора запроса."""
         return [
-            {"mine": r.user_id == ctx.user_id, "reminder": format_reminder(r)}
+            {"id": r.id, "text": r.text, "mine": r.user_id == ctx.user_id,
+             "next_fire": r.generator.next_fire.isoformat()}
             for r in self._active_reminders(ctx.chat_id)
         ]
 

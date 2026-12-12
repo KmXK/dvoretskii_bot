@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 from steward.framework import FeatureContext
 from steward.framework import text as tg
+from steward.framework.access import can_analyze
 from steward.helpers.admin_agent import ADMIN_REQUIRED, AgentTool, run_admin_agent
 from steward.helpers.ai import get_prompt
 from steward.helpers.analytics_chart import ChartReport, render_chart
@@ -205,7 +206,7 @@ async def answer_stats_question(ctx: FeatureContext, question: str) -> str | Tab
             raise ValueError(f"Передай от 1 до {remaining} измерений в queries")
         batch = []
         for query in queries:
-            if not ctx.repository.is_admin(ctx.user_id):
+            if not can_analyze(ctx):
                 return ADMIN_REQUIRED
             remaining -= 1
             batch.append(await _measure(ctx, query, now))
@@ -283,6 +284,8 @@ async def answer_stats_question(ctx: FeatureContext, question: str) -> str | Tab
         "unsupported": AgentTool(unsupported, final=True),
     }
     text = await run_admin_agent(ctx, question, prompt, tools)
+    if not can_analyze(ctx):
+        return ADMIN_REQUIRED
     if rich_body is not None:
         return TableReport(rich_body, ChartReport(text, image) if image is not None else text)
     return text

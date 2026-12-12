@@ -27,7 +27,7 @@ def reset_agent_limit(monkeypatch):
     monkeypatch.setattr("steward.features.admin_stats.check_limit", lambda *args: True)
 
 
-def stats_context(admin=True, chat_id=CHAT_ID):
+def stats_context(admin=True, chat_id=DEFAULT_USER_ID):
     ctx = make_text_context("Дворецкий, сколько уникальных пользователей пользовались ботом?", chat_id=chat_id)
     ctx.message.reply_text.return_value = AsyncMock()
     ctx.bot.do_api_request = AsyncMock()
@@ -68,7 +68,7 @@ BELARUS_QUESTION = 'сколько людей за сегодня сыграли
 @pytest.mark.parametrize(("chat_id", "chat_type"), [
     (DEFAULT_USER_ID, "private"), (-42, "group"), (CHAT_ID, "supergroup"),
 ])
-async def test_player_question_reaches_agent_in_every_chat(monkeypatch, chat_id, chat_type):
+async def test_player_question_reaches_agent_only_in_private(monkeypatch, chat_id, chat_type):
     ctx = stats_context(chat_id=chat_id)
     ctx.message.text = "дворецкий " + BELARUS_QUESTION
     ctx.message.chat.type = chat_type
@@ -96,13 +96,17 @@ async def test_player_question_reaches_agent_in_every_chat(monkeypatch, chat_id,
     bot = Bot([AdminStatsFeature(), AiRouterHandler([])], ctx.repository, MagicMock())
     await bot._dispatch_action(ctx, "chat", None)
 
+    if chat_type != "private":
+        plan.assert_not_awaited()
+        classify.assert_not_awaited()
+        ctx.bot.do_api_request.assert_not_awaited()
+        assert "личке" in get_reply_text(ctx.message.reply_text)
+        return
     assert plan.await_args_list[0].args[2][0] == ("user", BELARUS_QUESTION)
     sent = ctx.bot.do_api_request.await_args
     assert sent.args == ("sendRichMessage",)
     params = sent.kwargs["api_kwargs"]
     assert params["chat_id"] == chat_id and params["reply_parameters"]["message_id"] == ctx.message.message_id
-    if chat_type == "supergroup":
-        assert params["message_thread_id"] == 42
     html = BeautifulSoup(params["rich_message"]["html"], "html.parser")
     assert html.h2.string == "Игроки сегодня"
     assert [cell.text for cell in html.select("tr > *")] == ["количество", "игроки", "1", "Лев"]
@@ -134,7 +138,7 @@ def test_other_group_messages_keep_their_normal_route(text):
 
 
 async def test_player_list_requires_bot_admin_in_group(monkeypatch):
-    ctx = stats_context(admin=False)
+    ctx = stats_context(admin=False, chat_id=CHAT_ID)
     ctx.repository.chat_settings_for(CHAT_ID).chat_admins.add(DEFAULT_USER_ID)
     ctx.message.text = "Дворецкий, " + BELARUS_QUESTION
     query = model(monkeypatch)
@@ -143,7 +147,7 @@ async def test_player_list_requires_bot_admin_in_group(monkeypatch):
     query.assert_not_awaited()
 
 
-async def test_question_from_group_replies_to_source_message(monkeypatch):
+async def test_private_question_replies_to_source_message(monkeypatch):
     ctx = stats_context()
     ctx.repository.db.users = [User(100, is_bot=True)]
     model(monkeypatch, MEASURE, REPORT)
@@ -162,7 +166,7 @@ async def test_thinking_in_topic_until_report_is_ready(monkeypatch):
     ctx = stats_context()
     ctx.message.is_topic_message = True
     ctx.message.message_thread_id = 42
-    ctx.message.chat_id = CHAT_ID
+    ctx.message.chat_id = DEFAULT_USER_ID
     typing = AsyncMock()
     ctx.message.get_bot.return_value.send_chat_action = typing
     status = ctx.message.reply_text.return_value
@@ -186,7 +190,7 @@ async def test_thinking_in_topic_until_report_is_ready(monkeypatch):
             while typing.await_count < 2:
                 await asyncio.sleep(0.001)
         status.edit_text.assert_not_awaited()
-        assert typing.await_args.kwargs == dict(chat_id=CHAT_ID, action="typing", message_thread_id=42)
+        assert typing.await_args.kwargs == dict(chat_id=DEFAULT_USER_ID, action="typing", message_thread_id=42)
     finally:
         release.set()
         await task
@@ -268,7 +272,7 @@ async def test_router_replies_in_chat_when_provider_fails(monkeypatch):
 
 
 async def test_chat_admin_cannot_run_agent(monkeypatch):
-    ctx = stats_context(admin=False)
+    ctx = stats_context(admin=False, chat_id=CHAT_ID)
     ctx.repository.chat_settings_for(CHAT_ID).chat_admins.add(DEFAULT_USER_ID)
     query = model(monkeypatch)
     assert await router(monkeypatch, ctx).chat(ctx)
@@ -278,7 +282,7 @@ async def test_chat_admin_cannot_run_agent(monkeypatch):
 
 
 async def test_group_member_cannot_continue_public_report(monkeypatch):
-    ctx = stats_context(admin=False)
+    ctx = stats_context(admin=False, chat_id=CHAT_ID)
     ctx.bot.id = 12
     ctx.message.reply_to_message = MagicMock(text="Статистика Дворецкого\nУникальные пользователи — 7")
     ctx.message.reply_to_message.from_user.id = ctx.bot.id
@@ -335,7 +339,7 @@ async def test_invalid_tool_does_not_run_query(monkeypatch):
 
 
 async def test_known_users_deduplicates_and_scopes_without_metrics():
-    ctx = from_chat_context(stats_context())
+    ctx = from_chat_context(stats_context(chat_id=CHAT_ID))
     ctx.repository.db.users = [User(3, chat_ids=[CHAT_ID]), User(3), User(4, is_bot=True), User(5)]
     now = datetime.now(_ZONE)
     assert (await _measure(ctx, {"metric": "known_users"}, now)).value == 2

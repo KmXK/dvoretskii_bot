@@ -14,19 +14,52 @@ from steward.features.reminder_dialogue import SUMMARY_REQUEST
 from steward.framework import (
     INITIATOR_ONLY, Feature, FeatureContext, Keyboard, on_callback, on_message,
 )
+from steward.framework.access import can_analyze
 from steward.handlers.handler import Handler
 from steward.helpers.agent_protocol import parse_action
-from steward.helpers.ai import Model, get_prompt, make_text_query
+from steward.helpers.ai import Model, get_prompt, make_text_query, uses_openai_functions
 from steward.helpers.ai_address import BUTLER_ADDRESS
 from steward.helpers.ai_context import remember_ai_reply
 from steward.helpers.limiter import Duration, check_limit
+from steward.helpers.openai_provider import FunctionSession, function_schema
 from steward.helpers.tg_streaming import typing_status
+from steward.helpers.tg_update_helpers import get_from_user
 
 logger = logging.getLogger(__name__)
 ROUTER_PROMPT = get_prompt("router")
 MAX_STEPS = 6
 MAX_PENDING = 100
 CONFIRM_TTL = 300
+CONTROLS = {
+    "chat": "Передать обычную беседу, поиск или работу с текстом разговорной модели.",
+    "analytics": "Передать запрос администратора на общий отчёт агенту статистики.",
+    "answer": "Короткий ответ по данным или уточняющий вопрос, до 3500 символов.",
+}
+
+
+def _controls(ctx, used):
+    yield "answer"
+    if not used:
+        yield "chat"
+        if can_analyze(ctx):
+            yield "analytics"
+
+
+def _functions(tools, controls):
+    schemas = [function_schema(t.name, t.description, t.parameters()) for _, t in tools.values()]
+    for name in controls:
+        properties = {"text": {"type": "string"}} if name == "answer" else {}
+        schemas.append(function_schema(name, CONTROLS[name], properties))
+    return schemas
+
+
+def _json_prompt(tools, controls):
+    lines = [ROUTER_PROMPT, 'Верни один объект JSON без разметки. Поле "tool" содержит имя, остальные поля — аргументы.']
+    lines.extend(t.describe() for _, t in tools.values())
+    for name in controls:
+        args = {"text": "..."} if name == "answer" else {}
+        lines.append(json.dumps({"tool": name, **args}) + " — " + CONTROLS[name])
+    return "\n".join(lines)
 
 
 @dataclass(frozen=True)
@@ -121,36 +154,42 @@ class AiRouterHandler(Feature):
 
     def _available(self, ctx):
         result = {}
+        actor = get_from_user(ctx.update)
+        if not actor or actor.is_bot is True or actor.id <= 0 or (ctx.chat_id >= 0 and ctx.chat_id != actor.id):
+            return result
         for feature in self._handlers:
             if not isinstance(feature, Feature) or not feature._tools or feature.excluded_from_ai_router:
                 continue
             if not feature.available_to(ctx):
                 continue
             for tool in feature._tools:
-                if tool.private and ctx.chat_id != ctx.user_id:
+                if not tool.allowed(ctx):
                     continue
-                if not ctx.repository.has_permission(ctx.user_id, tool.permission):
-                    continue
-                if tool.name in result or tool.name in {"answer", "analytics", "chat"}:
+                if tool.name in result or tool.name in CONTROLS:
                     raise ValueError(f"Duplicate agent tool: {tool.name}")
                 result[tool.name] = (feature, tool)
         return result
 
     async def _plan(self, ctx, question):
-        offered = self._available(ctx)
-        prompt = ROUTER_PROMPT.format(tools="\n".join(t.describe() for _, t in offered.values()))
+        session = FunctionSession(ctx.user_id, question) if uses_openai_functions() else None
         history = [("user", question)]
         used = set()
         for _ in range(MAX_STEPS):
-            raw = await make_text_query(ctx.user_id, Model.SMART, history, prompt, provider_timeout=20)
-            if not isinstance(raw, str):
-                return {"text": "Не удалось прочитать ответ модели. Попробуй позже."}
+            offered = self._available(ctx)
+            controls = tuple(_controls(ctx, used))
+            if session:
+                call = await session.next_call(ROUTER_PROMPT, _functions(offered, controls))
+            else:
+                prompt = _json_prompt(offered, controls)
+                raw = await make_text_query(ctx.user_id, Model.SMART, history, prompt, provider_timeout=20)
+                if not isinstance(raw, str):
+                    return {"text": "Не удалось прочитать ответ модели. Попробуй позже."}
             current = self._available(ctx)
             if not used.issubset(current):
                 return {"text": "Доступ к данным изменился. Повтори запрос."}
             try:
-                name, args = parse_action(raw)
-                if name in ("chat", "analytics") and not args and not used:
+                name, args = call if session else parse_action(raw)
+                if name in ("chat", "analytics") and name in controls and not args and name in _controls(ctx, used):
                     return name
                 if name == "answer" and args.keys() == {"text"} and isinstance(args["text"], str):
                     if args["text"].strip() and len(args["text"]) <= 3500:
@@ -164,16 +203,19 @@ class AiRouterHandler(Feature):
                     if not preview or len(preview) > 3500:
                         raise ValueError("Не удалось показать действие. Уточни запрос.")
                     return Proposal(name, args, preview, ctx.user_id, ctx.chat_id, monotonic() + CONFIRM_TTL)
-                data = await tool.func(feature, ctx, **args)
-                if not (used | {name}).issubset(self._available(ctx)):
-                    return {"text": "Доступ к данным изменился. Повтори запрос."}
                 used.add(name)
+                data = await tool.func(feature, ctx, **args)
                 observation = json.dumps(data, ensure_ascii=False, allow_nan=False)
                 if len(observation) > 6000:
                     observation = observation[:6000] + "… (результат сокращён)"
             except ValueError as exc:
                 observation = f"Ошибка параметров: {exc}"[:300]
-            history.extend([("assistant", raw[:3000]), ("user", "Результат инструмента:\n" + observation)])
+            if used and not used.issubset(self._available(ctx)):
+                return {"text": "Доступ к данным изменился. Повтори запрос."}
+            if session:
+                session.observe(observation)
+            else:
+                history.extend([("assistant", raw[:3000]), ("user", "Результат инструмента:\n" + observation)])
         return {"text": "Не удалось собрать ответ. Попробуй уточнить запрос."}
 
     async def _confirm(self, ctx, proposal):

@@ -5,13 +5,14 @@ from dataclasses import dataclass
 from pyrate_limiter import BucketFullException
 
 from steward.framework import FeatureContext
+from steward.framework.access import can_analyze
 from steward.helpers.agent_protocol import parse_action
 from steward.helpers.ai import Model, make_text_query
 from steward.metrics.base import MetricQueryError
 
 logger = logging.getLogger(__name__)
 
-ADMIN_REQUIRED = "Статистика агента доступна только администраторам бота."
+ADMIN_REQUIRED = "Статистика агента доступна только администраторам бота в личке."
 
 
 @dataclass(frozen=True)
@@ -25,7 +26,7 @@ async def run_admin_agent(
 ) -> str:
     history = [("user", question)]
     for _ in range(8):
-        if not ctx.repository.is_admin(ctx.user_id):
+        if not can_analyze(ctx):
             return ADMIN_REQUIRED
         try:
             raw = await make_text_query(
@@ -36,7 +37,7 @@ async def run_admin_agent(
         except Exception:
             logger.exception("Admin agent model failed")
             return "Не удалось обработать вопрос. Попробуй позже."
-        if not ctx.repository.is_admin(ctx.user_id):
+        if not can_analyze(ctx):
             return ADMIN_REQUIRED
         try:
             if not isinstance(raw, str):
@@ -46,6 +47,8 @@ async def run_admin_agent(
             if tool is None:
                 raise ValueError("Неизвестный инструмент")
             observation = await tool.execute(action)
+            if not can_analyze(ctx):
+                return ADMIN_REQUIRED
             if tool.final:
                 return observation
         except (ValueError, TypeError) as exc:

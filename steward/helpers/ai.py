@@ -599,6 +599,10 @@ def _text_routes(model: str) -> list[tuple[str, str]]:
     return list(dict.fromkeys(routes))
 
 
+def uses_openai_functions() -> bool:
+    return _text_routes(Model.SMART)[0][0] == "openai"
+
+
 async def make_text_query(
     user_id,
     model: str,

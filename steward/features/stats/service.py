@@ -105,6 +105,23 @@ def promql(
     return f"topk({top_n}, {agg})" if top_n else agg
 
 
+async def personal_activity(
+    metrics: MetricsEngine | ContextMetrics, chat_id: int, user_id: int, period: Period,
+) -> dict:
+    window = _period_range(period)
+    data = {"period": period.value}
+    for key in ("messages", "reactions", "curses", "downloads"):
+        stat = STATS_BY_NAME[key]
+        filters = dict(stat.filters, chat_id=chat_id, user_id=user_id)
+        labels = ", ".join(f'{k}="{v}"' for k, v in filters.items())
+        query = f"sum(increase({stat.metric_name}{{{labels}}}[{window}]))"
+        rows = await metrics.query(query, strict=True)
+        if len(rows) > 1 or (rows and (rows[0].labels or not isfinite(rows[0].value))):
+            raise MetricQueryError("Expected a single anonymous total")
+        data[key] = _display_value(rows[0].value) if rows else None
+    return data
+
+
 def _display_value(value: float):
     return int(value) if value.is_integer() else round(value, 1)
 

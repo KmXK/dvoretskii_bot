@@ -31,8 +31,8 @@ async def test_chat_reminders_match_the_chat_list_without_author_ids():
         reminder(1, CHAT_ID, DEFAULT_USER_ID, "магазин"),
     ]
     assert await feature.chat_reminders(ctx) == [
-        {"mine": True, "reminder": "№1 · 01.01.2030 в 10:00 — магазин"},
-        {"mine": False, "reminder": "№2 · 01.01.2030 в 11:00 — встреча"},
+        {"mine": True, "id": 1, "next_fire": "2030-01-01T07:00:00+00:00", "text": "магазин"},
+        {"mine": False, "id": 2, "next_fire": "2030-01-01T08:00:00+00:00", "text": "встреча"},
     ]
     ctx.repository.save.assert_not_awaited()
     ctx.message.reply_text.assert_not_awaited()

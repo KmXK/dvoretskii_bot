@@ -1,8 +1,10 @@
 """Primary OpenAI Responses provider. An exhausted key pool yields no answer."""
 
 import asyncio
+import json
 import logging
 import re
+from contextlib import aclosing
 from itertools import count
 from os import environ
 from typing import AsyncIterator
@@ -48,6 +50,18 @@ async def openai_parts(
     user_id, messages, system_prompt="", *, web_search=False,
     timeout=None, max_tokens=None, stream=False,
 ) -> AsyncIterator[str]:
+    options = {}
+    if web_search:
+        options.update(tools=[{"type": "web_search"}], tool_choice="required")
+    if max_tokens is not None:
+        # Responses counts reasoning tokens in the output budget, even for YES/NO.
+        options["max_output_tokens"] = max(128, max_tokens)
+    async with aclosing(_request(user_id, _response_input(messages), system_prompt, timeout, stream, **options)) as parts:
+        async for part in parts:
+            yield part
+
+
+async def _request(user_id, items, instructions, timeout, stream=False, functions=False, **options):
     keys = configured_keys()
     if not keys:
         return
@@ -55,16 +69,12 @@ async def openai_parts(
     check_limit("openai_per_user", 10, 20 * Duration.SECOND, name=user_id)
     payload = {
         "model": environ.get("OPENAI_MODEL") or "gpt-6.2-sol",
-        "input": _response_input(messages),
-        "instructions": system_prompt,
+        "input": items,
+        "instructions": instructions,
+        **options,
         "store": False,
         "reasoning": {"effort": "low"},
     }
-    if web_search:
-        payload.update(tools=[{"type": "web_search"}], tool_choice="required")
-    if max_tokens is not None:
-        # Responses counts reasoning tokens in the output budget, even for YES/NO.
-        payload["max_output_tokens"] = max(128, max_tokens)
     start = next(_requests) % len(keys)
     for key in keys[start:] + keys[:start]:
         emitted = False
@@ -88,6 +98,9 @@ async def openai_parts(
                     response = await client.responses.create(**payload)
                 if response.status != "completed":
                     raise ValueError("Incomplete OpenAI response")
+                if functions:
+                    yield response
+                    return
                 text = response.output_text or "".join(
                     part.refusal for item in response.output if item.type == "message"
                     for part in item.content if part.type == "refusal"
@@ -103,3 +116,42 @@ async def openai_parts(
             continue
         yield text
         return
+
+
+def function_schema(name, description, properties):
+    return {
+        "type": "function", "name": name, "description": description, "strict": True,
+        "parameters": {"type": "object", "properties": properties,
+                       "required": list(properties), "additionalProperties": False},
+    }
+
+
+class FunctionSession:
+    """One stateless Responses conversation per Telegram request."""
+
+    def __init__(self, user_id, question):
+        self.user_id = user_id
+        self.items = [{"role": "user", "content": question}]
+
+    async def next_call(self, instructions, tools):
+        async with aclosing(_request(
+            self.user_id, self.items, instructions, timeout=20, functions=True,
+            tools=tools, tool_choice="required", parallel_tool_calls=False,
+            include=["reasoning.encrypted_content"],
+        )) as parts:
+            response = await anext(parts, None)
+        if response is None:
+            raise RuntimeError("OpenAI unavailable")
+        calls = [item for item in response.output if item.type == "function_call"]
+        if len(calls) != 1 or not calls[0].call_id:
+            raise ValueError("Expected one function call")
+        call = calls[0]
+        args = json.loads(call.arguments)
+        if not isinstance(args, dict):
+            raise ValueError("Expected named arguments")
+        self.items.extend(item.to_dict() for item in response.output)
+        self.call_id = call.call_id
+        return call.name, args
+
+    def observe(self, observation):
+        self.items.append({"type": "function_call_output", "call_id": self.call_id, "output": observation})

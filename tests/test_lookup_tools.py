@@ -43,23 +43,27 @@ def viewer():
     return SimpleNamespace(repository=repo, metrics=metrics, user_id=42, chat_id=-10)
 
 
-async def test_chat_top_is_scoped_and_distinguishes_unavailable_metrics(viewer):
-    top = StatsFeature().chat_top
-    result = await top(viewer, "monkeys")
-    assert result["items"] == [{"name": "here", "value": 100, "emoji": "🐵"}]
-    viewer.metrics.query.assert_not_awaited()
+async def test_personal_activity_is_scoped_before_aggregation_even_for_admins(viewer):
+    viewer.repository.db.admin_ids.add(viewer.user_id)
+    viewer.metrics.query.side_effect = [[MetricSample({}, n)] for n in (12, 3, 1)] + [[]]
+    result = await StatsFeature().my_activity(viewer, "month")
+    assert result == {"period": "month", "messages": 12, "reactions": 3, "curses": 1, "downloads": None}
+    assert viewer.metrics.query.await_count == 4
+    for call in viewer.metrics.query.await_args_list:
+        query = call.args[0]
+        assert query.startswith("sum(increase(") and 'chat_id="-10"' in query and 'user_id="42"' in query
+        assert "user_name" not in query and call.kwargs == {"strict": True}
+    with pytest.raises(ValueError):
+        await StatsFeature().my_activity(viewer, "custom")
+    assert viewer.metrics.query.await_count == 4
 
-    result = await top(viewer, "messages", "month", 3)
-    assert result["items"] == [{"name": "here", "value": 12}]
-    query = viewer.metrics.query.await_args.args[0]
-    assert 'chat_id="-10"' in query and 'action_type="chat"' in query and 'topk(3,' in query
-    for args in [("unknown",), ("messages", "all"), ("messages", "day", 0)]:
-        with pytest.raises(ValueError):
-            await top(viewer, *args)
-    assert viewer.metrics.query.await_count == 1
+
+async def test_personal_activity_rejects_labeled_rows_and_errors(viewer):
+    with pytest.raises(ValueError, match="недоступен"):
+        await StatsFeature().my_activity(viewer)
     viewer.metrics.query.side_effect = MetricQueryError()
     with pytest.raises(ValueError, match="недоступен"):
-        await top(viewer, "messages")
+        await StatsFeature().my_activity(viewer)
 
 
 async def test_stats_http_checks_scope_before_query(viewer, monkeypatch):
@@ -72,3 +76,16 @@ async def test_stats_http_checks_scope_before_query(viewer, monkeypatch):
     viewer.repository.db.admin_ids.add(viewer.user_id)
     result = json.loads((await http.handle_chat_stats(request)).text)
     assert result["sections"][-1]["items"][0]["name"] == "elsewhere"
+
+
+@pytest.mark.parametrize("view", ["main", "detail"])
+async def test_old_global_stats_buttons_cannot_publish_across_chats(viewer, view):
+    viewer.repository.db.admin_ids.add(viewer.user_id)
+    viewer.edit = AsyncMock()
+    feature = StatsFeature()
+    callback = feature.on_main if view == "main" else feature.on_detail
+    await callback(viewer, "all", "day", 0, -20)
+    assert viewer.metrics.query.await_count > 0
+    for call in viewer.metrics.query.await_args_list:
+        assert 'chat_id="-10"' in call.args[0]
+    assert "Все чаты" not in viewer.edit.await_args.args[0]
