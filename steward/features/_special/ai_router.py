@@ -1,4 +1,4 @@
-"""Run explicit feature tools for an addressed request or a dialogue follow-up."""
+"""Run explicit feature tools for a DM, addressed request or dialogue follow-up."""
 import asyncio
 import json
 import logging
@@ -8,7 +8,7 @@ from secrets import token_hex
 from time import monotonic
 
 from steward.features.admin_stats import agent_question, deliver_stats
-from steward.features.ai import ask_streaming
+from steward.features.ai import AIFeature, ask_streaming
 from steward.features.remind import RemindFeature
 from steward.features.reminder_dialogue import SUMMARY_REQUEST
 from steward.framework import (
@@ -17,7 +17,7 @@ from steward.framework import (
 from steward.handlers.handler import Handler
 from steward.helpers.agent_protocol import parse_action
 from steward.helpers.ai import Model, get_prompt, make_text_query, uses_openai_functions
-from steward.helpers.ai_address import BUTLER_ADDRESS
+from steward.helpers.ai_address import BUTLER_ADDRESS, is_direct_request
 from steward.helpers.ai_context import remember_ai_reply
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.openai_provider import FunctionSession, function_schema
@@ -92,9 +92,16 @@ class AiRouterHandler(Feature):
             return await deliver_stats(ctx, question)
         text = ctx.message.text or ctx.message.caption or ""
         address = BUTLER_ADDRESS.match(text)
-        if not address:
+        if address:
+            return await self.respond(ctx, text[address.end():].strip())
+
+        # Commands, sessions, personas and other message handlers have first refusal.
+        question = (ctx.message.text or "").strip()
+        if not question or question.startswith("/") or not is_direct_request(ctx.message):
             return False
-        return await self.respond(ctx, text[address.end():].strip())
+        if not ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature):
+            return False
+        return await self.respond(ctx, question)
 
     async def respond(self, ctx: FeatureContext, question: str) -> bool:
         if not question:

@@ -255,3 +255,62 @@ async def test_ordinary_bot_usage_question_cannot_switch_to_admin_or_deanonymize
     assert "analytics" not in model.await_args.args[3]
     assert '"scope": "bot"' in model.await_args.args[2][-1][1]
     assert get_reply_text(ctx.message.reply_text) == "Нет наблюдений"
+
+
+async def test_plain_dm_runs_agent_with_own_tools_and_remembers_reply(app):
+    source, agent, model = app
+    ctx = make_text_context("  Какие у меня задачи?  ", repo=source.repository, chat_id=DEFAULT_USER_ID)
+    ctx.message.id = 30
+    ctx.message.reply_text.return_value.id = 31
+    ctx.repository.db.todo_items.append(TodoItem(3, DEFAULT_USER_ID, "паспорт"))
+    model.side_effect = ['{"tool":"todo_list"}', '{"tool":"answer","text":"Взять паспорт"}']
+    assert await agent.chat(ctx)
+    history = model.await_args.args[2]
+    assert history[0] == ("user", "Какие у меня задачи?")
+    assert "паспорт" in history[2][1] and "молоко" not in history[2][1]
+    ctx.message.reply_text.assert_awaited_once()
+    assert get_reply_text(ctx.message.reply_text) == "Взять паспорт"
+    assert ctx.repository.db.ai_messages[f"{DEFAULT_USER_ID}_31"].explicit_dialogue
+
+
+@pytest.mark.parametrize("kind", ["group", "forward", "command", "bot", "disabled", "caption", "blank"])
+async def test_implicit_dm_route_skips_non_questions(app, kind):
+    source, agent, model = app
+    chat_id = CHAT_ID if kind == "group" else DEFAULT_USER_ID
+    ctx = make_text_context("Привет", repo=source.repository, chat_id=chat_id)
+    if kind == "forward":
+        ctx.message.forward_origin = MagicMock()
+    elif kind == "command":
+        ctx.message.text = "  /unknown"
+    elif kind == "bot":
+        ctx.message.from_user.is_bot = True
+    elif kind == "disabled":
+        ctx.repository.chat_settings_for(chat_id).disabled_features.add("ai")
+    elif kind == "caption":
+        ctx.message.text = None
+        ctx.message.caption = "Подпись к фото"
+    elif kind == "blank":
+        ctx.message.text = "  "
+    assert not await agent.chat(ctx)
+    model.assert_not_awaited()
+
+
+async def test_plain_dm_streams_once_and_session_input_keeps_priority(app, monkeypatch):
+    from steward.bot.bot import Bot
+
+    source, agent, model = app
+    ctx = make_text_context("Привет", repo=source.repository, chat_id=DEFAULT_USER_ID)
+    model.return_value = '{"tool":"chat"}'
+    stream = AsyncMock()
+    monkeypatch.setattr(ai_router, "ask_streaming", stream)
+    bot = Bot([agent], ctx.repository, MagicMock())
+    await bot._dispatch_action(ctx, "chat", None)
+    stream.assert_awaited_once()
+    assert stream.await_args.args[1] == "Привет"
+
+    session = MagicMock(only_for_admin=False, only_for_chat_admin=False, chat=AsyncMock(return_value=True))
+    monkeypatch.setattr("steward.features.routing.try_get_session_handler", lambda update: session)
+    await bot._dispatch_action(ctx, "chat", None)
+    session.chat.assert_awaited_once()
+    model.assert_awaited_once()
+    stream.assert_awaited_once()

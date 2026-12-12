@@ -4,6 +4,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 from steward.data.models.curse import CurseParticipant, CursePunishment
 from steward.features.voice_video import VoiceVideoFeature, _PendingVoiceRequest
 from steward.framework.types import from_chat_context
@@ -251,3 +253,37 @@ async def test_resolve_audio_path_downloads_telegram_file():
     tg_file.download_to_drive.assert_awaited_once_with(custom_path=audio_path)
     assert audio_path.exists()
     feature._remove_audio_path(audio_path)
+
+
+@pytest.mark.parametrize("kind", ["voice", "circle", "group", "forward", "long", "clicked", "addressed_group"])
+async def test_short_private_recordings_reach_the_same_agent_once(kind, monkeypatch):
+    from steward.features._special.ai_router import AiRouterHandler
+    from tests.conftest import CHAT_ID
+
+    repo = _prepare_repo()
+    group = kind in ("group", "addressed_group")
+    ctx = from_chat_context(make_text_context("", repo=repo, chat_id=CHAT_ID if group else DEFAULT_USER_ID))
+    if kind == "forward":
+        ctx.message.forward_origin = SimpleNamespace(sender_user=ctx.message.from_user)
+    feature = _make_feature(repo)
+    agent = AiRouterHandler([])
+    agent.respond = AsyncMock(return_value=True)
+    feature._all_handlers = [agent]
+    pending = feature._pending["id"] = _pending()
+    pending.request_clicked = kind == "clicked"
+    pending.is_video_note = kind == "circle"
+    pending.duration = 16 if kind == "long" else 15
+    text = "Дворецкий, Привет" if kind == "addressed_group" else "Привет"
+    monkeypatch.setattr(feature, "_resolve_audio_path", AsyncMock(return_value=Path("/tmp/audio.ogg")))
+    monkeypatch.setattr(feature, "_remove_audio_path", lambda _: None)
+    monkeypatch.setattr("steward.features.voice_video.transcribe_voice", AsyncMock(return_value="@testuser: " + text))
+    transcribe = AsyncMock(return_value=text)
+    monkeypatch.setattr("steward.features.voice_video.create_transcription_reply", transcribe)
+    await feature._run_auto_transcription(ctx, "id", pending, ctx.message, AsyncMock())
+    if kind in ("voice", "circle", "addressed_group"):
+        agent.respond.assert_awaited_once()
+        assert agent.respond.await_args.args[1] == "Привет"
+        transcribe.assert_not_awaited()
+    else:
+        agent.respond.assert_not_awaited()
+        transcribe.assert_awaited_once()

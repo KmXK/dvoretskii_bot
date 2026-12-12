@@ -23,7 +23,7 @@ from steward.framework import (
     on_message,
     subcommand,
 )
-from steward.helpers.ai_address import BUTLER_ADDRESS
+from steward.helpers.ai_address import BUTLER_ADDRESS, is_direct_request
 from steward.helpers.curse_processing import process_transcribed_curse_text
 from steward.helpers.message_origin import resolve_message_author
 
@@ -241,14 +241,17 @@ class VoiceVideoFeature(Feature):
 
             await self._process_transcribed_curses(ctx, initiator, transcription)
 
-            ai_text = _detect_dvoretskii_prefix(transcription) if transcription else None
-            if ai_text:
-                handled = await self._route_voice_to_ai(
-                    ctx, initiator, bot_message, ai_text
-                )
-                if handled:
-                    pending.request_clicked = True
+            ai_text = _detect_dvoretskii_prefix(transcription)
+            if not ai_text and pending.request_allowed and is_direct_request(initiator):
+                ai_text = transcription.strip().removeprefix(f"{speaker_name}:").strip()
+            if ai_text and not ai_text.startswith("/") and not pending.request_clicked:
+                if self._pending.get(request_id) is not pending:
                     return
+                # Claim the request before awaiting the model so the button cannot duplicate it.
+                pending.request_clicked = True
+                if await self._route_voice_to_ai(ctx, initiator, bot_message, ai_text):
+                    return
+                pending.request_clicked = False
 
             def reply_markup_provider():
                 kb = self._build_actions_keyboard(request_id, pending)
@@ -287,7 +290,7 @@ class VoiceVideoFeature(Feature):
         bot_message,
         text: str,
     ) -> bool:
-        """Передать расшифровку в AiRouterHandler как обычный запрос «Дворецкий, ...»"""
+        """Передать расшифровку в AiRouterHandler как обычный текст."""
         router_message = _RouterMessageProxy(initiator, initiator.from_user, text)
         chat_context = ChatBotContext(
             ctx.repository,
