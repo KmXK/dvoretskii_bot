@@ -408,3 +408,27 @@ async def test_legacy_replies_require_an_addressed_ancestor(monkeypatch, root, a
     monkeypatch.setattr(ai_related, "execute_ai_request_streaming", execute)
     assert await ai_related.AiRelatedFeature().chat(ctx) is allowed
     assert execute.await_count == int(allowed)
+
+
+@pytest.mark.parametrize("chat_id", [-10, 42])
+async def test_cross_chat_memory_and_foreign_reply_are_not_injected_into_group(monkeypatch, chat_id):
+    from steward.helpers.user_memory import add_facts
+
+    ctx = make_text_context("Привет", user_id=42, chat_id=chat_id)
+    ctx.message.id = 40
+    ctx.client = None
+    ctx.message.reply_to_message = make_text_context("Секрет чужой группы", chat_id=-20).message
+    ctx.message.reply_to_message.id = 33
+    add_facts(ctx.repository, 42, ["Сохранённый факт"])
+    add_facts(ctx.repository, 77, ["Чужая память"])
+    ctx.repository.db.users = [
+        User(42, "owner", [-10, -20]), User(77, "foreign", [-20], stand_name="X", stand_description="Чужой профиль")
+    ]
+    assert ai_router._request(ctx.message, "Привет") == "Привет"
+    monkeypatch.setattr(ai_context, "stream_reply", AsyncMock(return_value=None))
+    stream = lambda uid, messages: messages
+    await ai_context.execute_ai_request_streaming(ctx, "Привет", stream, "ai")
+    messages = str(ai_context.stream_reply.await_args.args[1])
+    assert ("Сохранённый факт" in messages) == (chat_id == 42)
+    assert "Чужая память" not in messages and "Чужой профиль" not in messages
+    assert "Секрет чужой группы" not in messages

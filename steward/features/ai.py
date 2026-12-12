@@ -14,6 +14,7 @@ from steward.helpers.ai_context import (
     execute_ai_request_streaming,
     register_ai_handler,
 )
+from steward.helpers.tg_update_helpers import local_reply
 from steward.helpers.thinking import ensure_cached as ensure_thinking_phrases, try_contextual_placeholder
 
 logger = logging.getLogger(__name__)
@@ -127,7 +128,7 @@ async def ask_streaming(ctx: FeatureContext, full_text: str):
     """Shared streaming entry for /ai. Classifies online/offline once, then
     feeds the right stream call and a matching placeholder phrase."""
     user_query = _strip_command_prefix(full_text)
-    replied_to = ctx.message.reply_to_message if ctx.message else None
+    replied_to = local_reply(ctx.message) if ctx.message else None
     previous = (replied_to.text or replied_to.caption or "") if replied_to else ""
     needs_web = await _needs_web(user_query, previous)
     if needs_web:

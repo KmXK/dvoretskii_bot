@@ -2,13 +2,14 @@
 import inspect
 from dataclasses import dataclass
 from math import isfinite
-from typing import Callable, Literal
+from typing import Callable, Literal, get_args, get_origin
 
 
-DataScope = Literal["public", "chat", "personal", "private"]
-_SCOPES = {"public": "общедоступные данные", "chat": "данные текущего чата",
-           "personal": "только автор в текущем чате", "private": "только автор в личке"}
 _TYPES = {str: "string", int: "integer", float: "number", bool: "boolean"}
+
+
+def _choices(param):
+    return get_args(param.annotation) if get_origin(param.annotation) is Literal else ()
 
 
 @dataclass(frozen=True)
@@ -16,7 +17,7 @@ class Tool:
     func: Callable
     signature: inspect.Signature
     confirm: str | Callable | None
-    data: DataScope | None
+    private: bool
     permission: str | None
 
     @property
@@ -24,7 +25,7 @@ class Tool:
         return self.func.__name__
 
     def allowed(self, ctx):
-        if self.data == "private" and ctx.chat_id != ctx.user_id:
+        if self.private and ctx.chat_id != ctx.user_id:
             return False
         # Tools require an explicit grant even when no role defines this permission yet.
         return (self.permission is None or ctx.repository.is_admin(ctx.user_id)
@@ -32,7 +33,9 @@ class Tool:
 
     @property
     def description(self):
-        mode = _SCOPES[self.data] if self.data else "действие с подтверждением"
+        mode = "действие с подтверждением" if self.confirm is not None else "чтение"
+        if self.private:
+            mode += ", только в личке"
         return f"[{mode}] {inspect.getdoc(self.func)}"
 
     def describe(self):
@@ -41,11 +44,15 @@ class Tool:
     def parameters(self):
         properties = {}
         for name, param in self.signature.parameters.items():
-            kind = _TYPES[param.annotation]
-            if param.default is param.empty:
-                properties[name] = {"type": kind}
-            else:
-                properties[name] = {"type": [kind, "null"], "description": f"По умолчанию {param.default!r}"}
+            choices = _choices(param)
+            kind = "string" if choices else _TYPES[param.annotation]
+            optional = param.default is not param.empty
+            prop = {"type": [kind, "null"] if optional else kind}
+            if choices:
+                prop["enum"] = [*choices, None] if optional else list(choices)
+            if optional:
+                prop["description"] = f"По умолчанию {param.default!r}"
+            properties[name] = prop
         return properties
 
     def arguments(self, values: dict) -> dict:
@@ -58,6 +65,10 @@ class Tool:
             param = self.signature.parameters[name]
             if value is None and param.default is not param.empty:
                 value = bound.arguments[name] = param.default
+            if choices := _choices(param):
+                if value not in choices:
+                    raise ValueError(f"{name}: выбери из {', '.join(choices)}")
+                continue
             kind = param.annotation
             if kind is float and type(value) is int:
                 try:
@@ -77,10 +88,10 @@ class Tool:
             return self.confirm.format(**args)
 
 
-def tool(*, data: DataScope | None = None, confirm: str | Callable | None = None, permission: str | None = None):
-    """Expose an async Feature method. Reads return data, writes require a preview."""
-    if (data is None) == (confirm is None) or (data is not None and data not in _SCOPES):
-        raise TypeError("Specify one data scope or confirm")
+def tool(method=None, *, confirm: str | Callable | None = None, private=False, permission: str | None = None):
+    """Expose one read provider or a change that requires a preview."""
+    if type(private) is not bool:
+        raise TypeError("Expected a boolean private flag")
     if permission is not None and not (isinstance(permission, str) and permission.strip()):
         raise TypeError("Expected a non-empty permission")
     if confirm is not None and not callable(confirm) and not (isinstance(confirm, str) and confirm.strip()):
@@ -92,10 +103,11 @@ def tool(*, data: DataScope | None = None, confirm: str | Callable | None = None
             raise TypeError(f"{func.__qualname__} needs async (self, ctx, ...) and a docstring")
         for p in params[2:]:
             if (p.kind not in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)
-                    or p.annotation not in _TYPES
+                    or (p.annotation not in _TYPES and not _choices(p))
+                    or any(type(choice) is not str for choice in _choices(p))
                     or p.name in {"user_id", "chat_id", "ctx", "self", "tool"}):
                 raise TypeError(f"Unsupported tool argument: {p}")
-        func._feature_tool = Tool(func, inspect.Signature(params[2:]), confirm, data, permission)
+        func._feature_tool = Tool(func, inspect.Signature(params[2:]), confirm, private, permission)
         return func
 
-    return decorate
+    return decorate(method) if method is not None else decorate

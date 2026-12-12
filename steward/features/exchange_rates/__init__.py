@@ -20,7 +20,7 @@ class ExchangeRateFeature(Feature):
         "«курс биткоина в долларах» → /exchange BTC USD",
     ]
 
-    @tool(data="public")
+    @tool
     async def convert_currency(self, ctx: FeatureContext, to_currency: str, from_currency: str = "BYN", amount: float = 1.0):
         """Пересчитать сумму из from_currency в to_currency по текущему курсу. Используй коды BYN, USD, EUR, BTC и т. п."""
         check_limit(self, 10, Duration.MINUTE, name=str(ctx.user_id))

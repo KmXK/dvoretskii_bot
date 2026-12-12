@@ -14,6 +14,7 @@ from steward.helpers.ai import get_prompt
 from steward.helpers.analytics_chart import ChartReport, render_chart
 from steward.helpers.analytics_python import calculate
 from steward.helpers.analytics_tables import QueryResult, SCHEMA_DESCRIPTION, display_number, query_tables
+from steward.metrics.activity import active_users_query
 from steward.metrics.base import MetricQueryError
 from steward.metrics.catalog import metric_meta
 
@@ -90,32 +91,15 @@ async def _measure(ctx: FeatureContext, args: dict, now: datetime) -> Measuremen
         return Measurement(metric, scope_label, "текущее состояние базы", len(known))
 
     window, period = _window(args, now)
-    filters = [] if chat_id is None else [f'chat_id="{chat_id}"']
-
-    def increase(name: str, *extra: str) -> str:
-        selector = ",".join([*filters, *extra])
-        return f"increase({name}{{{selector}}}{window})"
-
     if metric == "unique_users":
-        filters.append('user_id=~"[1-9][0-9]*"')
-        bots = sorted({u.id for u in users if u.is_bot})
-        if bots:
-            filters.append('user_id!~"' + "|".join(map(str, bots)) + '"')
-        sources = [
-            increase("bot_messages_total", 'action_type="callback"'),
-            increase("bot_downloads_total"),
-            increase("bot_handled_group_messages_total"),
-        ]
-        if chat_id is None or chat_id > 0:
-            private = ['chat_id=~"[1-9][0-9]*"'] if chat_id is None else []
-            sources.append(increase("bot_messages_total", 'action_type="chat"', *private))
-        query = "sum(max by (user_id) (" + " or ".join(sources) + ") >bool 0)"
-    elif metric == "downloads":
-        query = f"sum({increase('bot_downloads_total')})"
+        query = active_users_query(users, chat_id, window)
     else:
-        action = "chat" if metric == "messages" else "callback"
-        expression = increase("bot_messages_total", f'action_type="{action}"')
-        query = f"sum({expression})"
+        filters = [] if chat_id is None else [f'chat_id="{chat_id}"']
+        name = "bot_downloads_total" if metric == "downloads" else "bot_messages_total"
+        if metric != "downloads":
+            action = "chat" if metric == "messages" else "callback"
+            filters.append(f'action_type="{action}"')
+        query = f"sum(increase({name}{{{','.join(filters)}}}{window}))"
     samples = await asyncio.wait_for(ctx.metrics.query(query, strict=True), timeout=20)
     value = samples[0].value if samples else None
     if value is not None and (len(samples) != 1 or not isfinite(value) or value < 0):

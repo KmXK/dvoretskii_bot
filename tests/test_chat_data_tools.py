@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from steward.data.models.bill_v2 import BillItemAssignment, BillPaymentV2, BillPerson, BillTransaction, BillV2
+from steward.data.models.user import User
 from steward.delayed_action.reminder import ReminderDelayedAction, ReminderGenerator
 from steward.features.bills import BillsFeature
 from steward.features.remind import RemindFeature
@@ -68,6 +69,13 @@ async def test_debts_are_personal_even_for_admins_and_keep_currencies_separate()
         {"direction": "i_owe", "person": "Ира", "currency": "BYN", "amount": "5.50 р"},
         {"direction": "owed_to_me", "person": "Ира", "currency": "USD", "amount": "$4"},
     ]
+    db.bill_persons[1].telegram_id = 77
+    db.bill_persons[1].telegram_username = "no_shared_chats"
+    db.users = [User(ctx.user_id, chat_ids=[-10]), User(77, chat_ids=[-20])]
+    hidden = await feature.my_debts(ctx)
+    assert hidden and all(row["person"] == "?" for row in hidden)
+    db.users[1].chat_ids.append(-10)
+    assert (await feature.my_debts(ctx))[0]["person"] == "@no_shared_chats"
     group = from_chat_context(make_text_context("Долги", repo=ctx.repository))
     with pytest.raises(ValueError, match="личке"):
         await feature.my_debts(group)

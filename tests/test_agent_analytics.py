@@ -212,7 +212,7 @@ async def test_chart_entry_delivery_followup_and_auth(monkeypatch):
     key = rich["media"][0]["media"]["media"].removeprefix("attach://")
     assert params[key].input_file_content.startswith(b"\x89PNG")
     ctx.bot.id = 12
-    ctx.message.reply_to_message = MagicMock(text=None, caption=None)
+    ctx.message.reply_to_message = MagicMock(chat=ctx.message.chat, text=None, caption=None)
     ctx.message.reply_to_message.to_dict.return_value = {"rich_message": {"blocks": [
         {"type": "paragraph", "text": "Статистика Дворецкого"},
         {"type": "heading", "text": "Двойной баланс"},

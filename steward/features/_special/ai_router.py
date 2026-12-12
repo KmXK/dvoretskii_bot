@@ -14,7 +14,6 @@ from steward.features.reminder_dialogue import SUMMARY_REQUEST
 from steward.framework import (
     INITIATOR_ONLY, Feature, FeatureContext, Keyboard, on_callback, on_message,
 )
-from steward.framework.access import can_analyze
 from steward.handlers.handler import Handler
 from steward.helpers.agent_protocol import parse_action
 from steward.helpers.ai import Model, get_prompt, make_text_query, uses_openai_functions
@@ -23,7 +22,7 @@ from steward.helpers.ai_context import remember_ai_reply
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.openai_provider import FunctionSession, function_schema
 from steward.helpers.tg_streaming import typing_status
-from steward.helpers.tg_update_helpers import get_from_user
+from steward.helpers.tg_update_helpers import get_from_user, local_reply
 
 logger = logging.getLogger(__name__)
 ROUTER_PROMPT = get_prompt("router")
@@ -32,17 +31,8 @@ MAX_PENDING = 100
 CONFIRM_TTL = 300
 CONTROLS = {
     "chat": "Передать обычную беседу, поиск или работу с текстом разговорной модели.",
-    "analytics": "Передать запрос администратора на общий отчёт агенту статистики.",
     "answer": "Короткий ответ по данным или уточняющий вопрос, до 3500 символов.",
 }
-
-
-def _controls(ctx, used):
-    yield "answer"
-    if not used:
-        yield "chat"
-        if can_analyze(ctx):
-            yield "analytics"
 
 
 def _functions(tools, controls):
@@ -73,7 +63,7 @@ class Proposal:
 
 
 def _request(message, question):
-    reply = message.reply_to_message
+    reply = local_reply(message)
     if not reply:
         return question
     origin = getattr(reply, "forward_origin", None)
@@ -122,7 +112,7 @@ class AiRouterHandler(Feature):
                 return True
             if summary:
                 return await feature.summarize(ctx)
-            if await feature.start_reminder(ctx, question, source=ctx.message.reply_to_message):
+            if await feature.start_reminder(ctx, question, source=local_reply(ctx.message)):
                 return True
         if not ctx.message.text:
             return False
@@ -140,8 +130,6 @@ class AiRouterHandler(Feature):
 
         if isinstance(decision, Proposal):
             await self._confirm(ctx, decision)
-        elif decision == "analytics":
-            return await deliver_stats(ctx, request)
         elif decision == "chat":
             await ask_streaming(ctx, question)
         else:
@@ -165,7 +153,7 @@ class AiRouterHandler(Feature):
             for tool in feature._tools:
                 if not tool.allowed(ctx):
                     continue
-                if tool.name in result or tool.name in CONTROLS:
+                if tool.name in result or tool.name in CONTROLS or tool.name == "analytics":
                     raise ValueError(f"Duplicate agent tool: {tool.name}")
                 result[tool.name] = (feature, tool)
         return result
@@ -176,7 +164,7 @@ class AiRouterHandler(Feature):
         used = set()
         for _ in range(MAX_STEPS):
             offered = self._available(ctx)
-            controls = tuple(_controls(ctx, used))
+            controls = ("answer",) if used else ("answer", "chat")
             if session:
                 call = await session.next_call(ROUTER_PROMPT, _functions(offered, controls))
             else:
@@ -189,7 +177,7 @@ class AiRouterHandler(Feature):
                 return {"text": "Доступ к данным изменился. Повтори запрос."}
             try:
                 name, args = call if session else parse_action(raw)
-                if name in ("chat", "analytics") and name in controls and not args and name in _controls(ctx, used):
+                if name == "chat" and not used and not args:
                     return name
                 if name == "answer" and args.keys() == {"text"} and isinstance(args["text"], str):
                     if args["text"].strip() and len(args["text"]) <= 3500:

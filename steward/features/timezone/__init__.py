@@ -16,7 +16,7 @@ class TimezoneFeature(Feature):
         "«время UTC+5» → /timezone +5",
     ]
 
-    @tool(data="public")
+    @tool
     async def local_time(self, ctx: FeatureContext, query: str = ""):
         """Текущие дата и время по названию города или смещению (+5:30). Без параметров — UTC."""
         return asdict(lookup_time(query))

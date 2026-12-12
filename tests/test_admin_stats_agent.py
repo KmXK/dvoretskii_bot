@@ -28,7 +28,7 @@ def reset_agent_limit(monkeypatch):
 
 
 def stats_context(admin=True, chat_id=DEFAULT_USER_ID):
-    ctx = make_text_context("Дворецкий, сколько уникальных пользователей пользовались ботом?", chat_id=chat_id)
+    ctx = make_text_context("/agent сколько уникальных пользователей пользовались ботом?", chat_id=chat_id)
     ctx.message.reply_text.return_value = AsyncMock()
     ctx.bot.do_api_request = AsyncMock()
     ctx.bot.username = "testbot"
@@ -70,7 +70,7 @@ BELARUS_QUESTION = 'сколько людей за сегодня сыграли
 ])
 async def test_player_question_reaches_agent_only_in_private(monkeypatch, chat_id, chat_type):
     ctx = stats_context(chat_id=chat_id)
-    ctx.message.text = "дворецкий " + BELARUS_QUESTION
+    ctx.message.text = "/agent " + BELARUS_QUESTION
     ctx.message.chat.type = chat_type
     ctx.update.effective_chat = ctx.message.chat
     if chat_type == "supergroup":
@@ -118,10 +118,10 @@ async def test_player_question_reaches_agent_only_in_private(monkeypatch, chat_i
     "построй график активности в игре бота за неделю",
     "скажи, кто вчера пользовался этой функцией нашего бота?",
 ])
-def test_addressed_activity_requests_go_directly_to_agent(question):
+def test_normal_question_never_enters_privileged_analytics(question):
     ctx = stats_context()
     ctx.message.text = "Дворецкий, " + question
-    assert agent_question(ctx.message, ctx.bot) == question
+    assert agent_question(ctx.message, ctx.bot) is None
 
 
 @pytest.mark.parametrize("text", [
@@ -140,7 +140,7 @@ def test_other_group_messages_keep_their_normal_route(text):
 async def test_player_list_requires_bot_admin_in_group(monkeypatch):
     ctx = stats_context(admin=False, chat_id=CHAT_ID)
     ctx.repository.chat_settings_for(CHAT_ID).chat_admins.add(DEFAULT_USER_ID)
-    ctx.message.text = "Дворецкий, " + BELARUS_QUESTION
+    ctx.message.text = "/agent " + BELARUS_QUESTION
     query = model(monkeypatch)
     assert await AdminStatsFeature().chat(ctx)
     assert "администраторам бота" in get_reply_text(ctx.message.reply_text)
@@ -212,10 +212,10 @@ async def test_uneditable_status_delivers_separate_reply(monkeypatch):
 
 
 @pytest.mark.parametrize("provider", ["nvidia", "openrouter", "failover"])
-async def test_addressed_question_and_agent_share_ai_model(monkeypatch, provider):
+async def test_explicit_admin_agent_respects_ai_model(monkeypatch, provider):
     ctx = stats_context()
-    ctx.message.text = "Дворецкий, сравни аудиторию функций за неделю"
-    actions = ['{"tool":"analytics"}', MEASURE, REPORT]
+    ctx.message.text = "/agent сравни аудиторию функций за неделю"
+    actions = [MEASURE, REPORT]
     nvidia = AsyncMock(side_effect=actions if provider == "nvidia" else RuntimeError("unavailable"))
     openrouter = AsyncMock(side_effect=actions)
     monkeypatch.setattr(ai, "nvidia_is_configured", lambda: provider != "openrouter")
@@ -228,8 +228,8 @@ async def test_addressed_question_and_agent_share_ai_model(monkeypatch, provider
     assert await handler.chat(ctx)
     assert "— 7" in rendered_reply(ctx.message.reply_text.return_value.edit_text)
     for name, calls, count in [
-        ("nvidia", nvidia.await_args_list, 0 if provider == "openrouter" else 3),
-        ("openrouter", openrouter.await_args_list, 0 if provider == "nvidia" else 3),
+        ("nvidia", nvidia.await_args_list, 0 if provider == "openrouter" else 2),
+        ("openrouter", openrouter.await_args_list, 0 if provider == "nvidia" else 2),
     ]:
         assert len(calls) == count
         assert all(call.args[1] == ai.resolve_model(ai.Model.SMART, name) for call in calls)
@@ -284,7 +284,7 @@ async def test_chat_admin_cannot_run_agent(monkeypatch):
 async def test_group_member_cannot_continue_public_report(monkeypatch):
     ctx = stats_context(admin=False, chat_id=CHAT_ID)
     ctx.bot.id = 12
-    ctx.message.reply_to_message = MagicMock(text="Статистика Дворецкого\nУникальные пользователи — 7")
+    ctx.message.reply_to_message = MagicMock(chat=ctx.message.chat, text="Статистика Дворецкого\nУникальные пользователи — 7")
     ctx.message.reply_to_message.from_user.id = ctx.bot.id
     ctx.message.text = "А за неделю?"
     query = model(monkeypatch)
@@ -308,7 +308,7 @@ async def test_revocation_while_model_plans(monkeypatch):
 
 async def test_private_question_compares_observed_counts(monkeypatch):
     ctx = stats_context(chat_id=DEFAULT_USER_ID)
-    ctx.message.text = "Дворецкий, сравни скачивания сегодня и за доступную историю"
+    ctx.message.text = "/agent сравни скачивания сегодня и за доступную историю"
     ctx.metrics.query.side_effect = [[MetricSample({}, 4)], [MetricSample({}, 6)]]
     now = datetime.now(_ZONE).date().isoformat()
     query = model(monkeypatch,
@@ -416,7 +416,7 @@ async def test_agent_dispatch_stays_read_only_even_with_active_session(monkeypat
     ctx = stats_context(chat_id=DEFAULT_USER_ID)
     ctx.bot.id = 12
     if reply_to_report:
-        ctx.message.reply_to_message = MagicMock(text="Статистика Дворецкого\nЛюди в базе — 2")
+        ctx.message.reply_to_message = MagicMock(chat=ctx.message.chat, text="Статистика Дворецкого\nЛюди в базе — 2")
         ctx.message.reply_to_message.from_user.id = ctx.bot.id
         ctx.message.text = "/admin remove 27"
     else:

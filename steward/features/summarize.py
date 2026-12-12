@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator
 from steward.framework import Feature, FeatureContext, subcommand
 from steward.helpers.ai import Model, make_text_query
 from steward.helpers.tg_streaming import send_thinking_placeholder, typing_status
-from steward.helpers.tg_update_helpers import split_long_message
+from steward.helpers.tg_update_helpers import local_reply, split_long_message
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +103,7 @@ class SummarizeFeature(Feature):
     @subcommand("", description="Ответь командой на начало обсуждения")
     async def summarize(self, ctx: FeatureContext):
         message = ctx.message
-        anchor = message.reply_to_message
+        anchor = local_reply(message)
         if anchor is None:
             await ctx.reply("Ответь командой /summarize на сообщение, с которого начать сводку.")
             return

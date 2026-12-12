@@ -100,7 +100,7 @@ async def test_stale_or_cancelled_proposal_never_executes(app, reason, monkeypat
 @pytest.mark.parametrize("action", [
     '/todo remove 1', '{"tool":"unknown"}', '{"tool":"todo_remove","id":true}',
     '{"tool":"todo_done","id":2}', '{"tool":"todo_add","text":"запись","chat_id":-2}',
-    '{"tool":"chat_top"}', '{"tool":"analytics"}', '{"tool":"my_activity","user_id":42}',
+    '{"tool":"chat_top"}', '{"tool":"analytics"}', '{"tool":"activity","user_id":42}',
     '{"tool":"my_debts"}', '{"tool":"notify_everyone"}', '{"tool":"todo_list","user_id":3}',
 ])
 async def test_unavailable_or_malformed_call_cannot_dispatch(app, action):
@@ -129,7 +129,7 @@ async def test_private_role_and_permission_checks(app):
     class Restricted(Feature):
         only_chat_admin = True
 
-        @tool(data="chat", permission="manage")
+        @tool(permission="manage")
         async def sample(self, ctx):
             """Пример."""
             return []
@@ -150,7 +150,7 @@ async def test_private_role_and_permission_checks(app):
 
 def test_tool_contract_requires_typed_arguments():
     with pytest.raises(TypeError, match="chat_id"):
-        @tool(data="chat")
+        @tool
         async def bad(self, ctx, chat_id: int):
             """Параметр зарезервирован."""
 
@@ -192,8 +192,8 @@ def test_tool_names_unique_across_application_and_match_developer_map():
             names.add(spec.name)
 
 
-@pytest.mark.parametrize("options", [{}, {"data": "all"}, {"data": "chat", "confirm": "OK"}, {"confirm": ""}])
-def test_registration_requires_a_scope_or_confirmation(options):
+@pytest.mark.parametrize("options", [{"private": 1}, {"permission": ""}, {"confirm": ""}])
+def test_registration_rejects_malformed_access_and_confirmation(options):
     with pytest.raises(TypeError):
         tool(**options)
 
@@ -213,7 +213,7 @@ async def test_revocation_while_reading_keeps_result_out_of_model_history(app):
     class Restricted(Feature):
         only_admin = True
 
-        @tool(data="private")
+        @tool(private=True)
         async def sample(self, ctx):
             """Пример."""
             ctx.repository.db.admin_ids.clear()
@@ -235,3 +235,23 @@ def test_no_tools_for_anonymous_sender_or_mismatched_dm(app):
     assert not agent._available(from_chat_context(ctx))
     dm = make_text_context("Привет", repo=ctx.repository, chat_id=DEFAULT_USER_ID + 1)
     assert not agent._available(from_chat_context(dm))
+
+
+@pytest.mark.parametrize("chat", [CHAT_ID, DEFAULT_USER_ID])
+async def test_ordinary_bot_usage_question_cannot_switch_to_admin_or_deanonymize(app, chat):
+    source, agent, model = app
+    ctx = make_text_context("Дворецкий, сколько уникальных пользователей пользовались ботом?",
+                            repo=source.repository, chat_id=chat)
+    ctx.repository.chat_settings_for(chat).enabled_capabilities.add("stats")
+    ctx.repository.db.admin_ids.add(DEFAULT_USER_ID)
+    ctx.metrics.query = AsyncMock(return_value=[])
+    model.side_effect = [
+        '{"tool":"analytics"}', '{"tool":"activity","scope":"bot","by_member":true}',
+        '{"tool":"activity","scope":"chat","chat_id":-2}', '{"tool":"activity","scope":"me","user_id":45}',
+        '{"tool":"activity","scope":"bot"}', '{"tool":"answer","text":"Нет наблюдений"}',
+    ]
+    assert await agent.chat(ctx)
+    assert ctx.metrics.query.await_count == 5
+    assert "analytics" not in model.await_args.args[3]
+    assert '"scope": "bot"' in model.await_args.args[2][-1][1]
+    assert get_reply_text(ctx.message.reply_text) == "Нет наблюдений"

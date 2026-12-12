@@ -36,6 +36,11 @@ EXTRA_CHECKS = {
 }
 
 
+def is_tool(decorator):
+    name = decorator.func if isinstance(decorator, ast.Call) else decorator
+    return isinstance(name, ast.Name) and name.id == "tool"
+
+
 def module_file(module):
     path = ROOT.joinpath(*module.split("."))
     return path / "__init__.py" if path.is_dir() else path.with_suffix(".py")
@@ -62,8 +67,7 @@ class FeatureMap:
             cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == name)
             self.tools[entry.key] = [
                 node.name for node in cls.body if isinstance(node, ast.AsyncFunctionDef)
-                and any(isinstance(d, ast.Call) and isinstance(d.func, ast.Name) and d.func.id == "tool"
-                        for d in node.decorator_list)
+                and any(map(is_tool, node.decorator_list))
             ]
             attrs = {t.id: n.value.value for n in cls.body if isinstance(n, ast.Assign)
                      and isinstance(n.value, ast.Constant) for t in n.targets if isinstance(t, ast.Name)}

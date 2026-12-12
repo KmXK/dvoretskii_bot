@@ -22,6 +22,7 @@ from steward.helpers.ai_mentions import (
     send_mention_response,
 )
 from steward.helpers.tg_streaming import stream_reply, typing_status
+from steward.helpers.tg_update_helpers import local_reply
 from steward.helpers.thinking import try_contextual_placeholder
 from steward.helpers.user_language import language_prompt_for
 from steward.helpers.user_memory import (
@@ -272,7 +273,7 @@ async def _reply_chain(context, recent, chat_users, speaker_numbers, text):
                 role = "assistant" if sender_id == context.bot.id else "user"
                 chain[message_id] = (role, details, body)
 
-                reply = visible.reply_to_message if visible is not None else None
+                reply = local_reply(visible) if visible is not None else None
                 if reply is not None:
                     bot_api_messages[reply.id] = reply
                     parent_id = reply.id
@@ -425,7 +426,8 @@ async def execute_ai_request_streaming(
     messages = await _dialogue_messages(context, text, handler_name)
 
     prune_expired(context.repository)
-    facts = get_recent_facts(context.repository, user_id)
+    # Stored free text can mention other people and has no reliable chat provenance.
+    facts = get_recent_facts(context.repository, user_id) if context.message.chat.id == user_id else []
     if facts:
         memory_block = format_facts_for_prompt(user_id, user_name, facts)
         if memory_block:

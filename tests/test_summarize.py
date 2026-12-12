@@ -31,7 +31,7 @@ def _command(monkeypatch, items=(), anchor_text="Начало", topic=None):
     ctx.message.is_topic_message = topic is not None
     ctx.message.message_thread_id = topic
     ctx.message.reply_to_message = SimpleNamespace(
-        message_id=40, caption=anchor_text, text=None, sender_chat=None, from_user=_ANNA,
+        message_id=40, chat=ctx.message.chat, caption=anchor_text, text=None, sender_chat=None, from_user=_ANNA,
     )
     ctx.client.iter_messages.return_value = _items(items)
     status = ctx.message.reply_text.return_value

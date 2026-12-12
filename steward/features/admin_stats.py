@@ -15,29 +15,12 @@ from steward.helpers.analytics_chart import ChartReport
 from steward.helpers.analytics_tables import visible_report_text
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.stats_agent import TableReport, answer_stats_question
+from steward.helpers.tg_update_helpers import local_reply
 from steward.helpers.tg_streaming import send_thinking_placeholder, typing_status
 
 logger = logging.getLogger(__name__)
 _REPORT = "Статистика Дворецкого"
 _USAGE = "Напиши вопрос, например «Сколько уникальных пользователей пользовались ботом за неделю?»"
-
-# These questions concern recorded activity even when the game's launch
-# command is absent from the current chat's command list.
-_ACTIVITY_SOURCE = re.compile(
-    r"\b(?:беларус[ьи]\s+дня|угадай\s+беларусь|belarus|"
-    r"(?:игр[аеуы]|функци(?:я|ю|и|ей))\s+(?:(?:этого|нашего)\s+)?бота|"
-    r"(?:этим|нашим)\s+ботом)\b", re.I,
-)
-_ACTIVITY_REPORT = re.compile(
-    r"(?:(?:покажи|составь|построй)\s+)?(?:список\s+(?:игроков|участников|пользователей)|"
-    r"(?:график|диаграмму|статистику)\s+(?:активности|участия|посещений|игроков))\b", re.I,
-)
-_PLAYER_QUESTION = re.compile(r"(?:(?:покажи|скажи)[,\s]+)?(?:кто|сколько)\b", re.I)
-_RECORDED_ACTION = re.compile(
-    r"\b(?:играл|сыграл|поиграл|участвовал|открывал|запускал|(?:вос)?пользовал)"
-    r"[аио]?(?:сь|ся)?\b", re.I,
-)
-
 
 def _report_message(body: str) -> tg.Html:
     return tg.join(tg.bold(_REPORT), body, sep="\n\n")
@@ -167,7 +150,7 @@ def _report_lines(blocks):
 def agent_question(msg, bot) -> str | None:
     if not msg or not msg.text:
         return None
-    previous = msg.reply_to_message
+    previous = local_reply(msg)
     if previous and previous.from_user and previous.from_user.id == bot.id:
         quoted = previous.text or previous.caption
         if not quoted:
@@ -186,18 +169,7 @@ def agent_question(msg, bot) -> str | None:
     if not address:
         return None
     question = msg.text[address.end():]
-    if re.match(r"агент\b", question, re.I) or re.match(
-        r"сколько\s+(?:уникальных\s+)?(?:пользователей|людей|человек)\s+"
-        r"(?:пользовались|пользуется|пользуются|пользовалось)\s+ботом\b", question, re.I,
-    ):
-        return question
-    if (
-        _ACTIVITY_SOURCE.search(question)
-        and (_ACTIVITY_REPORT.match(question)
-             or (_PLAYER_QUESTION.match(question) and _RECORDED_ACTION.search(question)))
-    ):
-        return question
-    return None
+    return question if re.match(r"агент\b", question, re.I) else None
 
 
 class AdminStatsFeature(Feature):

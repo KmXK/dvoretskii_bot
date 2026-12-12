@@ -15,6 +15,14 @@ def get_message(update: Update):
     raise UnsupportedUpdateType("Unsupported update type")
 
 
+def local_reply(message):
+    """Only use a reply as context inside its original conversation."""
+    reply = message.reply_to_message
+    if reply and (chat := getattr(reply, "chat", None)) and chat.id == message.chat.id:
+        return reply
+    return None
+
+
 def get_from_user(update: Update):
     if update.message:
         return update.message.from_user

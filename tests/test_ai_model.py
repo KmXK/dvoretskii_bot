@@ -371,7 +371,7 @@ async def test_gpt_only_receives_authorized_schemas_and_scoped_observations(monk
     for handler in handlers:
         handler.repository = ctx.repository
     requests = []
-    calls = iter([("my_activity", {"user_id": 88}), ("my_activity", {"period": None}),
+    calls = iter([("activity", {"user_id": 88}), ("activity", {"scope": None, "period": None, "by_member": None}),
                   ("answer", {"text": "Нет данных за сегодня."})])
 
     def respond(request):
@@ -392,7 +392,8 @@ async def test_gpt_only_receives_authorized_schemas_and_scoped_observations(monk
         assert item["strict"] and not params["additionalProperties"]
         assert params["required"] == list(params["properties"])
         assert not {"user_id", "chat_id"} & params["properties"].keys()
-    assert tools["my_activity"]["parameters"]["properties"]["period"]["type"] == ["string", "null"]
+    assert tools["activity"]["parameters"]["properties"]["scope"]["enum"] == ["me", "chat", "bot", None]
+    assert tools["activity"]["parameters"]["properties"]["period"]["type"] == ["string", "null"]
     assert "Ошибка" in retry["input"][-1]["output"]
     assert all(t["name"] != "chat" for t in final["tools"])
     assert final["input"][-3]["encrypted_content"] == "encrypted"

@@ -76,7 +76,7 @@ def test_routing_precedence(command, reply, action, target):
     ctx.bot.id = 42
     ctx.message.reply_to_message = None
     if reply:
-        ctx.message.reply_to_message = MagicMock(text="Статистика Дворецкого\nОтчёт")
+        ctx.message.reply_to_message = MagicMock(chat=ctx.message.chat, text="Статистика Дворецкого\nОтчёт")
         ctx.message.reply_to_message.from_user.id = 42
     handlers = get_handlers(None)
     route = select_route(ctx, action, handlers)

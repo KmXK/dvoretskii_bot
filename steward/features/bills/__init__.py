@@ -538,7 +538,7 @@ class BillsFeature(Feature):
         bills.sort(key=lambda b: (b.closed, -b.id))
         return person, is_admin, bills
 
-    @tool(data="private")
+    @tool(private=True)
     async def my_debts(self, ctx: FeatureContext):
         """Кому я должен и кто должен мне по всем моим счетам. Только в личке, суммы по валютам."""
         if not self._is_dm(ctx.chat_id, ctx.user_id):
@@ -547,7 +547,10 @@ class BillsFeature(Feature):
         if not person:
             return []
         bills = self.repository.get_bills_v2_for_person(person.id)
-        people = self._persons()
+        visible = {user.id for user in self.repository.users_visible_to_user(ctx.user_id)}
+        people = {p.id: p for p in self.repository.db.bill_persons
+                  if not p.deleted_at and (p.telegram_id in visible
+                                           or (p.telegram_id is None and not p.telegram_username))}
         rows = []
         for currency in sorted({b.currency for b in bills}):
             owe, owed, _ = fmt._compute_balances(

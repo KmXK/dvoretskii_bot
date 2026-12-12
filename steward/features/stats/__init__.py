@@ -1,3 +1,5 @@
+from typing import Literal
+
 from telegram.error import BadRequest
 
 from steward.features.stats.service import (
@@ -8,7 +10,7 @@ from steward.features.stats.service import (
     format_monkey_section,
     format_section,
     monkey_leaderboard,
-    personal_activity,
+    activity,
     Period,
     prev_period,
     promql,
@@ -36,13 +38,18 @@ class StatsFeature(Feature):
     description = "Статистика чата"
     help_examples = ["«покажи статистику» → /stats", "«статистика чата» → /stats"]
 
-    @tool(data="personal")
-    async def my_activity(self, ctx: FeatureContext, period: str = "day"):
-        """Мои сообщения, реакции, мат и скачивания здесь. null означает отсутствие наблюдений.
-        day с полуночи, month с начала месяца, alltime за 540 дней. Время Минска.
+    @tool
+    async def activity(
+        self, ctx: FeatureContext, scope: Literal["me", "chat", "bot"] = "me",
+        period: Literal["day", "month", "alltime"] = "day", by_member: bool = False,
+    ):
+        """Сообщения, реакции, мат, скачивания. me — автор во всех чатах, chat — эта группа,
+        bot — только анонимные итоги бота. Для chat и bot также число активных и известных людей.
+        by_member вместо итогов даёт участников только этой группы. day с полуночи, month
+        с начала месяца, alltime за 540 дней. Время Минска. null означает отсутствие наблюдений.
         """
         try:
-            return await personal_activity(ctx.metrics, ctx.chat_id, ctx.user_id, Period(period))
+            return await activity(ctx, scope, Period(period), by_member)
         except MetricQueryError as exc:
             raise ValueError("Источник статистики недоступен") from exc
 
