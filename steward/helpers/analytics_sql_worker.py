@@ -75,7 +75,15 @@ def select(data):
 
 
 if __name__ == "__main__":
-    resource.setrlimit(resource.RLIMIT_AS, (192 << 20, 192 << 20))
+    if sys.platform == "darwin":
+        # macOS aliases RLIMIT_AS to RLIMIT_RSS and rejects the Linux limit.
+        # Bound SQLite's allocator in this isolated worker instead.
+        with closing(sqlite3.connect(":memory:")) as db:
+            limit, = db.execute("PRAGMA hard_heap_limit = 134217728").fetchone()
+            if not 0 < limit <= 128 << 20:
+                raise RuntimeError("SQLite memory limit unavailable")
+    else:
+        resource.setrlimit(resource.RLIMIT_AS, (192 << 20, 192 << 20))
     resource.setrlimit(resource.RLIMIT_CPU, (4, 5))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
