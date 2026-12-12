@@ -1,12 +1,8 @@
-import logging
 import re
 
-from steward.features.exchange_rates.service import exchange_rate
-from steward.framework import Feature, FeatureContext, subcommand
-from steward.helpers.command_validation import ValidationArgumentsError
+from steward.features.exchange_rates.service import convert_amount
+from steward.framework import Feature, FeatureContext, subcommand, tool
 from steward.helpers.limiter import Duration, check_limit
-
-logger = logging.getLogger(__name__)
 
 
 _PATTERN = re.compile(
@@ -24,27 +20,17 @@ class ExchangeRateFeature(Feature):
         "«курс биткоина в долларах» → /exchange BTC USD",
     ]
 
-    @subcommand(_PATTERN, description="[<сумма>] [<из>] <в>")
-    async def convert(self, ctx: FeatureContext, **kw):
-        amount_raw = kw.get("amount")
-        from_raw = kw.get("from_currency")
-        to_raw = kw.get("to_currency")
-        if to_raw is None:
-            raise ValidationArgumentsError()
-
-        amount = float(amount_raw) if amount_raw else 1.0
-        from_currency = (from_raw or "BYN").upper()
-        to_currency = to_raw.upper()
-
-        if from_currency == to_currency:
-            await ctx.reply(f"Валюты {from_currency} и {to_currency} совпадают")
-            return
-
+    @tool()
+    async def convert_currency(self, ctx: FeatureContext, to_currency: str, from_currency: str = "BYN", amount: float = 1.0):
+        """Пересчитать сумму из from_currency в to_currency по текущему курсу. Используй коды BYN, USD, EUR, BTC и т. п."""
         check_limit(self, 10, Duration.MINUTE, name=str(ctx.user_id))
+        return await convert_amount(from_currency, to_currency, amount)
 
-        rate = await exchange_rate(from_currency, to_currency)
-        if rate:
-            await ctx.reply(f"{amount} {from_currency} = {rate * amount} {to_currency}")
+    @subcommand(_PATTERN, description="[<сумма>] [<из>] <в>")
+    async def convert(self, ctx: FeatureContext, to_currency: str, from_currency: str = "BYN", amount: str = "1"):
+        try:
+            data = await self.convert_currency(ctx, to_currency, from_currency, float(amount))
+        except ValueError as exc:
+            await ctx.reply(str(exc), markdown=False)
             return
-
-        await ctx.reply(f"Конвертация {from_currency} в {to_currency} невозможна")
+        await ctx.reply(f"{data['amount']} {data['from']} = {data['result']} {data['to']}")

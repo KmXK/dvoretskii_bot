@@ -2,9 +2,10 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from enum import Enum
+from math import isfinite
 
 from steward.data.repository import Repository
-from steward.metrics.base import MetricSample
+from steward.metrics.base import ContextMetrics, MetricQueryError, MetricSample, MetricsEngine
 
 
 @dataclass
@@ -25,13 +26,14 @@ def _stat(label: str, metric_name: str, short: str | None = None, **filters) -> 
     return _StatMetric(label=label, metric_name=metric_name, short=short, filters=filters)
 
 
-STATS = [
-    _stat("💬 Топ по сообщениям", "bot_messages_total", short="💬 Сообщения", action_type="chat"),
-    _stat("❤️ Топ по реакциям", "bot_messages_total", short="❤️ Реакции", action_type="reaction"),
-    _stat("🤬 Топ по мату", "bot_curse_words_total", short="🤬 Мат"),
-    _stat("🎬 Топ по видосикам", "bot_downloads_total", short="🎬 Видосики"),
-    _StatMetric(label="🐵 Топ по обезьянкам", metric_name="", is_db=True),
-]
+STATS_BY_NAME = {
+    "messages": _stat("💬 Топ по сообщениям", "bot_messages_total", short="💬 Сообщения", action_type="chat"),
+    "reactions": _stat("❤️ Топ по реакциям", "bot_messages_total", short="❤️ Реакции", action_type="reaction"),
+    "curses": _stat("🤬 Топ по мату", "bot_curse_words_total", short="🤬 Мат"),
+    "downloads": _stat("🎬 Топ по видосикам", "bot_downloads_total", short="🎬 Видосики"),
+    "monkeys": _StatMetric(label="🐵 Топ по обезьянкам", metric_name="", is_db=True),
+}
+STATS = list(STATS_BY_NAME.values())
 
 
 class Scope(Enum):
@@ -103,11 +105,15 @@ def promql(
     return f"topk({top_n}, {agg})" if top_n else agg
 
 
+def _display_value(value: float):
+    return int(value) if value.is_integer() else round(value, 1)
+
+
 def format_line(
     i: int, item: MetricSample, prev_map: dict[str, float] | None = None
 ) -> str:
     name = item.labels.get("user_name", f"@{item.labels.get('user_id', '???')}")
-    value = int(item.value) if item.value == int(item.value) else round(item.value, 1)
+    value = _display_value(item.value)
     line = f"{i}. `@{name}` — {value}"
     if prev_map is not None:
         prev_val = prev_map.get(item.labels.get("user_id", ""))
@@ -142,3 +148,19 @@ def format_monkey_section(entries: list[tuple[str, int]], label: str) -> str:
     for i, (name, val) in enumerate(entries, 1):
         lines.append(f"{i}. `@{name}` — {val} 🐵")
     return "\n".join(lines)
+
+
+async def leaderboard_items(
+    repo: Repository, metrics: MetricsEngine | ContextMetrics, stat: _StatMetric,
+    scope: Scope, period: Period, chat_id: int, top_n: int,
+) -> list[dict]:
+    if stat.is_db:
+        entries = monkey_leaderboard(repo, scope, chat_id, top_n)
+        return [{"name": name, "value": val, "emoji": "🐵"} for name, val in entries]
+    rows = await metrics.query(promql(stat, scope, period, chat_id, top_n), strict=True)
+    if any(not isfinite(row.value) for row in rows):
+        raise MetricQueryError("Invalid metric value")
+    return [
+        {"name": row.labels.get("user_name", row.labels.get("user_id", "?")), "value": _display_value(row.value)}
+        for row in rows[:top_n]
+    ]

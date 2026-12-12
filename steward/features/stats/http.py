@@ -1,6 +1,7 @@
 """HTTP endpoints for stats."""
 from aiohttp import web
 
+from steward.api.auth import require_user
 from steward.api.metrics_explorer import (
     handle_metrics_catalog,
     handle_metrics_range,
@@ -8,9 +9,9 @@ from steward.api.metrics_explorer import (
 )
 from steward.data.repository import Repository
 from steward.features.stats.service import (
-    PERIOD_LABELS, SCOPE_LABELS, STATS, Period, Scope, monkey_leaderboard, promql,
+    PERIOD_LABELS, SCOPE_LABELS, STATS, Period, Scope, leaderboard_items,
 )
-from steward.metrics.base import MetricsEngine
+from steward.metrics.base import MetricQueryError, MetricsEngine
 
 
 async def handle_chat_stats(request: web.Request):
@@ -33,22 +34,19 @@ async def handle_chat_stats(request: web.Request):
     except ValueError:
         period_enum = Period.DAY
 
+    user_id = require_user(request)
+    if not repository.is_admin(user_id) and (scope_enum == Scope.ALL or not repository.user_is_in_chat(user_id, chat_id)):
+        return web.json_response({"error": "forbidden"}, status=403)
+    if not 1 <= top_n <= 100:
+        return web.json_response({"error": "top must be between 1 and 100"}, status=400)
+
     sections = []
     for stat in STATS:
-        if stat.is_db:
-            entries = monkey_leaderboard(repository, scope_enum, chat_id, top_n)
-            items = [{"name": name, "value": val, "emoji": "🐵"} for name, val in entries]
-            sections.append({"label": stat.label, "items": items})
-        else:
-            try:
-                result = await metrics.query(promql(stat, scope_enum, period_enum, chat_id, top_n=top_n))
-                items = [
-                    {"name": s.labels.get("user_name", s.labels.get("user_id", "?")), "value": int(s.value) if s.value == int(s.value) else round(s.value, 1)}
-                    for s in result
-                ]
-                sections.append({"label": stat.label, "items": items})
-            except Exception:
-                sections.append({"label": stat.label, "items": []})
+        try:
+            items = await leaderboard_items(repository, metrics, stat, scope_enum, period_enum, chat_id, top_n)
+        except MetricQueryError:
+            items = []
+        sections.append({"label": stat.label, "items": items})
 
     return web.json_response({
         "scope": SCOPE_LABELS.get(scope_enum, ""),

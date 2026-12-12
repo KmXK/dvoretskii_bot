@@ -127,14 +127,15 @@ def time_by_offset(offset_str: str) -> LocalTime | None:
     if ":" in s:
         parts = s.replace("+", "").split(":")
         hours, minutes = int(parts[0]), int(parts[1])
-        if hours < 0:
+        if s.startswith("-"):
             minutes = -minutes
     else:
         hours = int(s)
         minutes = 0
-    if not (-12 <= hours <= 14):
+    delta = timedelta(hours=hours, minutes=minutes)
+    if not timedelta(hours=-12) <= delta <= timedelta(hours=14):
         return None
-    tz = timezone(timedelta(hours=hours, minutes=minutes))
+    tz = timezone(delta)
     return local_time(datetime.now(tz), _format_offset(tz.utcoffset(None)))
 
 
@@ -144,3 +145,22 @@ def time_by_city(city: str) -> LocalTime | None:
         return None
     tz = ZoneInfo(name)
     return local_time(datetime.now(tz), f"{city.title()} ({name})")
+
+
+class UnknownCity(ValueError):
+    pass
+
+
+def lookup_time(query: str) -> LocalTime:
+    query = query.strip()
+    if not query:
+        return utc_now()
+    if OFFSET_RE.fullmatch(query):
+        result = time_by_offset(query)
+        if result is None:
+            raise ValueError("Некорректное смещение (от -12 до +14)")
+        return result
+    result = time_by_city(query)
+    if result is None:
+        raise UnknownCity(f"Город «{query}» не найден")
+    return result
