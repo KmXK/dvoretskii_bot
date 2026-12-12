@@ -155,3 +155,28 @@ async def test_named_persona_wins_over_existing_dialogue(monkeypatch, feature_cl
     monkeypatch.setattr(_persona, "execute_ai_request_streaming", execute)
     assert await persona.chat(ctx)
     assert execute.await_args.args[1:] == ("привет", persona._stream, persona.persona_name)
+
+
+@pytest.mark.parametrize("event", ["message", "kicked", "left", "restricted"])
+async def test_departure_revokes_only_the_left_chat_and_is_idempotent(event):
+    from steward.bot.bot import Bot
+    from steward.data.models.user import User
+
+    repo = make_repository()
+    repo.db.users = [User(1, chat_ids=[-10, -20]), User(2, chat_ids=[-10])]
+    repo.save = AsyncMock()
+    bot = Bot([], repo, MagicMock())
+    update = MagicMock(chat_member=None)
+    update.effective_chat.id = -10
+    if event == "message":
+        update.message.left_chat_member.id = 1
+    else:
+        member = MagicMock(status=event, is_member=False)
+        member.user.id = 1
+        update.chat_member = SimpleNamespace(new_chat_member=member)
+    for _ in range(2):
+        await bot._member_left(update, None)
+    assert [u.id for u in repo.users_in_chat(-10)] == [2]
+    assert [u.id for u in repo.users_in_chat(-20)] == [1]
+    assert 1 not in {u.id for u in repo.users_visible_to_user(2)}
+    repo.save.assert_awaited_once()

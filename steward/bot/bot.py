@@ -210,6 +210,9 @@ class Bot:
             if isinstance(handler, GroupStoryCommand):
                 handler.watcher = avatar_watcher
 
+        # A departure can be sent by the departing member. Do not collect it as presence.
+        application.add_handler(MessageHandler(filters.StatusUpdate.LEFT_CHAT_MEMBER, self._member_left))
+        application.add_handler(ChatMemberHandler(self._member_left, ChatMemberHandler.CHAT_MEMBER))
         application.add_handler(MessageHandler(filters.ALL, self._chat, block=False))
         application.add_handler(MessageReactionHandler(self._chat, block=False))
         application.add_handler(CallbackQueryHandler(self._callback, block=False))
@@ -598,6 +601,25 @@ class Bot:
             await msg.reply_text("Функция выключена в этом чате. /settings")
         except BaseException as e:
             logging.exception(e)
+
+    async def _member_left(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if update.chat_member is not None:
+            member = update.chat_member.new_chat_member
+            if member.status not in ("left", "kicked") and not (
+                member.status == "restricted" and not member.is_member
+            ):
+                return
+            user_id = member.user.id
+        else:
+            user_id = update.message.left_chat_member.id
+        chat_id = update.effective_chat.id
+        changed = False
+        for user in self.repository.db.users:
+            if user.id == user_id and chat_id in (user.chat_ids or []):
+                user.chat_ids.remove(chat_id)
+                changed = True
+        if changed:
+            await self.repository.save()
 
     async def _my_chat_member(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         from steward.data.models.chat_settings import ChatSettings
