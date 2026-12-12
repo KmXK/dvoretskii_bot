@@ -1,4 +1,4 @@
-"""Tests for the /ai online/offline router."""
+"""Dialogue routing, reply context and Telegram mentions."""
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -9,81 +9,8 @@ from steward.data.models.ai_message import AiMessage
 from steward.data.models.user import User
 from steward.features import ai, ai_related
 from steward.features._special import ai_router
-from steward.features.ai import _last_user_text, _needs_web
 from steward.helpers import ai_context
 from tests.conftest import make_context, make_text_context
-
-
-def test_last_user_text_picks_most_recent():
-    msgs = [
-        ("user", "первый"),
-        ("assistant", "ответ"),
-        ("user", "второй"),
-    ]
-    assert _last_user_text(msgs) == "второй"
-
-
-def test_last_user_text_empty():
-    assert _last_user_text([]) == ""
-    assert _last_user_text([("assistant", "только бот")]) == ""
-
-
-class TestNeedsWeb:
-    async def test_returns_true_on_yes(self, monkeypatch):
-        async def fake_query(*args, **kwargs):
-            return "YES"
-
-        monkeypatch.setattr("steward.features.ai.make_text_query", fake_query)
-        assert await _needs_web("что сегодня в новостях?") is True
-
-    async def test_returns_false_on_no(self, monkeypatch):
-        async def fake_query(*args, **kwargs):
-            return "NO"
-
-        monkeypatch.setattr("steward.features.ai.make_text_query", fake_query)
-        assert await _needs_web("расскажи анекдот") is False
-
-    async def test_case_insensitive(self, monkeypatch):
-        async def fake_query(*args, **kwargs):
-            return "yes please"
-
-        monkeypatch.setattr("steward.features.ai.make_text_query", fake_query)
-        assert await _needs_web("test") is True
-
-    async def test_empty_text_skips_classifier(self, monkeypatch):
-        called = []
-
-        async def fake_query(*args, **kwargs):
-            called.append(True)
-            return "YES"
-
-        monkeypatch.setattr("steward.features.ai.make_text_query", fake_query)
-        assert await _needs_web("") is False
-        assert await _needs_web("   ") is False
-        assert called == []
-
-    async def test_falls_back_to_offline_on_error(self, monkeypatch):
-        async def fake_query(*args, **kwargs):
-            raise RuntimeError("classifier down")
-
-        monkeypatch.setattr("steward.features.ai.make_text_query", fake_query)
-        assert await _needs_web("что угодно") is False
-
-    async def test_garbage_response_treated_as_no(self, monkeypatch):
-        async def fake_query(*args, **kwargs):
-            return "не понимаю вопроса"
-
-        monkeypatch.setattr("steward.features.ai.make_text_query", fake_query)
-        assert await _needs_web("вопрос") is False
-
-
-async def test_followup_classification_includes_topic_outside_instructions(monkeypatch):
-    classify = AsyncMock(return_value="YES")
-    monkeypatch.setattr("steward.features.ai.make_text_query", classify)
-    assert await _needs_web("А завтра?", "Сегодня в Минске дождь.")
-    _, _, messages, instructions = classify.await_args.args
-    assert messages[-1] == ("user", "А завтра?")
-    assert "Минске" in messages[0][1] and "Минске" not in instructions
 
 
 @pytest.mark.parametrize("text", [
@@ -116,18 +43,14 @@ async def test_addressed_conversation_continues_across_replies(monkeypatch, firs
     replies = iter([21, 23, 25])
     stream = AsyncMock()
 
-    async def send(target, chunks, *, placeholder_upgrade):
-        if placeholder_upgrade is not None:
-            await placeholder_upgrade
+    async def send(target, chunks, *, progress):
         await chunks
         return SimpleNamespace(id=next(replies))
 
     monkeypatch.setattr(ai_context, "stream_reply", send)
     monkeypatch.setattr(ai_context, "_get_message_by_id", AsyncMock(return_value=None))
     monkeypatch.setattr(ai_context, "_remember_facts_bg", AsyncMock())
-    monkeypatch.setattr(ai, "_online_aware_placeholder", AsyncMock(return_value=None))
-    monkeypatch.setattr(ai, "_needs_web", AsyncMock(return_value=False))
-    monkeypatch.setattr(ai, "_offline_stream", stream)
+    monkeypatch.setattr(ai, "_ai_stream", stream)
     monkeypatch.setattr(ai_related, "get_ai_stream_handler", lambda handler: stream if handler == "ai" else None)
     monkeypatch.setattr(ai_related, "get_ai_quick_handler", lambda _: None)
     monkeypatch.setattr(ai_router, "make_text_query", AsyncMock(return_value='{"tool":"chat"}'))
@@ -166,9 +89,7 @@ async def test_dialogue_attributes_each_turn_and_stand_to_its_telegram_author(mo
     history = {}
     reply_ids = iter((21, 23))
 
-    async def send(target, chunks, *, placeholder_upgrade):
-        if placeholder_upgrade is not None:
-            await placeholder_upgrade
+    async def send(target, chunks, *, progress):
         await chunks
         return SimpleNamespace(id=next(reply_ids))
 
@@ -177,10 +98,8 @@ async def test_dialogue_attributes_each_turn_and_stand_to_its_telegram_author(mo
     )
     monkeypatch.setattr(ai_context, "stream_reply", send)
     monkeypatch.setattr(ai_context, "_remember_facts_bg", AsyncMock())
-    monkeypatch.setattr(ai, "_online_aware_placeholder", AsyncMock(return_value=None))
-    monkeypatch.setattr(ai, "_needs_web", AsyncMock(return_value=False))
     stream = AsyncMock()
-    monkeypatch.setattr(ai, "_offline_stream", stream)
+    monkeypatch.setattr(ai, "_ai_stream", stream)
     monkeypatch.setattr(ai_router, "make_text_query", AsyncMock(return_value='{"tool":"chat"}'))
     monkeypatch.setattr(ai_router, "check_limit", lambda *a, **kw: None)
 
@@ -191,7 +110,7 @@ async def test_dialogue_attributes_each_turn_and_stand_to_its_telegram_author(mo
     _, messages = stream.call_args.args
     assert messages[0] == ("system", ai_context.DIALOGUE_SYSTEM_HINT)
     assert author(messages[-1])["имя"] == "Ivan Mautin"
-    assert _last_user_text(messages) == "как дела?"
+    assert ai_context.dialogue_message_text(messages[-1][1]) == "как дела?"
     profile = json.loads(messages[-2][1].split("\n", 1)[1])
     assert profile["стенд"] == "Лёшка-буханка"
     assert profile["участник"]["username"] == "alex"
@@ -218,7 +137,6 @@ async def test_dialogue_attributes_each_turn_and_stand_to_its_telegram_author(mo
     assert author(messages[-1])["имя"] == "Alex"
     profile = json.loads(messages[-4][1].split("\n", 1)[1])
     assert profile["участник"]["номер"] == author(messages[-1])["номер"]
-    ai._needs_web.assert_awaited_with("А кто спрашивал?", "Всё хорошо!")
 
 
 @pytest.mark.parametrize("forwarded", [False, True])
@@ -350,13 +268,10 @@ async def test_ai_notification_is_a_new_reply_only_for_explicit_resolved_mention
         assert ("Кого можно позвать" in str(messages)) == requested
         yield model_output
 
-    monkeypatch.setattr(ai, "_offline_stream", stream)
-    monkeypatch.setattr(ai, "_needs_web", AsyncMock(return_value=False))
-    monkeypatch.setattr(ai, "_online_aware_placeholder", AsyncMock(return_value=None))
+    monkeypatch.setattr(ai, "_ai_stream", stream)
     monkeypatch.setattr(ai_context, "_remember_facts_bg", AsyncMock())
 
-    async def edit_placeholder(message, chunks, *, placeholder_upgrade):
-        await placeholder_upgrade
+    async def edit_placeholder(message, chunks, *, progress):
         assert [chunk async for chunk in chunks] == ["Хорошо."]
         return SimpleNamespace(id=41)
 
@@ -372,7 +287,6 @@ async def test_ai_notification_is_a_new_reply_only_for_explicit_resolved_mention
             assert args[0] == '<a href="tg://user?id=123">Ваня</a>, Кирилл зовёт.'
         else:
             assert args[0] == "Уточни, кого позвать."
-        ai._online_aware_placeholder.assert_not_awaited()
 
 
 async def test_self_mention_uses_only_one_localized_address():

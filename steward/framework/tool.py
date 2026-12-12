@@ -19,6 +19,7 @@ class Tool:
     confirm: str | Callable | None
     private: bool
     permission: str | None
+    status: str | None
 
     @property
     def name(self):
@@ -88,8 +89,11 @@ class Tool:
             return self.confirm.format(**args)
 
 
-def tool(method=None, *, confirm: str | Callable | None = None, private=False, permission: str | None = None):
+def tool(method=None, *, confirm: str | Callable | None = None, private=False,
+         permission: str | None = None, status: str | None = None):
     """Expose one read provider or a change that requires a preview."""
+    if status is not None and not (isinstance(status, str) and status.strip() and len(status) <= 80):
+        raise TypeError("Expected a short status")
     if type(private) is not bool:
         raise TypeError("Expected a boolean private flag")
     if permission is not None and not (isinstance(permission, str) and permission.strip()):
@@ -107,7 +111,7 @@ def tool(method=None, *, confirm: str | Callable | None = None, private=False, p
                     or any(type(choice) is not str for choice in _choices(p))
                     or p.name in {"user_id", "chat_id", "ctx", "self", "tool"}):
                 raise TypeError(f"Unsupported tool argument: {p}")
-        func._feature_tool = Tool(func, inspect.Signature(params[2:]), confirm, private, permission)
+        func._feature_tool = Tool(func, inspect.Signature(params[2:]), confirm, private, permission, status)
         return func
 
     return decorate(method) if method is not None else decorate

@@ -8,7 +8,7 @@ from secrets import token_hex
 from time import monotonic
 
 from steward.features.admin_stats import agent_question, deliver_stats
-from steward.features.ai import AIFeature, ask_streaming
+from steward.features.ai import AIFeature, ask_streaming, search_web
 from steward.features.remind import RemindFeature
 from steward.features.reminder_dialogue import SUMMARY_REQUEST
 from steward.framework import (
@@ -18,10 +18,11 @@ from steward.handlers.handler import Handler
 from steward.helpers.agent_protocol import parse_action
 from steward.helpers.ai import Model, get_prompt, make_text_query, uses_openai_functions
 from steward.helpers.ai_address import BUTLER_ADDRESS, is_direct_request
-from steward.helpers.ai_context import remember_ai_reply
+from steward.helpers.ai_context import prepare_dialogue, remember_ai_reply
+from steward.helpers.ai_mentions import send_mention_response
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.openai_provider import FunctionSession, function_schema
-from steward.helpers.tg_streaming import typing_status
+from steward.helpers.tg_streaming import reply_progress
 from steward.helpers.tg_update_helpers import get_from_user, local_reply
 
 logger = logging.getLogger(__name__)
@@ -29,24 +30,25 @@ ROUTER_PROMPT = get_prompt("router")
 MAX_STEPS = 6
 MAX_PENDING = 100
 CONFIRM_TTL = 300
+ACCESS_CHANGED = "Доступ к данным изменился. Повтори запрос."
 CONTROLS = {
-    "chat": "Передать обычную беседу, поиск или работу с текстом разговорной модели.",
+    "chat": "Передать обычную беседу или работу с текстом разговорной модели.",
+    "search": "Найти свежие сведения в интернете для исходного вопроса.",
     "answer": "Короткий ответ по данным или уточняющий вопрос, до 3500 символов.",
 }
 
 
-def _functions(tools, controls):
+def _functions(tools, used):
     schemas = [function_schema(t.name, t.description, t.parameters()) for _, t in tools.values()]
-    for name in controls:
-        properties = {"text": {"type": "string"}} if name == "answer" else {}
-        schemas.append(function_schema(name, CONTROLS[name], properties))
+    if not used:
+        schemas.append(function_schema("search", CONTROLS["search"], {}))
     return schemas
 
 
-def _json_prompt(tools, controls):
+def _json_prompt(tools, used):
     lines = [ROUTER_PROMPT, 'Верни один объект JSON без разметки. Поле "tool" содержит имя, остальные поля — аргументы.']
     lines.extend(t.describe() for _, t in tools.values())
-    for name in controls:
+    for name in (("answer",) if used else CONTROLS):
         args = {"text": "..."} if name == "answer" else {}
         lines.append(json.dumps({"tool": name, **args}) + " — " + CONTROLS[name])
     return "\n".join(lines)
@@ -105,7 +107,7 @@ class AiRouterHandler(Feature):
 
     async def respond(self, ctx: FeatureContext, question: str) -> bool:
         if not question:
-            await self._reply(ctx, "Слушаю.")
+            await remember_ai_reply(ctx, await ctx.reply("Слушаю.", markdown=False), "ai")
             return True
 
         # The existing reminder dialogue owns poster parsing, drafts and confirmations.
@@ -126,25 +128,39 @@ class AiRouterHandler(Feature):
 
         check_limit("ai_router", 15, Duration.MINUTE)
         check_limit("ai_router_user", 5, 30 * Duration.SECOND, name=str(ctx.user_id))
-        request = _request(ctx.message, question)
-        try:
-            async with asyncio.timeout(60), typing_status(ctx.message):
-                decision = await self._plan(ctx, request)
-        except Exception:
-            logger.exception("Agent request failed")
-            await ctx.reply("Не удалось обработать обращение. Попробуй чуть позже.", markdown=False)
-            return True
-
-        if isinstance(decision, Proposal):
-            await self._confirm(ctx, decision)
-        elif decision == "chat":
-            await ask_streaming(ctx, question)
-        else:
-            await self._reply(ctx, decision["text"])
+        async with reply_progress(ctx.message) as progress:
+            try:
+                async with asyncio.timeout(60):
+                    await self._run(ctx, question, progress)
+            except Exception:
+                logger.exception("Agent request failed")
+                if not progress.finished:
+                    await progress.finish("Не удалось обработать обращение. Попробуй чуть позже.")
         return True
 
-    async def _reply(self, ctx, text):
-        sent = await ctx.reply(text, markdown=False)
+    async def _run(self, ctx, question, progress):
+        request = _request(ctx.message, question)
+        session = None
+        candidates = []
+        if uses_openai_functions():
+            messages, candidates = await prepare_dialogue(ctx, question)
+            session = FunctionSession(ctx.user_id, messages)
+        decision = await self._plan(ctx, request, progress, session, candidates)
+        if isinstance(decision, Proposal):
+            await self._confirm(ctx, decision, progress)
+            return
+        if decision == "chat":
+            await ask_streaming(ctx, question, progress=progress)
+            return
+        if decision == "search":
+            sent = await search_web(ctx, question, progress)
+        elif candidates:
+            # Telegram only notifies a mentioned person on a new message.
+            await progress.discard()
+            text = progress.publish_error() or decision["text"]
+            sent = await send_mention_response(ctx.message, text, candidates)
+        else:
+            sent = await progress.finish(decision["text"], markdown=session is not None)
         await remember_ai_reply(ctx, sent, "ai")
 
     def _available(self, ctx):
@@ -165,29 +181,37 @@ class AiRouterHandler(Feature):
                 result[tool.name] = (feature, tool)
         return result
 
-    async def _plan(self, ctx, question):
-        session = FunctionSession(ctx.user_id, question) if uses_openai_functions() else None
+    async def _plan(self, ctx, question, progress, session, candidates):
         history = [("user", question)]
         used = set()
+
+        def publish_error():
+            if used and not used.issubset(self._available(ctx)):
+                return ACCESS_CHANGED
+
+        progress.publish_error = publish_error
         for _ in range(MAX_STEPS):
             offered = self._available(ctx)
-            controls = ("answer",) if used else ("answer", "chat")
             if session:
-                call = await session.next_call(ROUTER_PROMPT, _functions(offered, controls))
+                # After a read, buffer the reply until access has been checked again.
+                preview = None if used or candidates else progress.preview
+                call = await session.next_call(ROUTER_PROMPT, _functions(offered, used), preview)
             else:
-                prompt = _json_prompt(offered, controls)
+                prompt = _json_prompt(offered, used)
                 raw = await make_text_query(ctx.user_id, Model.SMART, history, prompt, provider_timeout=20)
                 if not isinstance(raw, str):
                     return {"text": "Не удалось прочитать ответ модели. Попробуй позже."}
             current = self._available(ctx)
             if not used.issubset(current):
-                return {"text": "Доступ к данным изменился. Повтори запрос."}
+                return {"text": ACCESS_CHANGED}
             try:
                 name, args = call if session else parse_action(raw)
-                if name == "chat" and not used and not args:
+                if name != "answer":
+                    progress.partial = ""
+                if not used and not args and (name == "search" or (name == "chat" and not session)):
                     return name
                 if name == "answer" and args.keys() == {"text"} and isinstance(args["text"], str):
-                    if args["text"].strip() and len(args["text"]) <= 3500:
+                    if args["text"].strip() and (session or len(args["text"]) <= 3500):
                         return args
                 if name not in offered or name not in current:
                     raise ValueError("Инструмент недоступен. Уточни запрос или выбери доступное действие.")
@@ -199,21 +223,25 @@ class AiRouterHandler(Feature):
                         raise ValueError("Не удалось показать действие. Уточни запрос.")
                     return Proposal(name, args, preview, ctx.user_id, ctx.chat_id, monotonic() + CONFIRM_TTL)
                 used.add(name)
-                data = await tool.func(feature, ctx, **args)
+                progress.status = tool.status
+                try:
+                    data = await tool.func(feature, ctx, **args)
+                finally:
+                    progress.status = "Готовлю ответ…"
                 observation = json.dumps(data, ensure_ascii=False, allow_nan=False)
                 if len(observation) > 6000:
                     observation = observation[:6000] + "… (результат сокращён)"
             except ValueError as exc:
                 observation = f"Ошибка параметров: {exc}"[:300]
-            if used and not used.issubset(self._available(ctx)):
-                return {"text": "Доступ к данным изменился. Повтори запрос."}
+            if error := publish_error():
+                return {"text": error}
             if session:
                 session.observe(observation)
             else:
                 history.extend([("assistant", raw[:3000]), ("user", "Результат инструмента:\n" + observation)])
         return {"text": "Не удалось собрать ответ. Попробуй уточнить запрос."}
 
-    async def _confirm(self, ctx, proposal):
+    async def _confirm(self, ctx, proposal, progress):
         key = token_hex(8)
         now = monotonic()
         self._pending = {k: p for k, p in self._pending.items() if p.expires > now}
@@ -225,7 +253,7 @@ class AiRouterHandler(Feature):
             cb.button("✅ Выполнить", action="ok", initiator=ctx.user_id, key=key),
             cb.button("❌ Отмена", action="no", initiator=ctx.user_id, key=key),
         )
-        await ctx.reply(proposal.preview, keyboard=keyboard, markdown=False)
+        await progress.finish(proposal.preview, keyboard=keyboard)
 
     @on_callback(
         "airoute:confirm",

@@ -538,7 +538,7 @@ class BillsFeature(Feature):
         bills.sort(key=lambda b: (b.closed, -b.id))
         return person, is_admin, bills
 
-    @tool(private=True)
+    @tool(private=True, status="Сверяю расчёты…")
     async def my_debts(self, ctx: FeatureContext):
         """Кому я должен и кто должен мне по всем моим счетам. Только в личке, суммы по валютам."""
         if not self._is_dm(ctx.chat_id, ctx.user_id):

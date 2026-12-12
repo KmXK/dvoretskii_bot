@@ -38,7 +38,7 @@ class StatsFeature(Feature):
     description = "Статистика чата"
     help_examples = ["«покажи статистику» → /stats", "«статистика чата» → /stats"]
 
-    @tool
+    @tool(status="Считаю статистику…")
     async def activity(
         self, ctx: FeatureContext, scope: Literal["me", "chat", "bot"] = "me",
         period: Literal["day", "month", "alltime"] = "day", by_member: bool = False,

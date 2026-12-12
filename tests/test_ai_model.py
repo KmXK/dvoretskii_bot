@@ -19,7 +19,7 @@ from steward.features.registry import application_handlers
 from steward.framework.types import from_chat_context
 from steward.features.ai_model import AiModelFeature
 from steward.helpers import ai, openai_provider
-from tests.conftest import CHAT_ID, DEFAULT_USER_ID, invoke, make_context, make_repository, make_text_context
+from tests.conftest import CHAT_ID, DEFAULT_USER_ID, get_reply_text, invoke, make_context, make_repository, make_text_context
 from tests.telegram_markup import visible_text
 
 
@@ -346,8 +346,8 @@ async def test_persona_handlers_always_use_grok(monkeypatch, selection):
         query.assert_awaited_with(42, ai.OpenRouterModel.GROK_4_FAST, messages, prompt, max_tokens=1024)
         await ai_context.get_ai_stream_handler(name)(42, messages)
         stream.assert_awaited_with(42, ai.OpenRouterModel.GROK_4_FAST, messages, prompt, max_tokens=1024)
-        await ai_context.get_ai_quick_handler(name)("фраза ожидания")
-        query.assert_awaited_with(0, ai.OpenRouterModel.GROK_4_FAST, [("user", "фраза ожидания")], max_tokens=256)
+        await ai_context.get_ai_quick_handler(name)("факты об авторе")
+        query.assert_awaited_with(0, ai.OpenRouterModel.GROK_4_FAST, [("user", "факты об авторе")], max_tokens=256)
 
 
 def function_call(name, args, index=1):
@@ -361,9 +361,25 @@ def function_call(name, args, index=1):
     })
 
 
+def streamed(result, *deltas):
+    events = [{"type": "response.output_text.delta", "delta": delta, "sequence_number": i}
+              for i, delta in enumerate(deltas)]
+    events.append({"type": "response.completed", "response": result.json(), "sequence_number": len(events)})
+    return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                          text="".join("data: " + json.dumps(event) + "\n\n" for event in events))
+
+
+def agent_context(text, chat=DEFAULT_USER_ID):
+    ctx = from_chat_context(make_text_context(text, chat_id=chat))
+    ctx.message.id = 40
+    ctx.message.reply_text.return_value.id = 41
+    ctx.client = None
+    return ctx
+
+
 async def test_gpt_only_receives_authorized_schemas_and_scoped_observations(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test")
-    ctx = from_chat_context(make_text_context("Дворецкий, сколько я пишу?"))
+    ctx = agent_context("Дворецкий, сколько я пишу?", CHAT_ID)
     ctx.repository.chat_settings_for(CHAT_ID).enabled_capabilities.update({"trackers", "chat_meta", "stats", "ai"})
     ctx.repository.db.admin_ids.add(DEFAULT_USER_ID)
     ctx.metrics.query = AsyncMock(return_value=[])
@@ -372,21 +388,23 @@ async def test_gpt_only_receives_authorized_schemas_and_scoped_observations(monk
         handler.repository = ctx.repository
     requests = []
     calls = iter([("activity", {"user_id": 88}), ("activity", {"scope": None, "period": None, "by_member": None}),
-                  ("answer", {"text": "Нет данных за сегодня."})])
+                  ])
 
     def respond(request):
         requests.append(json.loads(request.content))
-        return function_call(*next(calls), len(requests))
+        if len(requests) == 3:
+            return completion("Нет данных за сегодня.")
+        return streamed(function_call(*next(calls), len(requests)))
 
     mock_responses(monkeypatch, respond)
-    result = await handlers[-2]._plan(ctx, "сколько я пишу?")
-    assert result == {"text": "Нет данных за сегодня."}
+    assert await handlers[-2].respond(ctx, "сколько я пишу?")
+    assert get_reply_text(ctx.message.reply_text) == "Нет данных за сегодня."
     assert ctx.metrics.query.await_count == 4
     first, retry, final = requests
     tools = {item["name"]: item for item in first["tools"]}
-    assert "chat" in tools and "todo_done" in tools
+    assert "search" in tools and "todo_done" in tools and "chat" not in tools
     assert not {"analytics", "chat_top", "my_debts", "query", "python"} & tools.keys()
-    assert first["store"] is False and first["parallel_tool_calls"] is False and first["tool_choice"] == "required"
+    assert first["store"] is False and first["parallel_tool_calls"] is False and first["tool_choice"] == "auto"
     for item in tools.values():
         params = item["parameters"]
         assert item["strict"] and not params["additionalProperties"]
@@ -395,32 +413,115 @@ async def test_gpt_only_receives_authorized_schemas_and_scoped_observations(monk
     assert tools["activity"]["parameters"]["properties"]["scope"]["enum"] == ["me", "chat", "bot", None]
     assert tools["activity"]["parameters"]["properties"]["period"]["type"] == ["string", "null"]
     assert "Ошибка" in retry["input"][-1]["output"]
-    assert all(t["name"] != "chat" for t in final["tools"])
+    assert all(t["name"] != "search" for t in final["tools"])
     assert final["input"][-3]["encrypted_content"] == "encrypted"
     assert final["input"][-2]["call_id"] == final["input"][-1]["call_id"] == "call_2"
     assert final["input"][-1]["type"] == "function_call_output"
     assert json.loads(final["input"][-1]["output"])["period"] == "day"
 
 
-async def test_gpt_text_is_never_executed_as_a_call(monkeypatch):
+async def test_one_gpt_request_for_conversation_and_no_dispatch_from_text(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test")
-    mock_responses(monkeypatch, lambda _: completion('{"tool":"chat"}'))
-    ctx = from_chat_context(make_text_context("Привет"))
-    with pytest.raises(ValueError, match="one function call"):
-        await AiRouterHandler([])._plan(ctx, "Привет")
+    requests = []
+    text = '{"tool":"search"}'
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        return streamed(completion(text), text[:4], text[4:])
+
+    mock_responses(monkeypatch, respond)
+    ctx = agent_context("Привет")
+    assert await AiRouterHandler([]).respond(ctx, "Привет")
+    assert len(requests) == 1 and requests[0]["stream"]
+    assert "Привет" in requests[0]["input"][-1]["content"]
+    assert get_reply_text(ctx.message.reply_text) == text
+    assert ctx.repository.db.ai_messages[f"{DEFAULT_USER_ID}_41"].explicit_dialogue
+
+
+async def test_gpt_selects_web_without_classifier_or_private_context(monkeypatch):
+    from steward.helpers.user_memory import add_facts
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        if len(requests) == 1:
+            return streamed(function_call("search", {}))
+        return streamed(completion("Прогноз"), "Прогноз")
+
+    mock_responses(monkeypatch, respond)
+    ctx = agent_context("А завтра?")
+    add_facts(ctx.repository, ctx.user_id, ["Личный факт"])
+    previous = make_text_context("Сегодня в Минске дождь", chat_id=DEFAULT_USER_ID).message
+    previous.id = 39
+    ctx.message.reply_to_message = previous
+    assert await AiRouterHandler([]).respond(ctx, "А завтра?")
+    plan, search = requests
+    assert "Личный факт" in str(plan["input"]) and "Личный факт" not in str(search["input"])
+    assert "Минске" in str(search["input"]) and "А завтра?" in str(search["input"])
+    assert search["tools"] == [{"type": "web_search"}]
+    assert get_reply_text(ctx.message.reply_text) == "Прогноз"
 
 
 async def test_native_session_does_not_send_results_to_legacy_providers_on_failure(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test")
     monkeypatch.setenv("OPENROUTER_KEY", "other")
-    ctx = from_chat_context(make_text_context("Время", chat_id=DEFAULT_USER_ID))
+    ctx = agent_context("Время")
     handlers = application_handlers(None)
     for handler in handlers:
         handler.repository = ctx.repository
     fallback = AsyncMock()
     monkeypatch.setattr(ai, "make_openrouter_query", fallback)
-    responses = iter([function_call("local_time", {"query": None}), httpx.Response(503)])
+    responses = iter([streamed(function_call("local_time", {"query": None})), httpx.Response(503)])
     mock_responses(monkeypatch, lambda _: next(responses))
-    with pytest.raises(RuntimeError, match="OpenAI unavailable"):
-        await handlers[-2]._plan(ctx, "Время")
+    assert await handlers[-2].respond(ctx, "Время")
+    assert "Не удалось" in get_reply_text(ctx.message.reply_text)
     fallback.assert_not_awaited()
+
+
+async def test_gpt_revoked_read_never_streams_to_telegram(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    ctx = agent_context("Задачи?", CHAT_ID)
+    settings = ctx.repository.chat_settings_for(CHAT_ID)
+    settings.enabled_capabilities.update({"trackers", "ai"})
+    handlers = application_handlers(None)
+    for handler in handlers:
+        handler.repository = ctx.repository
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        if len(requests) == 1:
+            return streamed(function_call("todo_list", {}))
+        settings.disabled_features.add("todo")
+        return completion("Закрытые данные")
+
+    mock_responses(monkeypatch, respond)
+    assert await handlers[-2].respond(ctx, "Задачи?")
+    assert len(requests) == 2 and not requests[-1].get("stream")
+    assert "Доступ" in get_reply_text(ctx.message.reply_text)
+    assert "Закрытые данные" not in str(ctx.message.reply_text.mock_calls)
+
+
+async def test_gpt_preliminary_commentary_is_not_a_telegram_status(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    plan = completion("Пока думаю").json()["output"][0]
+    plan["phase"] = "commentary"
+    final = completion("Ответ").json()
+    final["output"].insert(0, plan)
+    events = [
+        {"type": "response.output_item.added", "output_index": 0, "item": plan},
+        {"type": "response.output_text.delta", "output_index": 0, "delta": "Пока думаю"},
+        {"type": "response.output_text.delta", "output_index": 1, "delta": "Ответ"},
+        {"type": "response.completed", "response": final},
+    ]
+    mock_responses(monkeypatch, lambda _: httpx.Response(
+        200, headers={"content-type": "text/event-stream"},
+        text="".join("data: " + json.dumps(event) + "\n\n" for event in events),
+    ))
+    preview = []
+    session = openai_provider.FunctionSession(1, [("user", "Вопрос")])
+    result = await session.next_call("", [], preview.append)
+    assert result == ("answer", {"text": "Ответ"})
+    assert preview == ["Ответ"]

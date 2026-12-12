@@ -86,12 +86,22 @@ async def _request(user_id, items, instructions, timeout, stream=False, function
                 if stream:
                     events = await client.responses.create(**payload, stream=True)
                     async with events:
+                        commentary = set()
                         async for event in events:
-                            if event.type in ("response.output_text.delta", "response.refusal.delta") and event.delta:
+                            if event.type == "response.output_item.added" and getattr(event.item, "phase", None) == "commentary":
+                                commentary.add(event.output_index)
+                            elif event.type in ("response.output_text.delta", "response.refusal.delta") and event.delta:
+                                if getattr(event, "output_index", None) in commentary:
+                                    continue
                                 emitted = True
                                 yield event.delta
-                            elif event.type == "response.completed" and emitted:
-                                return
+                            elif event.type == "response.completed":
+                                if functions:
+                                    if event.response.status != "completed":
+                                        raise ValueError("Incomplete agent response")
+                                    yield event.response
+                                if functions or emitted:
+                                    return
                     raise ValueError("Incomplete or empty OpenAI stream")
 
                 async with asyncio.timeout(timeout):
@@ -129,21 +139,39 @@ def function_schema(name, description, properties):
 class FunctionSession:
     """One stateless Responses conversation per Telegram request."""
 
-    def __init__(self, user_id, question):
+    def __init__(self, user_id, messages):
         self.user_id = user_id
-        self.items = [{"role": "user", "content": question}]
+        self.items = _response_input(messages)
 
-    async def next_call(self, instructions, tools):
+    async def next_call(self, instructions, tools, preview=None):
+        response = None
+        text = ""
         async with aclosing(_request(
-            self.user_id, self.items, instructions, timeout=20, functions=True,
-            tools=tools, tool_choice="required", parallel_tool_calls=False,
+            self.user_id, self.items, instructions, timeout=20, functions=True, stream=preview is not None,
+            tools=tools, tool_choice="auto", parallel_tool_calls=False,
             include=["reasoning.encrypted_content"],
         )) as parts:
-            response = await anext(parts, None)
+            async for part in parts:
+                if isinstance(part, str):
+                    text += part
+                    preview(text)
+                else:
+                    response = part
         if response is None:
+            if text.strip():
+                return "answer", {"text": text}
             raise RuntimeError("OpenAI unavailable")
         calls = [item for item in response.output if item.type == "function_call"]
-        if len(calls) != 1 or not calls[0].call_id:
+        if not calls:
+            answer = "".join(
+                part.text if part.type == "output_text" else part.refusal
+                for item in response.output if item.type == "message" and getattr(item, "phase", None) != "commentary"
+                for part in item.content if part.type in ("output_text", "refusal")
+            ) or text
+            if not answer.strip():
+                raise ValueError("Empty agent response")
+            return "answer", {"text": answer}
+        if len(calls) != 1 or not calls[0].call_id or calls[0].status not in (None, "completed"):
             raise ValueError("Expected one function call")
         call = calls[0]
         args = json.loads(call.arguments)

@@ -1,4 +1,5 @@
 """Exercise the real feature catalog, model boundary and Telegram callbacks offline."""
+import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -171,8 +172,9 @@ async def test_no_web_handoff_after_internal_read(app, monkeypatch):
     ctx, agent, model = app
     stream = AsyncMock()
     monkeypatch.setattr(ai_router, "ask_streaming", stream)
+    monkeypatch.setattr(ai_router, "search_web", stream)
     model.side_effect = [
-        '{"tool":"todo_list"}', '{"tool":"chat"}', '{"tool":"answer","text":"Купить молоко"}',
+        '{"tool":"todo_list"}', '{"tool":"search"}', '{"tool":"chat"}', '{"tool":"answer","text":"Купить молоко"}',
     ]
     await agent.chat(ctx)
     stream.assert_not_awaited()
@@ -314,3 +316,49 @@ async def test_plain_dm_streams_once_and_session_input_keeps_priority(app, monke
     session.chat.assert_awaited_once()
     model.assert_awaited_once()
     stream.assert_awaited_once()
+
+
+async def test_slow_read_turns_status_into_confirmation_without_executing(app, monkeypatch):
+    ctx, agent, model = app
+    monkeypatch.setattr("steward.helpers.tg_streaming._STATUS_DELAY", .005)
+    sent = ctx.message.reply_text.return_value
+    sent.edit_text = AsyncMock()
+
+    class Slow(Feature):
+        @tool(status="Читаю список…")
+        async def waiting(self, ctx):
+            """Пример медленного чтения."""
+            async with asyncio.timeout(1):
+                while not ctx.message.reply_text.await_count:
+                    await asyncio.sleep(.002)
+            return [1]
+
+    agent._handlers.append(Slow())
+    model.side_effect = ['{"tool":"waiting"}', '{"tool":"todo_done","id":1}']
+    assert await agent.chat(ctx)
+    ctx.message.reply_text.assert_awaited_once()
+    assert get_reply_text(ctx.message.reply_text) == "<i>Читаю список…</i>"
+    sent.edit_text.assert_awaited_once()
+    assert "молоко" in sent.edit_text.await_args.args[0]
+    assert len(sent.edit_text.await_args.kwargs["reply_markup"].inline_keyboard[0]) == 2
+    assert len(agent._pending) == 1 and not ctx.repository.db.todo_items[0].is_done
+
+
+async def test_access_revoked_while_waiting_for_telegram_retry(app, monkeypatch):
+    from telegram.error import RetryAfter
+
+    ctx, agent, model = app
+    model.side_effect = ['{"tool":"todo_list"}', '{"tool":"answer","text":"молоко"}']
+    monkeypatch.setenv("PTB_TIMEDELTA", "1")
+    sent = ctx.message.reply_text.return_value
+
+    async def send(text, **kwargs):
+        if ctx.message.reply_text.await_count == 1:
+            ctx.repository.chat_settings_for(CHAT_ID).disabled_features.add("todo")
+            raise RetryAfter(0)
+        return sent
+
+    ctx.message.reply_text.side_effect = send
+    assert await agent.chat(ctx)
+    assert ctx.message.reply_text.await_count == 2
+    assert "Доступ" in get_reply_text(ctx.message.reply_text)

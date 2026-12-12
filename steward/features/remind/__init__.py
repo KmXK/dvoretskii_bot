@@ -119,7 +119,7 @@ class RemindFeature(ReminderDialogue):
             key=lambda r: r.generator.next_fire,
         )
 
-    @tool
+    @tool(status="Смотрю напоминания…")
     async def chat_reminders(self, ctx: FeatureContext):
         """Активные напоминания текущего чата с датой next_fire в ISO 8601. mine отмечает напоминания автора запроса."""
         return [

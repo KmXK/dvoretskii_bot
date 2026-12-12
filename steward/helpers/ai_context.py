@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+from contextlib import nullcontext
 from inspect import isawaitable
 from time import time
 from typing import AsyncIterator, Awaitable, Callable
@@ -23,7 +24,6 @@ from steward.helpers.ai_mentions import (
 )
 from steward.helpers.tg_streaming import stream_reply, typing_status
 from steward.helpers.tg_update_helpers import local_reply
-from steward.helpers.thinking import try_contextual_placeholder
 from steward.helpers.user_language import language_prompt_for
 from steward.helpers.user_memory import (
     add_facts,
@@ -392,34 +392,8 @@ async def execute_ai_request(
     await remember_ai_reply(context, bot_message, handler_name)
 
 
-async def execute_ai_request_streaming(
-    context: ChatBotContext,
-    text: str,
-    ai_stream_call: AiStreamCallable,
-    handler_name: str,
-    *,
-    quick_call: Callable[[str], str | Awaitable[str]] | None = None,
-    placeholder_upgrade: Callable[[], Awaitable[str | None]] | None = None,
-    post_process: PostProcessCallable | None = None,
-):
-    """Same shape as execute_ai_request, but streams tokens into the Telegram
-    message as they arrive. When `quick_call` is given:
-      - A random placeholder shows immediately; a topic-aware one hot-swaps
-        in when the fast model replies.
-      - Facts about the user (extracted from past messages) are injected as
-        an extra system message into the main model's context.
-      - After the reply, the user's latest message is quietly analysed in
-        the background for new facts to remember.
-
-    `placeholder_upgrade` creates a replacement for the default placeholder task.
-    Pass it when the caller already knows what kind of phrase to show (e.g.
-    a "going online" hint when routing through web-search).
-
-    `post_process(bot_message, full_text)` is invoked after the stream
-    finishes; subclasses can use it to inspect/rewrite the sent message
-    (e.g. content-filter substitutions for Pasha's Yandex denial phrase).
-
-    Persists the final message the same way."""
+async def prepare_dialogue(context, text, handler_name="ai"):
+    """Build the same conversation for native function calls, text streams and personas."""
     user_id = context.message.from_user.id
     user_name = context.message.from_user.full_name or context.message.from_user.username
 
@@ -437,41 +411,39 @@ async def execute_ai_request_streaming(
     if language_hint:
         messages = [("system", language_hint), *messages]
 
-    messages, candidates = _dialogue_policy(context, text, handler_name, messages)
+    return _dialogue_policy(context, text, handler_name, messages)
 
+
+async def execute_ai_request_streaming(
+    context: ChatBotContext,
+    text: str,
+    ai_stream_call: AiStreamCallable,
+    handler_name: str,
+    *,
+    quick_call: Callable[[str], str | Awaitable[str]] | None = None,
+    progress=None,
+    post_process: PostProcessCallable | None = None,
+):
+    user_id = context.message.from_user.id
+    messages, candidates = await prepare_dialogue(context, text, handler_name)
     captured: list[str] = []
     if candidates:
         # A mention added by edit does not produce a new-message notification.
-        async with typing_status(context.message):
+        async with (typing_status(context.message) if progress is None else nullcontext()):
             stream = ai_stream_call(user_id, messages)
             if isawaitable(stream):
                 stream = await stream
             response = "".join([chunk async for chunk in stream])
+            if progress is not None:
+                await progress.discard()
             bot_message = await send_mention_response(context.message, response, candidates)
         captured.append(response)
     else:
-        upgrade_task: asyncio.Task[str | None] | None = None
-        if placeholder_upgrade is not None:
-            upgrade_task = asyncio.create_task(_await_awaitable(placeholder_upgrade()))
-        elif quick_call is not None:
-            upgrade_task = asyncio.create_task(
-                try_contextual_placeholder(text, quick_call)
-            )
-
         stream_for_reply = ai_stream_call(user_id, messages)
         if post_process is not None:
             stream_for_reply = _captured_stream(stream_for_reply, captured)
 
-        try:
-            # Resolve the stream after sending the placeholder.
-            bot_message = await stream_reply(
-                context.message,
-                stream_for_reply,
-                placeholder_upgrade=upgrade_task,
-            )
-        finally:
-            if upgrade_task is not None and not upgrade_task.done():
-                upgrade_task.cancel()
+        bot_message = await stream_reply(context.message, stream_for_reply, progress=progress)
 
     if post_process is not None:
         result = post_process(bot_message, "".join(captured))
@@ -495,10 +467,6 @@ async def _captured_stream(
     async for chunk in source:
         sink.append(chunk)
         yield chunk
-
-
-async def _await_awaitable(awaitable: Awaitable[str | None]) -> str | None:
-    return await awaitable
 
 
 async def _remember_facts_bg(

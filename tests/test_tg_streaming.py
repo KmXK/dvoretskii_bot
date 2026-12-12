@@ -1,141 +1,139 @@
-"""Unit tests for stream_reply — mocks the Message object to observe the
-sequence of edit_text calls."""
-
-from __future__ import annotations
-
+"""Offline checks for the one-message progress lifecycle."""
 import asyncio
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from telegram.error import BadRequest, RetryAfter
 
-from steward.helpers import thinking
-from steward.helpers.tg_streaming import stream_reply
-
-
-def _fake_target():
-    sent = MagicMock()
-    sent.edit_text = AsyncMock()
-
-    target = MagicMock()
-    target.reply_text = AsyncMock(return_value=sent)
-    return target, sent
+from steward.helpers import tg_streaming as tg
 
 
-async def _stream_from(items: list[str], delay: float = 0.0):
-    for x in items:
-        if delay:
-            await asyncio.sleep(delay)
-        yield x
+@pytest.fixture
+def target(monkeypatch):
+    monkeypatch.setenv("PTB_TIMEDELTA", "1")
+    monkeypatch.setattr(tg, "_STATUS_DELAY", 0.02)
+    monkeypatch.setattr(tg, "_FIRST_TEXT_DELAY", 0.005)
+    monkeypatch.setattr(tg, "_DEFAULT_MIN_INTERVAL", 0.01)
+    sent = MagicMock(edit_text=AsyncMock(), delete=AsyncMock())
+    message = MagicMock(reply_text=AsyncMock(return_value=sent))
+    message.get_bot.return_value.send_chat_action = AsyncMock()
+    return message
 
 
-async def test_stream_reply_sends_random_placeholder_then_streams():
-    thinking.reset_for_tests()
-    target, sent = _fake_target()
-
-    await stream_reply(target, _stream_from(["hello ", "world"]))
-
-    # The first thing the user sees is a random "думаю…" phrase in italic HTML.
-    placeholder_call = target.reply_text.await_args
-    assert placeholder_call.kwargs.get("parse_mode") == "HTML"
-    assert placeholder_call.args[0].startswith("<i>")
-    # Final edit applies the full streamed text.
-    final_edit = sent.edit_text.await_args_list[-1]
-    assert final_edit.args[0] == "hello world"
-
-
-async def test_stream_reply_hot_swaps_placeholder_on_upgrade():
-    thinking.reset_for_tests()
-    target, sent = _fake_target()
-
-    upgrade_done = asyncio.Event()
-
-    async def slow_upgrade() -> str | None:
-        await asyncio.sleep(0.05)
-        upgrade_done.set()
-        return "Ищу карточку в поликлинике…"
-
+async def test_fast_answer_has_no_placeholder_or_extra_edit(target):
     async def chunks():
-        # Wait for upgrade to happen before streaming starts so the upgrade
-        # edit is observable before the token edits take over.
-        await upgrade_done.wait()
-        yield "ответ"
-
-    await stream_reply(
-        target,
-        chunks(),
-        placeholder_upgrade=slow_upgrade(),
-    )
-
-    edits = [c.args[0] for c in sent.edit_text.await_args_list]
-    upgrade_edits = [e for e in edits if "карточку" in e.lower()]
-    assert upgrade_edits, f"upgraded placeholder never rendered; edits={edits}"
-    # After upgrade, the italic HTML base should use the new phrase.
-    assert any(
-        e.startswith("<i>") and "Ищу карточку в поликлинике" in e
-        for e in upgrade_edits
-    )
-    # Final plain edit is the streamed content.
-    assert edits[-1] == "ответ"
+        yield "hello "
+        yield "world"
+    sent = await tg.stream_reply(target, chunks())
+    target.reply_text.assert_awaited_once()
+    assert target.reply_text.await_args.args[0] == "hello world"
+    sent.edit_text.assert_not_awaited()
 
 
-async def test_stream_reply_keeps_placeholder_when_upgrade_resolves_none():
-    thinking.reset_for_tests()
-    target, sent = _fake_target()
+async def test_slow_stream_shares_one_message_with_status_and_final_text(target):
+    sent = target.reply_text.return_value
+    updated = asyncio.Event()
+    sent.edit_text.side_effect = lambda *a, **kw: updated.set()
+    async def chunks():
+        async with asyncio.timeout(1):
+            while not target.reply_text.await_count:
+                await asyncio.sleep(.002)
+            yield "начало"
+            await updated.wait()
+            yield " и конец"
 
-    async def no_upgrade() -> str | None:
-        return None
-
-    await stream_reply(
-        target,
-        _stream_from(["ok"]),
-        placeholder_upgrade=no_upgrade(),
-    )
-
-    edits = [c.args[0] for c in sent.edit_text.await_args_list]
-    # No HTML edit except possibly the ongoing animation (which wouldn't fire
-    # in this race-free scenario). Final must be "ok".
-    assert edits[-1] == "ok"
-
-
-async def test_stream_reply_ignores_upgrade_failure():
-    thinking.reset_for_tests()
-    target, sent = _fake_target()
-
-    async def broken_upgrade() -> str | None:
-        raise RuntimeError("gemini is down")
-
-    await stream_reply(
-        target,
-        _stream_from(["still works"]),
-        placeholder_upgrade=broken_upgrade(),
-    )
-
-    edits = [c.args[0] for c in sent.edit_text.await_args_list]
-    assert edits[-1] == "still works"
+    assert await tg.stream_reply(target, chunks()) is sent
+    target.get_bot.return_value.send_chat_action.assert_awaited()
+    target.reply_text.assert_awaited_once()
+    assert target.reply_text.await_args.args[0].startswith("<i>")
+    assert [c.args[0] for c in sent.edit_text.await_args_list] == ["начало", "начало и конец"]
 
 
-async def test_stream_init_failure_replaces_placeholder_and_stops_upgrade():
-    target, sent = _fake_target()
-    upgrade_started = asyncio.Event()
-    upgrade_stopped = asyncio.Event()
+async def test_final_edit_waits_for_inflight_status_and_does_not_repeat_it(target):
+    sent = target.reply_text.return_value
+    started, release = asyncio.Event(), asyncio.Event()
 
-    async def pending_upgrade():
-        upgrade_started.set()
-        try:
-            await asyncio.Future()
-        finally:
-            upgrade_stopped.set()
+    async def edit(text, **kwargs):
+        if text != "готово":
+            started.set()
+            await release.wait()
 
-    async def broken_stream():
-        await upgrade_started.wait()
-        raise RuntimeError("stream init failed")
+    sent.edit_text.side_effect = edit
+    async with asyncio.timeout(1), tg.reply_progress(target) as reply:
+        reply.status = "Смотрю задачи…"
+        while not target.reply_text.await_count:
+            await asyncio.sleep(.002)
+        await asyncio.sleep(.025)
+        sent.edit_text.assert_not_awaited()
+        reply.status = "Сверяю расчёты…"
+        await started.wait()
+        finish = asyncio.create_task(reply.finish("готово"))
+        await asyncio.sleep(.005)
+        assert not finish.done()
+        release.set()
+        await finish
+    assert [c.args[0] for c in sent.edit_text.await_args_list] == ["<i>Сверяю расчёты…</i>", "готово"]
 
-    with pytest.raises(RuntimeError, match="stream init failed"):
-        await asyncio.wait_for(
-            stream_reply(target, broken_stream(), placeholder_upgrade=pending_upgrade()),
-            timeout=2,
-        )
 
-    assert upgrade_stopped.is_set()
-    sent.edit_text.assert_awaited_once_with("⚠️ Что-то пошло не так, попробуй ещё раз")
+async def test_stream_error_keeps_partial_answer(target):
+    async def chunks():
+        yield "часть"
+        raise RuntimeError("offline")
+
+    with pytest.raises(RuntimeError):
+        await tg.stream_reply(target, chunks())
+    assert target.reply_text.await_args.args[0] == "часть"
+
+
+async def test_deleted_status_replaced_by_final_answer(target):
+    async with tg.reply_progress(target) as reply:
+        reply.status = "Считаю…"
+        await asyncio.sleep(.05)
+        target.reply_text.return_value.edit_text.side_effect = BadRequest("message to edit not found")
+        await reply.finish("ответ")
+    assert target.reply_text.await_count == 2 and target.reply_text.await_args.args[0] == "ответ"
+
+
+async def test_cancelled_request_cleans_up_status(target):
+    with pytest.raises(asyncio.CancelledError):
+        async with tg.reply_progress(target):
+            await asyncio.sleep(.05)
+            raise asyncio.CancelledError()
+    target.reply_text.return_value.delete.assert_awaited_once()
+
+
+async def test_rate_limit_on_status_carries_over_to_final_send(target, monkeypatch):
+    limited = asyncio.Event()
+    sent = target.reply_text.return_value
+    now = 100
+    monkeypatch.setattr(tg, "monotonic", lambda: now)
+
+    async def send(text, **kwargs):
+        if not limited.is_set():
+            limited.set()
+            raise RetryAfter(2)
+        return sent
+
+    target.reply_text.side_effect = send
+    async with tg.reply_progress(target) as reply:
+        await asyncio.wait_for(limited.wait(), timeout=1)
+        now += 1
+        await reply.stop()
+        wait = AsyncMock()
+        monkeypatch.setattr(tg.asyncio, "sleep", wait)
+        assert await reply.finish("готово") is sent
+        wait.assert_awaited_once_with(1)
+    assert target.reply_text.await_args.args[0] == "готово"
+
+
+async def test_final_edit_retries_and_falls_back_to_plain_text(target):
+    async with tg.reply_progress(target) as reply:
+        sent = target.reply_text.return_value
+        sent.edit_text.side_effect = [RetryAfter(0), BadRequest("can't parse entities"), None]
+        async with asyncio.timeout(1):
+            while not target.reply_text.await_count:
+                await asyncio.sleep(.002)
+        assert await reply.finish("готово", markdown=True) is sent
+        assert sent.edit_text.await_count == 3
+        assert sent.edit_text.await_args.kwargs["parse_mode"] is None
+        target.reply_text.assert_awaited_once()

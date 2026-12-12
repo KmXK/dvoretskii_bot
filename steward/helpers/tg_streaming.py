@@ -1,16 +1,4 @@
-"""Stream an async iterable of text chunks into a single Telegram message.
-
-Usage:
-    bot_message = await stream_reply(
-        target=user_message,          # telegram.Message to reply to
-        chunks=openrouter_stream(...) # async iterator yielding str pieces
-    )
-
-The helper sends a placeholder reply, then edits it as chunks arrive, with
-throttling so we never exceed Telegram's edit rate limits (~1 edit/sec per
-message). At the end it sends one final edit with the complete text and the
-preferred parse_mode (markdown when it's valid, otherwise plain text).
-"""
+"""Telegram typing, delayed progress and streamed replies in a single message."""
 
 from __future__ import annotations
 
@@ -18,9 +6,9 @@ import asyncio
 import html
 import inspect
 import logging
-import time
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Awaitable, Callable, TypeVar
+from time import monotonic
+from typing import Any, Awaitable, Callable, TypeVar
 
 from telegram import Message
 from telegram.constants import ChatAction, ParseMode
@@ -37,6 +25,11 @@ _DEFAULT_MIN_INTERVAL = 1.5  # seconds between edits during streaming
 _TYPING_REFRESH = 4.0  # seconds between chat-action pings (TG expires after ~5s)
 _TG_TEXT_LIMIT = 4096
 _PLACEHOLDER_SUFFIX = "…"
+
+
+def _retry_seconds(error: RetryAfter) -> float:
+    delay = error.retry_after
+    return delay.total_seconds() if hasattr(delay, "total_seconds") else float(delay)
 
 
 def _strip_trailing_dots(text: str) -> str:
@@ -70,7 +63,7 @@ async def _typing_progress(bot_message: Message, stop: asyncio.Event) -> None:
             )
         except RetryAfter as e:
             try:
-                await asyncio.wait_for(stop.wait(), timeout=float(e.retry_after))
+                await asyncio.wait_for(stop.wait(), timeout=_retry_seconds(e))
                 return
             except asyncio.TimeoutError:
                 continue
@@ -95,148 +88,150 @@ async def typing_status(message: Message):
         await asyncio.gather(task, return_exceptions=True)
 
 
-async def _upgrade_placeholder(
-    bot_message: Message,
-    upgrade: Awaitable[str | None],
-    stop: asyncio.Event,
-) -> None:
-    """Wait for a contextual placeholder; on arrival, edit the message once."""
-    try:
-        new_phrase = await upgrade
-    except Exception as e:
-        logger.debug("placeholder upgrade task raised: %s", e)
-        return
-    if not new_phrase or stop.is_set():
-        return
-    new_base = _strip_trailing_dots(new_phrase) or new_phrase
-    try:
-        await bot_message.edit_text(
-            f"<i>{html.escape(new_base + _PLACEHOLDER_SUFFIX)}</i>",
-            parse_mode=ParseMode.HTML,
-        )
-    except RetryAfter:
-        pass
-    except BadRequest as e:
-        if "not modified" not in str(e).lower():
-            logger.debug("placeholder upgrade BadRequest: %s", e)
+_STATUS_DELAY = 1.5
+_FIRST_TEXT_DELAY = 0.3
 
 
-async def stream_reply(
-    target: Message,
-    chunks: AsyncIterator[str] | Awaitable[AsyncIterator[str]],
-    *,
-    placeholder: str | None = None,
-    placeholder_upgrade: Awaitable[str | None] | None = None,
-    min_edit_interval: float = _DEFAULT_MIN_INTERVAL,
-) -> Message:
-    """Send a reply to `target` and progressively fill it with streamed text.
+class ReplyProgress:
+    """One writer for waiting, partial output and the final Telegram message."""
 
-    `chunks` can be either an AsyncIterator (ready to iterate) or an Awaitable
-    that resolves to one — in the latter case the placeholder is sent FIRST
-    and the resolution happens after, so the user gets immediate feedback even
-    when stream initialization is slow.
+    def __init__(self, target):
+        self.target = target
+        self.message = None
+        self.status = None
+        self.partial = ""
+        self.finished = False
+        self.publish_error: Callable[[], str | None] = lambda: None
+        self._retry_at = 0.0
+        self._stop = asyncio.Event()
+        self._first_text = asyncio.Event()
+        self._worker = asyncio.create_task(self._updates())
 
-    If `placeholder_upgrade` is given, the random starter is shown immediately
-    and replaced in-place once the awaitable resolves to a non-empty string
-    (the animation keeps cycling dots with the new base).
+    def preview(self, text):
+        self.partial = text[:_TG_TEXT_LIMIT]
+        self._first_text.set()
 
-    Returns the sent Message (with its final text applied).
-    """
-    bot_message = await send_thinking_placeholder(target, placeholder)
+    async def _updates(self):
+        # A short answer can finish before we make even one Telegram request.
+        try:
+            await asyncio.wait_for(self._first_text.wait(), timeout=_STATUS_DELAY)
+        except TimeoutError:
+            pass
+        else:
+            try:
+                await asyncio.wait_for(self._stop.wait(), timeout=_FIRST_TEXT_DELAY)
+                return
+            except TimeoutError:
+                pass
+        previous = None
+        generic = random_phrase()
+        while not self._stop.is_set():
+            phrase = _strip_trailing_dots(self.status or generic)
+            text = self.partial or f"<i>{html.escape(phrase)}…</i>"
+            mode = None if self.partial else ParseMode.HTML
+            delay = _DEFAULT_MIN_INTERVAL
+            if (text, mode) != previous:
+                try:
+                    if self.message is None:
+                        self.message = await self.target.reply_text(text, parse_mode=mode)
+                    else:
+                        await self.message.edit_text(text, parse_mode=mode)
+                    previous = (text, mode)
+                except RetryAfter as exc:
+                    retry = _retry_seconds(exc)
+                    self._retry_at = monotonic() + retry
+                    delay = max(delay, retry)
+                except Exception:
+                    logger.debug("Could not update waiting message", exc_info=True)
+                    return
+            try:
+                await asyncio.wait_for(self._stop.wait(), timeout=delay)
+            except TimeoutError:
+                pass
 
-    stop_animation = asyncio.Event()
-    animation_task = asyncio.create_task(
-        _typing_progress(bot_message, stop_animation)
-    )
+    async def stop(self):
+        # Let any in-flight edit finish before the final edit. Never cancel a send mid-flight.
+        self._stop.set()
+        self._first_text.set()
+        await asyncio.shield(self._worker)
 
-    upgrade_task: asyncio.Task | None = None
-    if placeholder_upgrade is not None:
-        upgrade_task = asyncio.create_task(
-            _upgrade_placeholder(bot_message, placeholder_upgrade, stop_animation)
-        )
+    async def discard(self):
+        await self.stop()
+        if self.message is not None and not self.finished:
+            try:
+                await self.message.delete()
+            except Exception:
+                logger.debug("Could not remove waiting message", exc_info=True)
+        self.finished = True
 
-    buffer: list[str] = []
-    last_edit_at = 0.0
-    last_text = ""
-    got_anything = False
+    async def finish(self, text, *, markdown=False, keyboard=None):
+        await self.stop()
+        text = text[:_TG_TEXT_LIMIT]
+        markup = keyboard.to_markup() if keyboard else None
 
-    async def _stop_animation():
-        if not stop_animation.is_set():
-            stop_animation.set()
-            await asyncio.gather(animation_task, return_exceptions=True)
-            if upgrade_task is not None:
-                upgrade_task.cancel()
-                await asyncio.gather(upgrade_task, return_exceptions=True)
+        async def write(body, mode):
+            if self.message is None:
+                self.message = await self.target.reply_text(body, parse_mode=mode, reply_markup=markup)
+            else:
+                await self.message.edit_text(body, parse_mode=mode, reply_markup=markup)
 
+        for attempt in range(3):
+            remaining = self._retry_at - monotonic()
+            if remaining > 0:
+                await asyncio.sleep(remaining)
+            # Access may change while a status edit or Telegram retry is pending.
+            if error := self.publish_error():
+                text, markdown, markup = error, False, None
+            try:
+                await write(md_to_html(text) if markdown else text, ParseMode.HTML if markdown else None)
+                break
+            except RetryAfter as exc:
+                if attempt == 2:
+                    raise
+                self._retry_at = monotonic() + _retry_seconds(exc)
+            except BadRequest as exc:
+                if "not modified" in str(exc).lower():
+                    break
+                if attempt == 2:
+                    raise
+                if markdown:
+                    markdown = False
+                elif self.message is not None:
+                    self.message = None  # The placeholder may have been deleted.
+                else:
+                    raise
+        self.finished = True
+        return self.message
+
+
+@asynccontextmanager
+async def reply_progress(target):
+    async with typing_status(target):
+        progress = ReplyProgress(target)
+        try:
+            yield progress
+        finally:
+            if not progress.finished:
+                await progress.discard()
+
+
+async def stream_reply(target, chunks, *, progress=None) -> Message:
+    """Stream standalone or continue the agent's existing waiting message."""
+    if progress is None:
+        async with reply_progress(target) as reply:
+            return await stream_reply(target, chunks, progress=reply)
+    text = ""
     try:
         if inspect.isawaitable(chunks):
             chunks = await chunks
         async for chunk in chunks:
-            if not chunk:
-                continue
-            if not got_anything:
-                await _stop_animation()
-            buffer.append(chunk)
-            got_anything = True
-            text = "".join(buffer)
-            if len(text) > _TG_TEXT_LIMIT:
-                text = text[:_TG_TEXT_LIMIT]
-            now = time.monotonic()
-            if now - last_edit_at < min_edit_interval:
-                continue
-            if text == last_text:
-                continue
-            try:
-                await bot_message.edit_text(text)
-                last_edit_at = now
-                last_text = text
-            except RetryAfter as e:
-                await asyncio.sleep(float(e.retry_after))
-            except BadRequest as e:
-                if "not modified" not in str(e).lower():
-                    logger.warning("stream edit BadRequest: %s", e)
-    except Exception as stream_err:
-        logger.warning("stream_reply: stream raised: %s", stream_err)
-        if not got_anything:
-            await _stop_animation()
-            try:
-                await bot_message.edit_text("⚠️ Что-то пошло не так, попробуй ещё раз")
-            except Exception:
-                pass
+            if chunk:
+                text += chunk
+                progress.preview(text)
+    except Exception:
+        await progress.finish(text or "⚠️ Что-то пошло не так, попробуй ещё раз")
         raise
-    finally:
-        await _stop_animation()
-
-    final_text = "".join(buffer) if got_anything else ""
-    if not final_text:
-        try:
-            await bot_message.edit_text("(пусто)")
-        except BadRequest:
-            pass
-        return bot_message
-
-    if len(final_text) > _TG_TEXT_LIMIT:
-        final_text = final_text[:_TG_TEXT_LIMIT]
-
-    html_text = md_to_html(final_text)
-    try:
-        await bot_message.edit_text(html_text, parse_mode=ParseMode.HTML)
-    except RetryAfter as e:
-        await asyncio.sleep(float(e.retry_after))
-        try:
-            await bot_message.edit_text(html_text, parse_mode=ParseMode.HTML)
-        except BadRequest as e2:
-            logger.warning("stream final edit retry failed: %s", e2)
-    except BadRequest as e:
-        if "not modified" in str(e).lower():
-            return bot_message
-        logger.warning("stream HTML edit failed (%s); falling back to plain", e)
-        try:
-            await bot_message.edit_text(final_text)
-        except BadRequest as e2:
-            if "not modified" not in str(e2).lower():
-                logger.warning("stream plain edit also failed: %s", e2)
-    return bot_message
+    return await progress.finish(text or "(пусто)", markdown=True)
 
 
 async def edit_with_animated_status(
@@ -268,7 +263,7 @@ async def edit_with_animated_status(
     try:
         await bot_message.edit_text(text, reply_markup=markup, parse_mode=parse_mode)
     except RetryAfter as e:
-        await asyncio.sleep(float(e.retry_after))
+        await asyncio.sleep(_retry_seconds(e))
         try:
             await bot_message.edit_text(text, reply_markup=markup, parse_mode=parse_mode)
         except BadRequest as e2:
