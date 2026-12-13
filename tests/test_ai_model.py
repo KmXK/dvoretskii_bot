@@ -563,3 +563,43 @@ async def test_dm_tiktok_week_uses_only_requester_and_sends_aggregate_to_gpt(mon
     assert "user_id" not in str(result) and "chat_id" not in str(result)
     assert all(t["name"] != "search" for t in final["tools"])
     assert "17" in get_reply_text(ctx.message.reply_text)
+
+
+async def test_gpt_followup_renders_real_activity_as_one_photo_without_more_model_calls(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from steward.metrics.base import MetricSample, MetricSeries
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setattr("steward.features._special.ai_router.check_limit", lambda *a, **kw: None)
+    now = datetime(2026, 12, 13, 3, 46, tzinfo=timezone(timedelta(hours=3)))
+    monkeypatch.setattr("steward.features.stats.activity._now_msk", lambda: now)
+    ctx = agent_context("а можешь графиком показать?")
+    previous = make_text_context("У тебя 9 скачиваний TikTok за неделю", chat_id=DEFAULT_USER_ID).message
+    previous.id = 39
+    previous.from_user.id = ctx.bot.id
+    ctx.message.reply_to_message = previous
+    ctx.message.reply_photo.return_value.id = 43
+    ctx.metrics.query = AsyncMock(side_effect=[[MetricSample({}, v)] for v in (1, 1, 9)])
+    ctx.metrics.query_range = AsyncMock(return_value=[MetricSeries({}, [])])
+    handlers = application_handlers(None)
+    for h in handlers:
+        h.repository = ctx.repository
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        return streamed(function_call("activity", {
+            "scope": "me", "metric": "downloads", "source": "tiktok", "period": "7d",
+            "group_by": "day", "by_member": False, "chart": "auto",
+        }))
+
+    mock_responses(monkeypatch, respond)
+    assert await handlers[-2].route(ctx)
+    assert len(requests) == 1 and "TikTok" in str(requests[0]["input"])
+    spec = next(t for t in requests[0]["tools"] if t["name"] == "activity")
+    assert "auto" in spec["parameters"]["properties"]["chart"]["enum"]
+    ctx.message.reply_text.assert_not_awaited()
+    ctx.message.reply_photo.assert_awaited_once()
+    photo = ctx.message.reply_photo.await_args.kwargs
+    assert photo["photo"].startswith(b"\x89PNG") and "TikTok" in photo["caption"]
+    assert ctx.repository.db.ai_messages[f"{DEFAULT_USER_ID}_43"].explicit_dialogue

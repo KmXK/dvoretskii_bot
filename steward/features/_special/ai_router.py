@@ -20,6 +20,7 @@ from steward.helpers.ai import Model, get_prompt, make_text_query, uses_openai_f
 from steward.helpers.ai_address import BUTLER_ADDRESS, is_direct_request
 from steward.helpers.ai_context import prepare_dialogue, remember_ai_reply
 from steward.helpers.ai_mentions import send_mention_response
+from steward.helpers.analytics_chart import ChartReport
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.openai_provider import FunctionSession, function_schema
 from steward.helpers.tg_streaming import reply_progress
@@ -152,7 +153,9 @@ class AiRouterHandler(Feature):
         if decision == "chat":
             await ask_streaming(ctx, question, progress=progress)
             return
-        if decision == "search":
+        if isinstance(decision, ChartReport):
+            sent = await progress.finish_photo(decision)
+        elif decision == "search":
             sent = await search_web(ctx, question, progress)
         elif candidates:
             # Telegram only notifies a mentioned person on a new message.
@@ -228,6 +231,9 @@ class AiRouterHandler(Feature):
                     data = await tool.func(feature, ctx, **args)
                 finally:
                     progress.status = "Готовлю ответ…"
+                if isinstance(data, ChartReport):
+                    # Only the trusted renderer can produce a final chart. Never send its bytes to the model.
+                    return data
                 observation = json.dumps(data, ensure_ascii=False, allow_nan=False)
                 if len(observation) > 6000:
                     observation = observation[:6000] + "… (результат сокращён)"

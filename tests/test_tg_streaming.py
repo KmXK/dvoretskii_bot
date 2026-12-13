@@ -137,3 +137,38 @@ async def test_final_edit_retries_and_falls_back_to_plain_text(target):
         assert sent.edit_text.await_count == 3
         assert sent.edit_text.await_args.kwargs["parse_mode"] is None
         target.reply_text.assert_awaited_once()
+
+
+@pytest.mark.parametrize("mode", ["edit", "revoked", "rejected"])
+async def test_photo_reuses_status_and_rechecks_before_retry(target, mode):
+    from steward.helpers.analytics_chart import ChartReport
+
+    report = ChartReport("Итоги", b"png", "Запасной ответ")
+    sent = target.reply_text.return_value
+    sent.edit_media = AsyncMock()
+    target.reply_photo = AsyncMock()
+    async with tg.reply_progress(target) as reply:
+        async with asyncio.timeout(1):
+            while not target.reply_text.await_count:
+                await asyncio.sleep(.002)
+        if mode == "revoked":
+            def revoke(**kwargs):
+                reply.publish_error = lambda: "Доступ изменился"
+                raise RetryAfter(0)
+            sent.edit_media.side_effect = revoke
+        if mode == "rejected":
+            sent.edit_media.side_effect = BadRequest("can't edit")
+            target.reply_photo.side_effect = BadRequest("can't send")
+        result = await reply.finish_photo(report)
+    sent.edit_media.assert_awaited_once()
+    assert sent.edit_media.await_args.kwargs["media"].caption == "Итоги"
+    if mode == "edit":
+        assert result is sent
+        sent.edit_text.assert_not_awaited()
+        target.reply_photo.assert_not_awaited()
+    elif mode == "revoked":
+        target.reply_photo.assert_not_awaited()
+        assert sent.edit_text.await_args.args[0] == "Доступ изменился"
+    else:
+        sent.delete.assert_awaited_once()
+        assert target.reply_text.await_args.args[0] == "Запасной ответ"

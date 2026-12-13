@@ -179,7 +179,7 @@ def test_branded_png_types(kind):
     )
     image = Image.open(BytesIO(render_chart(data, {"type": kind, "x": "x", "y": "y", "unit": "Раунды"})))
     assert image.format == "PNG" and image.width > 1000
-    assert image.getpixel((0, 0))[:3] == (12, 13, 17)
+    assert image.getpixel((0, 0))[:3] == (248, 246, 239)
 
 
 def test_scatter_allows_repeated_x_but_pie_rejects_negative_values():

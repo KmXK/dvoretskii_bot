@@ -10,9 +10,9 @@ from contextlib import asynccontextmanager
 from time import monotonic
 from typing import Any, Awaitable, Callable, TypeVar
 
-from telegram import Message
+from telegram import InputMediaPhoto, Message
 from telegram.constants import ChatAction, ParseMode
-from telegram.error import BadRequest, RetryAfter
+from telegram.error import BadRequest, RetryAfter, TelegramError
 
 from steward.framework.text import markdown as md_to_html
 from steward.helpers.thinking import random_phrase
@@ -155,14 +155,49 @@ class ReplyProgress:
         self._first_text.set()
         await asyncio.shield(self._worker)
 
-    async def discard(self):
-        await self.stop()
+    async def _remove_status(self):
         if self.message is not None and not self.finished:
             try:
                 await self.message.delete()
             except Exception:
                 logger.debug("Could not remove waiting message", exc_info=True)
+            self.message = None
+
+    async def discard(self):
+        await self.stop()
+        await self._remove_status()
         self.finished = True
+
+    async def _wait_retry(self):
+        remaining = self._retry_at - monotonic()
+        if remaining > 0:
+            await asyncio.sleep(remaining)
+
+    async def finish_photo(self, report):
+        """Keep the original reply and topic when turning a waiting message into a chart."""
+        await self.stop()
+        if report.png:
+            for _ in range(3):
+                await self._wait_retry()
+                if error := self.publish_error():
+                    return await self.finish(error)
+                try:
+                    if self.message is None:
+                        self.message = await self.target.reply_photo(photo=report.png, caption=report.text)
+                    else:
+                        await self.message.edit_media(media=InputMediaPhoto(report.png, caption=report.text))
+                    self.finished = True
+                    return self.message
+                except RetryAfter as exc:
+                    self._retry_at = monotonic() + _retry_seconds(exc)
+                except BadRequest:
+                    if self.message is None:
+                        break
+                    await self._remove_status()
+                except TelegramError:
+                    logger.debug("Could not send chart", exc_info=True)
+                    break
+        return await self.finish(report.fallback or report.text)
 
     async def finish(self, text, *, markdown=False, keyboard=None):
         await self.stop()
@@ -176,9 +211,7 @@ class ReplyProgress:
                 await self.message.edit_text(body, parse_mode=mode, reply_markup=markup)
 
         for attempt in range(3):
-            remaining = self._retry_at - monotonic()
-            if remaining > 0:
-                await asyncio.sleep(remaining)
+            await self._wait_retry()
             # Access may change while a status edit or Telegram retry is pending.
             if error := self.publish_error():
                 text, markdown, markup = error, False, None

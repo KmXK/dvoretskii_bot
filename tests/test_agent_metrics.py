@@ -134,3 +134,53 @@ async def test_daily_minsk_series_preserves_gaps_and_clips_edges(viewer):
     viewer.metrics.query_range.return_value = [MetricSeries({"user_id": "77"}, [])]
     with pytest.raises(ValueError, match="недоступен"):
         await StatsFeature().activity(viewer, "bot", "7d", metric="downloads", group_by="day")
+
+
+@pytest.mark.parametrize("kind", ["auto", "line", "area", "table"])
+async def test_chart_of_week_keeps_zero_gap_and_clipped_dates(viewer, kind):
+    midnight = NOW.replace(hour=0, minute=0, second=0, tzinfo=timezone.utc)
+    points = [((midnight - timedelta(days=5 - i)).timestamp(), v)
+              for i, v in enumerate([2, 1, 2, 0, None, 2]) if v is not None]
+    viewer.metrics.query_range.return_value = [MetricSeries({}, points)]
+    viewer.metrics.query.side_effect = [[MetricSample({}, n)] for n in [1, 1, 9]]
+    report = await StatsFeature().activity(viewer, period="7d", metric="downloads", source="tiktok", chart=kind)
+    assert report.png.startswith(b"\x89PNG")
+    assert "TikTok" in report.text and "6–13 декабря 2026" in report.text and "9" in report.text
+    assert "2026-12-10   0" in report.fallback and "2026-12-11   —" in report.fallback
+    assert "2026-12-06   1" in report.fallback and "2026-12-13   1" in report.fallback
+    for call in viewer.metrics.query.await_args_list + viewer.metrics.query_range.await_args_list:
+        assert 'user_id="42"' in call.args[0] and "tiktok" in call.args[0] and "chat_id" not in call.args[0]
+
+
+async def test_chart_projection_hides_members_of_other_chats_and_raw_labels(viewer):
+    viewer.metrics.query.return_value = [MetricSample({"user_id": str(i)}, i) for i in [42, 55, 77]]
+    result = await StatsFeature().activity(viewer, "chat", "7d", True, metric="downloads", chart="ranking")
+    assert result.png and "1. @\u2060both" in result.fallback and "2. @\u2060here" in result.fallback
+    assert "hidden" not in result.fallback and "77" not in result.fallback
+    with pytest.raises(ValueError):
+        await StatsFeature().activity(viewer, "bot", "7d", True, metric="downloads", chart="ranking")
+    viewer.metrics.query.return_value = [MetricSample({"download_type": x}, 3) for x in ["tiktok", "secret"]]
+    result = await StatsFeature().activity(viewer, "bot", "7d", metric="downloads", chart="donut")
+    assert result.png and "TikTok" in result.fallback and "secret" not in result.fallback
+
+
+async def test_summary_card_and_missing_series(viewer):
+    assert (await StatsFeature().activity(viewer, "bot", chart="auto")).png
+    assert (await StatsFeature().activity(viewer, metric="curses", chart="card")).png
+    viewer.metrics.query.return_value = []
+    result = await StatsFeature().activity(viewer, period="7d", source="tiktok", chart="auto")
+    assert not result.png and "нет наблюдений" in result.text
+    spec = StatsFeature._tools[0]
+    for params in ({"chart": "html"}, {"chart": "auto", "rows": [1]}, {"chart": "line", "user_id": 88}):
+        with pytest.raises(ValueError):
+            spec.arguments(params)
+
+
+@pytest.mark.parametrize("kind", ["bar", "auto"])
+async def test_long_series_spanning_month_boundary(viewer, kind):
+    midnight = NOW.replace(hour=0, minute=0, second=0, tzinfo=timezone.utc)
+    points = [((midnight - timedelta(days=i)).timestamp(), i % 8) for i in range(24) if i not in (4, 5)]
+    viewer.metrics.query_range.return_value = [MetricSeries({}, points)]
+    report = await StatsFeature().activity(viewer, period="25d", metric="messages", chart=kind)
+    assert report.png.startswith(b"\x89PNG") and "18 ноября — 13 декабря 2026" in report.text
+    assert "2026-12-07   —" in report.fallback and "2026-12-12   0" in report.fallback

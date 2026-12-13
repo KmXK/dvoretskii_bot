@@ -133,7 +133,7 @@ async def _days(metrics, selector, start, end):
     return days
 
 
-async def activity(ctx, scope, period, by_member, metric, source, group_by):
+async def activity(ctx, scope, period, by_member, metric, source, group_by, *, chart=False):
     if by_member and (scope != "chat" or group_by != "none"):
         raise ValueError("Разбивка по людям доступна отдельно и только в текущей группе")
     if metric == "summary" and (source != "all" or group_by == "source"):
@@ -145,7 +145,7 @@ async def activity(ctx, scope, period, by_member, metric, source, group_by):
         raise ValueError("В выбранном периоде пока нет наблюдений")
     span = _span(start, end)
     data = {"scope": scope, "period": period}
-    if metric != "summary":
+    if chart or metric != "summary":
         data.update(metric=metric, start=start.isoformat(), end=end.isoformat())
     members = defaultdict(dict)
     for key in _SUMMARY if metric == "summary" else (metric,):
@@ -159,6 +159,9 @@ async def activity(ctx, scope, period, by_member, metric, source, group_by):
                 members[uid][key] = _display_value(value)
         elif group_by == "day":
             data["days"] = await _days(ctx.metrics, selector, start, end)
+            if chart:
+                # The period total is independent of rounding and gaps in daily observations.
+                data[key] = await _read(ctx.metrics, f"sum({expr})")
         elif group_by != "none":
             if group_by not in _DIMENSIONS or name not in _DIMENSIONS[group_by][1]:
                 raise ValueError("Для показателя нет такой разбивки")

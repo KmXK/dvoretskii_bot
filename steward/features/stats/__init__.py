@@ -1,8 +1,10 @@
+import asyncio
 from typing import Literal
 
 from telegram.error import BadRequest
 
 from steward.features.stats.activity import Metric, Source, activity as read_activity
+from steward.features.stats.chart import Chart, activity_chart
 from steward.features.stats.service import (
     PERIOD_LABELS,
     SCOPE_LABELS,
@@ -43,6 +45,7 @@ class StatsFeature(Feature):
         self, ctx: FeatureContext, scope: Literal["me", "chat", "bot"] = "me",
         period: str = "day", by_member: bool = False, metric: Metric = "summary", source: Source = "all",
         group_by: Literal["none", "day", "source", "action", "result", "game", "combination", "handler"] = "none",
+        chart: Chart = "none",
     ):
         """Статистика. me — только автор по всем чатам, chat — эта группа, bot — анонимные итоги.
         summary — сообщения, реакции, мат, скачивания, для chat/bot также активные и известные люди.
@@ -53,9 +56,21 @@ class StatsFeature(Feature):
         alltime, Nd (последние 1–540 суток), previous_Nd (столько же суток перед ними)
         или YYYY-MM-DD..YYYY-MM-DD включительно, Минск. by_member — только текущая группа.
         group_by для одной метрики, day до 90 суток. Для сравнения платформ group_by=source. null — нет наблюдений.
+        chart=auto сразу отправляет график по этим данным и завершает ответ. Для динамики
+        выбери group_by=day, для рейтинга — by_member и одну метрику, для сводки — summary.
         """
+        if chart != "none" and not by_member and group_by == "none":
+            if chart in ("donut", "ranking") and metric in ("downloads", "bot_downloads_total") and source == "all":
+                group_by = "source"
+            elif chart in ("donut", "ranking"):
+                raise ValueError("Для долей или рейтинга нужна разбивка по категориям или участникам")
+            elif chart in ("auto", "bar", "line", "area", "table") and (metric != "summary" or source != "all"):
+                group_by = "day"
         try:
-            return await read_activity(ctx, scope, period, by_member, metric, source, group_by)
+            data = await read_activity(ctx, scope, period, by_member, metric, source, group_by, chart=chart != "none")
+            if chart == "none":
+                return data
+            return await asyncio.to_thread(activity_chart, data, group_by, chart)
         except MetricQueryError as exc:
             raise ValueError("Источник статистики недоступен") from exc
 
