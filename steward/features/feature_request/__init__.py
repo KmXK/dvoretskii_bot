@@ -2,6 +2,7 @@ import datetime
 import re
 from dataclasses import dataclass
 from enum import Enum
+from typing import Literal
 
 from telegram import ReactionTypeEmoji
 
@@ -18,6 +19,7 @@ from steward.framework import (
     on_reaction,
     paginated,
     subcommand,
+    tool,
 )
 from steward.framework import text as tg
 from steward.helpers.formats import format_lined_list
@@ -135,6 +137,17 @@ class FeatureRequestFeature(Feature):
     ]
 
     feature_requests = collection("feature_requests")
+
+    @tool
+    async def chat_ideas(self, ctx, status: Literal["open", "in_progress", "testing", "done", "denied", "all"] = "all",
+                         mine: bool = False):
+        """Предложения по улучшению бота из текущего чата, их статус и приоритет. mine — только свои."""
+        return [
+            {"id": f.id, "text": f.text, "status": f.status.name.lower(), "priority": f.priority,
+             "mine": f.author_id == ctx.user_id, "my_vote": ctx.user_id in f.votes}
+            for f in self.feature_requests.filter(chat_id=ctx.chat_id)
+            if (not mine or f.author_id == ctx.user_id) and (status == "all" or status == f.status.name.lower())
+        ]
 
     @subcommand("", description="Список открытых")
     async def list_default(self, ctx: FeatureContext):

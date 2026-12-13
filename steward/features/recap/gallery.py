@@ -5,8 +5,9 @@ from io import BytesIO
 
 from PIL import Image, ImageOps
 
-from steward.features.recap.activity import MSK, SOURCES
+from steward.features.recap.activity import MSK
 from steward.helpers.media import fetch_tg_file_bytes
+from steward.metrics.catalog import DOWNLOAD_SOURCES
 
 
 @dataclass
@@ -30,7 +31,7 @@ async def load_prints(bot, entries, stories):
         return []
 
     def source_of(item):
-        return SOURCES.get(item.source.removesuffix("_inline"), "Другие источники")
+        return DOWNLOAD_SOURCES.get(item.source.removesuffix("_inline"), "Другие источники")
 
     selected = entries[:6] if collection else []
     if source:

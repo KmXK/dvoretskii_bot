@@ -61,6 +61,24 @@ class HelpFeature(Feature):
         self._handlers = handlers
 
     @tool
+    async def chat_features(self, ctx):
+        """Какие функции и инструменты доступны автору в этом чате с учётом настроек и прав."""
+        from steward.features.registry import CAPABILITY_LABELS, feature_group_primary, feature_slug
+
+        result = {}
+        for feature in self._handlers:
+            if not feature.capability or feature_group_primary(type(feature)) != type(feature):
+                continue
+            if not feature.available_to(ctx):
+                continue
+            category = CAPABILITY_LABELS[feature.capability]
+            name = feature.description or feature_slug(type(feature))
+            result.setdefault(category, {})[name] = [
+                t.name for t in feature._tools if not feature.excluded_from_ai_router and t.allowed(ctx)
+            ]
+        return result
+
+    @tool
     async def command_help(self, ctx, command: str = ""):
         """Справка по команде или список доступных команд. Подскажи ручной вызов, если нужной операции нет."""
         if not command:

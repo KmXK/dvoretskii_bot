@@ -6,19 +6,13 @@ from math import isfinite
 from steward.data.models.feature_request import FeatureRequest, FeatureRequestStatus
 from steward.delayed_action.recap import MSK
 from steward.metrics.base import ContextMetrics
+from steward.metrics.catalog import DOWNLOAD_SOURCES
 
 ACTION_FORMS = {
     "chat": ("сообщение", "сообщения", "сообщений"),
     "reaction": ("реакция", "реакции", "реакций"),
     "callback": ("нажатие на кнопку", "нажатия на кнопки", "нажатий на кнопки"),
     "message_edited": ("правка", "правки", "правок"),
-}
-SOURCES = {
-    "reels": "Instagram", "instagram": "Instagram", "tiktok": "TikTok", "youtube": "YouTube",
-    "music": "Яндекс Музыка", "yandex_music": "Яндекс Музыка", "threads": "Threads",
-    "pinterest": "Pinterest", "instagram.com": "Instagram", "music.yandex": "Яндекс Музыка",
-    "pinterest.com": "Pinterest", "pin.it": "Pinterest", "threads.net": "Threads",
-    "threads.com": "Threads", "youtube.com": "YouTube", "youtu.be": "YouTube",
 }
 
 
@@ -59,7 +53,7 @@ class Activity:
             self.actions[kind] += count
             self.days[day] += count
         elif source := labels.get("download_type"):
-            self.downloads[SOURCES.get(source.removesuffix("_inline"), "Другие источники")] += count
+            self.downloads[DOWNLOAD_SOURCES.get(source.removesuffix("_inline"), "Другие источники")] += count
             self.download_days[day] += count
 
 

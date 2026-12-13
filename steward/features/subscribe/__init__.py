@@ -2,6 +2,7 @@ import logging
 from datetime import datetime, timedelta
 from time import monotonic
 from zoneinfo import ZoneInfo
+from typing import Literal
 
 from telegram import ForceReply
 
@@ -24,6 +25,7 @@ from steward.framework import (
     paginated,
     step,
     subcommand,
+    tool,
     wizard,
 )
 from steward.helpers.formats import format_lined_list
@@ -52,6 +54,17 @@ class SubscribeFeature(Feature):
     def __init__(self):
         super().__init__()
         self._awaiting_link: dict[tuple[int, int], float] = {}
+
+    @tool
+    async def chat_subscriptions(self, ctx, source: Literal["all", "telegram", "tiktok"] = "all"):
+        """Публичные имена источников и расписания подписок текущего чата по Минску."""
+        return [
+            {"source": s.source, "username": s.channel_username or None,
+             "schedule": f"каждые {POLL_MINUTES} минут" if s.source == "tiktok"
+             else [t.strftime("%H:%M") for t in s.times]}
+            for s in self.channel_subscriptions.filter(chat_id=ctx.chat_id)
+            if source == "all" or s.source == source
+        ]
 
     @subcommand("", description="Показать подписки и прислать ссылку на TikTok")
     async def list_subscriptions(self, ctx: FeatureContext):

@@ -1,5 +1,6 @@
 import datetime
 import time
+from typing import Literal
 
 from telegram import MessageEntity
 
@@ -15,6 +16,7 @@ from steward.framework import (
     collection,
     paginated,
     subcommand,
+    tool,
 )
 from steward.framework import text as tg
 
@@ -42,6 +44,16 @@ class IncidentFeature(Feature):
 
     incidents = collection("incidents")
     users = collection("users")
+
+    @tool
+    async def chat_incidents(self, ctx, status: Literal["open", "resolved", "all"] = "open", mine: bool = False):
+        """Инциденты этой беседы. mine оставляет только сообщения автора вопроса."""
+        return [
+            {"id": i.id, "text": i.text, "status": i.status, "mine": i.author_id == ctx.user_id,
+             "created": _format_when(i.created_at), "closed": _format_when(i.closed_at) if i.closed_at else None}
+            for i in self.incidents.filter(chat_id=ctx.chat_id)
+            if (not mine or i.author_id == ctx.user_id) and (status == "all" or i.status == status)
+        ]
 
     @subcommand("", description="Список открытых инцидентов чата")
     async def list_open(self, ctx: FeatureContext):

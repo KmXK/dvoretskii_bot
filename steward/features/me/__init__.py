@@ -13,6 +13,7 @@ from steward.framework import (
     on_callback,
     paginated,
     subcommand,
+    tool,
 )
 from steward.helpers.emoji import (
     format_lined_list_html,
@@ -31,6 +32,14 @@ class MeFeature(Feature):
 
     rewards = collection("rewards")
     users = collection("users")
+
+    @tool
+    async def my_profile(self, ctx):
+        """Текущий баланс обезьянок и награды только автора запроса."""
+        user = self.users.find_by(id=ctx.user_id)
+        if not user:
+            return None
+        return {"monkeys": user.monkeys, "rewards": [r.name for r in self.rewards if r.id in user.reward_ids]}
 
     @subcommand("", description="Показать профиль")
     async def show(self, ctx: FeatureContext):

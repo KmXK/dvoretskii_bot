@@ -16,6 +16,7 @@ from steward.framework import (
     collection,
     on_callback,
     subcommand,
+    tool,
 )
 from steward.helpers.ai import OpenRouterModel, make_text_query
 from steward.helpers.tg_streaming import edit_with_animated_status
@@ -102,13 +103,20 @@ class BirthdayFeature(Feature):
         super().__init__()
         self._pending: dict[str, dict] = {}
 
+    @tool
+    async def chat_birthdays(self, ctx, month: int = 0):
+        """Календарь дней рождения текущего чата. month от 1 до 12 или 0 для всего года."""
+        if not 0 <= month <= 12:
+            raise ValueError("Укажи месяц от 1 до 12 или 0")
+        return [{"name": b.name, "date": _format_date(b.day, b.month, b.year)}
+                for b in self._calendar(ctx.chat_id) if not month or b.month == month]
+
+    def _calendar(self, chat_id):
+        return sorted(self.birthdays.filter(chat_id=chat_id), key=lambda b: (b.month, b.day))
+
     @subcommand("", description="Список именинников")
     async def view(self, ctx: FeatureContext):
-        chat_id = ctx.chat_id
-        items = sorted(
-            (b for b in self.birthdays if b.chat_id == chat_id),
-            key=lambda b: (b.month, b.day),
-        )
+        items = self._calendar(ctx.chat_id)
         if not items:
             await ctx.reply("Список именинников пуст")
             return

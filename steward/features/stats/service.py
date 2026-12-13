@@ -5,7 +5,6 @@ from enum import Enum
 from math import isfinite
 
 from steward.data.repository import Repository
-from steward.metrics.activity import active_users_query
 from steward.metrics.base import ContextMetrics, MetricQueryError, MetricSample, MetricsEngine
 
 
@@ -104,57 +103,6 @@ def promql(
     expr = f"increase({metric.metric_name}{{{label_filter}}}[{r}]{offset_str})"
     agg = f"sum by (user_id, user_name) ({expr})"
     return f"topk({top_n}, {agg})" if top_n else agg
-
-
-async def _total(metrics, query):
-    rows = await metrics.query(query, strict=True)
-    if len(rows) > 1 or (rows and (rows[0].labels or not isfinite(rows[0].value) or rows[0].value < 0)):
-        raise MetricQueryError("Expected a single anonymous total")
-    return _display_value(rows[0].value) if rows else None
-
-
-async def activity(ctx, scope: str, period: Period, by_member: bool) -> dict:
-    if scope == "me":
-        filters = {"user_id": ctx.user_id}
-    elif scope == "chat" and ctx.chat_id < 0:
-        filters = {"chat_id": ctx.chat_id}
-    elif scope == "bot":
-        filters = {}
-    else:
-        raise ValueError("Можно выбрать себя, текущую группу или общие итоги бота")
-    if by_member and scope != "chat":
-        raise ValueError("Разбивка по людям доступна только в текущей группе")
-
-    window = _period_range(period)
-    data = {"scope": scope, "period": period.value}
-    members = {}
-    for key in ("messages", "reactions", "curses", "downloads"):
-        stat = STATS_BY_NAME[key]
-        labels = ", ".join(f'{k}="{v}"' for k, v in (stat.filters | filters).items())
-        expr = f"increase({stat.metric_name}{{{labels}}}[{window}])"
-        if not by_member:
-            data[key] = await _total(ctx.metrics, f"sum({expr})")
-            continue
-        rows = await ctx.metrics.query(f"sum by (user_id) ({expr})", strict=True)
-        for row in rows:
-            if row.labels.keys() != {"user_id"} or not isfinite(row.value) or row.value < 0:
-                raise MetricQueryError("Unexpected member metric")
-            members.setdefault(row.labels["user_id"], {})[key] = _display_value(row.value)
-
-    if by_member:
-        # Project only current members, using their chat-visible names after all awaits.
-        data["members"] = [
-            {"name": f"@{u.username}" if u.username else u.first_name, "mine": u.id == ctx.user_id,
-             **members[str(u.id)]}
-            for u in ctx.repository.users_in_chat(ctx.chat_id) if str(u.id) in members
-        ]
-    elif scope != "me":
-        users = ctx.repository.db.users
-        chat = filters.get("chat_id")
-        data["active_users"] = await _total(ctx.metrics, active_users_query(users, chat, f"[{window}]"))
-        data["known_users"] = len({u.id for u in users if u.id > 0 and not u.is_bot
-                                   and (chat is None or chat in (u.chat_ids or []))})
-    return data
 
 
 def _display_value(value: float):

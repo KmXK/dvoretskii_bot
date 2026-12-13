@@ -1,3 +1,5 @@
+from typing import Literal
+
 from steward.data.models.reward import Reward
 from steward.features.todo.service import Todos
 from steward.framework import (
@@ -36,9 +38,13 @@ class TodoFeature(Feature):
         return Todos(ctx.repository, {ctx.chat_id})
 
     @tool(status="Смотрю задачи…")
-    async def todo_list(self, ctx):
-        """Список открытых задач текущего чата с номерами."""
-        return [{"id": t.id, "text": t.text} for t in self._tasks(ctx).list()]
+    async def todo_list(self, ctx, status: Literal["open", "done", "all"] = "open", query: str = ""):
+        """Задачи текущего чата с номерами, фильтром по состоянию и фрагменту текста."""
+        return [
+            {"id": t.id, "text": t.text, "done": t.is_done}
+            for t in self._tasks(ctx).list(include_done=status != "open")
+            if (status != "done" or t.is_done) and query.casefold() in t.text.casefold()
+        ]
 
     @tool(confirm="Добавить задачу «{text}»?")
     async def todo_add(self, ctx, text: str):

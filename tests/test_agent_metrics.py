@@ -1,0 +1,136 @@
+"""Exercise the entire public metric catalog with no live Telegram, VM or model."""
+import json
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from steward.data.models.user import User
+from steward.features.stats import StatsFeature
+from steward.metrics.base import MetricSample, MetricSeries
+from steward.metrics.catalog import METRIC_META
+from tests.conftest import make_repository
+
+NOW = datetime(2026, 12, 13, 3, 6, 44, tzinfo=timezone(timedelta(hours=3)))
+
+
+@pytest.fixture
+def viewer(monkeypatch):
+    monkeypatch.setattr("steward.features.stats.activity._now_msk", lambda: NOW)
+    repo = make_repository()
+    repo.db.admin_ids.add(42)
+    repo.db.users = [User(42, "here", [-10, -20]), User(55, "both", [-10, -20]), User(77, "hidden", [-20])]
+    metrics = SimpleNamespace(query=AsyncMock(return_value=[MetricSample({}, 5)]),
+                              query_range=AsyncMock(return_value=[]))
+    return SimpleNamespace(repository=repo, metrics=metrics, user_id=42, chat_id=-10)
+
+
+@pytest.mark.parametrize("metric", METRIC_META)
+async def test_catalog_is_discoverable_and_scoped_before_aggregation(viewer, metric):
+    spec = StatsFeature._tools[0]
+    assert metric in spec.parameters()["metric"]["enum"]
+    for scope in ("me", "chat", "bot"):
+        viewer.metrics.query.reset_mock()
+        allowed = scope == "bot" or (
+            metric != "bot_handler_calls_total" and
+            (not metric.startswith("tennis_") if scope == "me" else metric.startswith(("bot_", "tennis_")))
+        )
+        if not allowed:
+            with pytest.raises(ValueError):
+                await StatsFeature().activity(viewer, scope, metric=metric)
+            viewer.metrics.query.assert_not_awaited()
+            continue
+        result = await StatsFeature().activity(viewer, scope, metric=metric)
+        assert result[metric] == 5
+        assert viewer.metrics.query.await_count == 1
+        query = viewer.metrics.query.await_args.args[0]
+        assert query.startswith(f"sum(increase({metric}{{")
+        assert ('user_id="42"' in query) == (scope == "me")
+        assert ('chat_id="-10"' in query) == (scope == "chat")
+        assert "user_name" not in query and "chat_name" not in query
+        assert not any(key in str(result) for key in ["user_id", "chat_id", "hidden", "here", "both"])
+
+
+@pytest.mark.parametrize("params", [
+    {"period": "0d"}, {"period": "541d"}, {"period": "2026-12-14"}, {"period": "2026-12-11..2026-12-01"},
+    {"period": '7d]) or vector(1)'}, {"source": 'tiktok"}'}, {"source": "youtube", "metric": "messages"},
+    {"metric": "process_cpu_seconds_total"}, {"metric": 'bot_messages_total{} or {}'},
+    {"metric": "downloads", "group_by": "chat_id"}, {"group_by": "user_name"},
+    {"scope": "bot", "by_member": True}, {"scope": "chat", "metric": "poker_games_total", "by_member": True},
+    {"scope": "chat", "metric": "tennis_points_total", "by_member": True},
+    {"metric": "downloads", "group_by": "day", "period": "91d"},
+    {"metric": "downloads", "group_by": "game"}, {"scope": "chat", "by_member": True, "group_by": "source"},
+])
+async def test_unavailable_breakdown_or_injection_never_reaches_backend(viewer, params):
+    with pytest.raises(ValueError):
+        await StatsFeature().activity(viewer, **params)
+    viewer.metrics.query.assert_not_awaited()
+    viewer.metrics.query_range.assert_not_awaited()
+
+
+@pytest.mark.parametrize("period,seconds,end", [
+    ("week", 604800, NOW), ("7d", 604800, NOW),
+    ("previous_7d", 604800, NOW - timedelta(days=7)),
+    ("last_week", 604800, NOW.replace(day=7, hour=0, minute=0, second=0)),
+    ("last_month", 30 * 86400, NOW.replace(day=1, hour=0, minute=0, second=0)),
+    ("2026-12-01..2026-12-02", 172800, NOW.replace(day=3, hour=0, minute=0, second=0)),
+    ("2026-12-12", 86400, NOW.replace(day=13, hour=0, minute=0, second=0)),
+])
+async def test_fixed_minsk_windows(viewer, period, seconds, end):
+    result = await StatsFeature().activity(viewer, period=period, source="tiktok")
+    query = viewer.metrics.query.await_args.args[0]
+    assert f"[{seconds}s] @ {int(end.timestamp())}" in query
+    assert result["downloads"] == 5 and result["end"] == end.isoformat()
+
+
+@pytest.mark.parametrize("metric,group,label,public,expected", [
+    ("bot_messages_total", "action", "action_type", "callback", "callback"),
+    ("casino_games_total", "result", "result", "win", "win"),
+    ("casino_monkeys_bet_total", "game", "game", "slots", "slots"),
+    ("poker_combinations_total", "combination", "combination", "Pair", "Pair"),
+    ("bot_handler_calls_total", "handler", "handler", "TodoFeature", "todo"),
+])
+async def test_untrusted_label_values_are_not_returned(viewer, metric, group, label, public, expected):
+    viewer.metrics.query.return_value = [MetricSample({label: public}, 2), MetricSample({label: "secret"}, 3)]
+    result = await StatsFeature().activity(viewer, "bot", metric=metric, group_by=group)
+    assert result[group] == {expected: 2, "other": 3}
+    assert "secret" not in json.dumps(result)
+    viewer.metrics.query.return_value = [MetricSample({label: public, "chat_name": "secret"}, 9)]
+    with pytest.raises(ValueError, match="недоступен"):
+        await StatsFeature().activity(viewer, "bot", metric=metric, group_by=group)
+
+
+async def test_sources_merge_aliases_and_inline_without_leaking_labels(viewer):
+    viewer.metrics.query.return_value = [MetricSample({"download_type": name}, 1) for name in
+                                         ("tiktok", "tiktok_inline", "instagram.com_inline", "reels", "secret")]
+    data = await StatsFeature().activity(viewer, "bot", period="7d", group_by="source")
+    assert data["source"] == {"TikTok": 2, "Instagram": 2, "other": 1}
+    assert viewer.metrics.query.await_args.args[0].startswith("sum by (download_type) (increase(bot_downloads_total{}")
+    assert "secret" not in str(data)
+
+
+async def test_filtered_download_leaderboard_projects_only_current_group(viewer):
+    viewer.metrics.query.return_value = [MetricSample({"user_id": str(uid)}, n)
+                                         for uid, n in [(42, 3), (55, 7), (77, 42)]]
+    data = await StatsFeature().activity(viewer, "chat", "7d", True, source="tiktok")
+    assert data["members"] == [{"name": "@here", "mine": True, "downloads": 3},
+                               {"name": "@both", "mine": False, "downloads": 7}]
+    query = viewer.metrics.query.await_args.args[0]
+    assert 'chat_id="-10"' in query and 'download_type=~"(tiktok)(_inline)?"' in query
+    assert "-20" not in query and "user_name" not in query
+
+
+async def test_daily_minsk_series_preserves_gaps_and_clips_edges(viewer):
+    midnight = NOW.replace(hour=0, minute=0, second=0, tzinfo=timezone.utc)
+    viewer.metrics.query_range.return_value = [MetricSeries({}, [(midnight.timestamp(), 0)])]
+    result = await StatsFeature().activity(viewer, period="3d", metric="downloads", source="tiktok", group_by="day")
+    assert result["days"] == {"2026-12-10": 5, "2026-12-11": None, "2026-12-12": 0, "2026-12-13": 5}
+    query, start, end, step = viewer.metrics.query_range.await_args.args
+    assert "[1d] offset 3h" in query
+    assert (start, end, step) == (midnight.timestamp() - 86400, midnight.timestamp(), 86400)
+    for expr in (query, *(c.args[0] for c in viewer.metrics.query.await_args_list)):
+        assert 'user_id="42"' in expr and "tiktok" in expr and "chat_id" not in expr
+    viewer.metrics.query_range.return_value = [MetricSeries({"user_id": "77"}, [])]
+    with pytest.raises(ValueError, match="недоступен"):
+        await StatsFeature().activity(viewer, "bot", "7d", metric="downloads", group_by="day")

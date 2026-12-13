@@ -525,3 +525,41 @@ async def test_gpt_preliminary_commentary_is_not_a_telegram_status(monkeypatch):
     result = await session.next_call("", [], preview.append)
     assert result == ("answer", {"text": "Ответ"})
     assert preview == ["Ответ"]
+
+
+async def test_dm_tiktok_week_uses_only_requester_and_sends_aggregate_to_gpt(monkeypatch):
+    from steward.metrics.base import MetricSample
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setattr("steward.features._special.ai_router.check_limit", lambda *a, **kw: None)
+    ctx = agent_context("сколько у меня тиктоков за неделю скинуто")
+    ctx.metrics.query = AsyncMock(return_value=[MetricSample({}, 17)])
+    handlers = application_handlers(None)
+    for handler in handlers:
+        handler.repository = ctx.repository
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        if len(requests) == 1:
+            return streamed(function_call("activity", {
+                "scope": "me", "metric": "downloads", "source": "tiktok", "period": "7d",
+                "group_by": None, "by_member": None,
+            }))
+        return completion("За неделю у тебя 17 успешных скачиваний TikTok.")
+
+    mock_responses(monkeypatch, respond)
+    assert await handlers[-2].route(ctx)
+    first, final = requests
+    schema = next(t for t in first["tools"] if t["name"] == "activity")
+    assert "tiktok" in schema["parameters"]["properties"]["source"]["enum"]
+    assert "7d" in schema["description"]
+    ctx.metrics.query.assert_awaited_once()
+    query = ctx.metrics.query.await_args.args[0]
+    assert f'user_id="{ctx.user_id}"' in query and 'download_type=~"(tiktok)(_inline)?"' in query
+    assert "[604800s]" in query and "chat_id" not in query
+    result = json.loads(final["input"][-1]["output"])
+    assert result["downloads"] == 17 and result["source"] == "TikTok"
+    assert "user_id" not in str(result) and "chat_id" not in str(result)
+    assert all(t["name"] != "search" for t in final["tools"])
+    assert "17" in get_reply_text(ctx.message.reply_text)

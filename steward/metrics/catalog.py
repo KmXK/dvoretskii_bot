@@ -25,7 +25,17 @@ METRIC_META = {
     "tennis_points_total": ("Настольный теннис: очки +1", "🏓"),
     "tennis_point_interval_seconds_count": ("Настольный теннис: замеры между очками", "🏓"),
     "tennis_point_interval_seconds_sum": ("Настольный теннис: время между очками, с", "🏓"),
+    "bot_handled_group_messages_total": ("Обработанные сообщения групп", "💬"),
     "bot_handler_calls_total": ("Вызовы хендлеров", "⚙️"),
+}
+
+
+DOWNLOAD_SOURCES = {
+    "reels": "Instagram", "instagram": "Instagram", "tiktok": "TikTok", "youtube": "YouTube",
+    "music": "Яндекс Музыка", "yandex_music": "Яндекс Музыка", "threads": "Threads",
+    "pinterest": "Pinterest", "instagram.com": "Instagram", "music.yandex": "Яндекс Музыка",
+    "pinterest.com": "Pinterest", "pin.it": "Pinterest", "threads.net": "Threads",
+    "threads.com": "Threads", "youtube.com": "YouTube", "youtu.be": "YouTube",
 }
 
 

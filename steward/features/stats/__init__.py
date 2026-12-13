@@ -2,6 +2,7 @@ from typing import Literal
 
 from telegram.error import BadRequest
 
+from steward.features.stats.activity import Metric, Source, activity as read_activity
 from steward.features.stats.service import (
     PERIOD_LABELS,
     SCOPE_LABELS,
@@ -10,7 +11,6 @@ from steward.features.stats.service import (
     format_monkey_section,
     format_section,
     monkey_leaderboard,
-    activity,
     Period,
     prev_period,
     promql,
@@ -41,15 +41,21 @@ class StatsFeature(Feature):
     @tool(status="Считаю статистику…")
     async def activity(
         self, ctx: FeatureContext, scope: Literal["me", "chat", "bot"] = "me",
-        period: Literal["day", "month", "alltime"] = "day", by_member: bool = False,
+        period: str = "day", by_member: bool = False, metric: Metric = "summary", source: Source = "all",
+        group_by: Literal["none", "day", "source", "action", "result", "game", "combination", "handler"] = "none",
     ):
-        """Сообщения, реакции, мат, скачивания. me — автор во всех чатах, chat — эта группа,
-        bot — только анонимные итоги бота. Для chat и bot также число активных и известных людей.
-        by_member вместо итогов даёт участников только этой группы. day с полуночи, month
-        с начала месяца, alltime за 540 дней. Время Минска. null означает отсутствие наблюдений.
+        """Статистика. me — только автор по всем чатам, chat — эта группа, bot — анонимные итоги.
+        summary — сообщения, реакции, мат, скачивания, для chat/bot также активные и известные люди.
+        Сколько скинули TikTok за неделю — metric=downloads, source=tiktok, period=7d.
+        Считай успешные скачивания, включая inline. Instagram = reels. messages — обычные сообщения,
+        bot_messages_total — все действия. Игры без чата, теннис без игрока, handler только для bot.
+        period: day, yesterday, week (7d), this_week (с понедельника), month, year, last_week, last_month,
+        alltime, Nd (последние 1–540 суток), previous_Nd (столько же суток перед ними)
+        или YYYY-MM-DD..YYYY-MM-DD включительно, Минск. by_member — только текущая группа.
+        group_by для одной метрики, day до 90 суток. Для сравнения платформ group_by=source. null — нет наблюдений.
         """
         try:
-            return await activity(ctx, scope, Period(period), by_member)
+            return await read_activity(ctx, scope, period, by_member, metric, source, group_by)
         except MetricQueryError as exc:
             raise ValueError("Источник статистики недоступен") from exc
 

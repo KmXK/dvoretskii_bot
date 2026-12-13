@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from typing import Literal
 
 from steward.delayed_action.reminder import ReminderDelayedAction
 from steward.features.reminder_dialogue import ReminderDialogue
@@ -120,20 +121,25 @@ class RemindFeature(ReminderDialogue):
         )
 
     @tool(status="Смотрю напоминания…")
-    async def chat_reminders(self, ctx: FeatureContext):
-        """Активные напоминания текущего чата с датой next_fire в ISO 8601. mine отмечает напоминания автора запроса."""
+    async def chat_reminders(self, ctx: FeatureContext, status: Literal["active", "completed"] = "active",
+                             mine: bool = False, query: str = ""):
+        """Напоминания этой беседы. mine — только свои. query — фрагмент текста. Даты в ISO 8601."""
+        items = self._active_reminders(ctx.chat_id) if status == "active" else self._completed(ctx.chat_id)
         return [
             {"id": r.id, "text": r.text, "mine": r.user_id == ctx.user_id,
-             "next_fire": r.generator.next_fire.isoformat()}
-            for r in self._active_reminders(ctx.chat_id)
+             **({"next_fire": r.generator.next_fire.isoformat()} if status == "active"
+                else {"completed": r.completed_at.isoformat(), "times": r.fired_count})}
+            for r in items if (not mine or r.user_id == ctx.user_id) and query.casefold() in r.text.casefold()
         ]
+
+    def _completed(self, chat_id):
+        return sorted(self.completed_reminders.filter(chat_id=chat_id), key=lambda r: r.completed_at, reverse=True)
 
     @paginated("reminders", per_page=10, parse_mode=None)
     def reminders_page(self, ctx: FeatureContext, metadata: str):
         chat_id = ctx.chat_id
         if metadata == "completed":
-            items = [r for r in self.completed_reminders if r.chat_id == chat_id]
-            items.sort(key=lambda r: r.completed_at, reverse=True)
+            items = self._completed(chat_id)
             items = items[:50]
             header = "✅ Завершённые напоминания · Минск"
             switch = "📋 Активные"
