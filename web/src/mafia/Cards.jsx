@@ -80,7 +80,7 @@ export function SecretCard({ room }) {
         </span>
         <span className="mf-hint">{open ? <EyeOff size={18} /> : <Eye size={18} />}{open ? 'Скрыть карту' : 'Открыть карту'}</span>
       </button>
-      <p className="mf-muted max-w-sm mx-auto" aria-live="polite">{open ? card.text : 'Показывайте карту только себе'}</p>
+      {!open && <p className="mf-muted">Показывайте карту только себе</p>}
     </div>
   )
 }

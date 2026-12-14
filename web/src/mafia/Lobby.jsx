@@ -91,7 +91,7 @@ function CustomRole({ act, busy }) {
   return (
     <form className="space-y-2 mt-3" onSubmit={submit}>
       <input className="mf-input" name="name" aria-label="Название роли" placeholder="Название роли" maxLength={32} required />
-      <textarea className="mf-input" name="text" aria-label="Описание роли" placeholder="Подсказка на карте" maxLength={240} />
+      <textarea className="mf-input" name="text" aria-label="Описание роли" placeholder="Описание для настройки колоды" maxLength={240} />
       <div className="flex items-center gap-2">
         {image && <Portrait className="w-12" image={'data:image/jpeg;base64,' + image} />}
         <Upload label={image ? 'Заменить фото' : 'Свой портрет'} onUpload={setImage} onReading={setReading} />
