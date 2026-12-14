@@ -18,6 +18,10 @@ export function Portrait({ art, image, variant = art == null ? 1 : 0, className 
 }
 
 export function Poster() {
+  useEffect(() => {
+    // Keep every portrait sheet available if the table goes offline.
+    for (const url of sheets) new Image().src = url
+  }, [])
   return (
     <header className="mf-poster">
       <div className="mf-title">
@@ -55,9 +59,13 @@ export function RoleInfo({ card, children, className }) {
   )
 }
 
-export function SecretCard({ room }) {
+export function SecretCard({ room, finished = false, onFinish }) {
   const [open, setOpen] = useState(false)
   const { card } = room
+  function flip() {
+    if (open) onFinish?.()
+    setOpen(!open)
+  }
   useEffect(() => {
     const hide = () => setOpen(false)
     window.addEventListener('blur', hide)
@@ -69,8 +77,8 @@ export function SecretCard({ room }) {
   }, [])
   return (
     <div className="mf-secret">
-      <p className="mf-label">Игрок № {room.seat} · {room.name}</p>
-      <button type="button" aria-pressed={open} className="mf-reveal" onClick={() => setOpen(!open)}>
+      <p className="mf-label">Игрок № {room.seat}{!onFinish && ' · ' + room.name}</p>
+      <button type="button" aria-pressed={open} className="mf-reveal" disabled={finished} onClick={flip}>
         <span className={'mf-flip' + (open ? ' is-open' : '')}>
           <Portrait art={8} className="mf-back" />
           <span className="mf-face" aria-hidden={!open}>
@@ -78,7 +86,7 @@ export function SecretCard({ room }) {
             <strong>{card.name}</strong>
           </span>
         </span>
-        <span className="mf-hint">{open ? <EyeOff size={18} /> : <Eye size={18} />}{open ? 'Скрыть карту' : 'Открыть карту'}</span>
+        {!finished && <span className="mf-hint">{open ? <EyeOff size={18} /> : <Eye size={18} />}{open ? 'Скрыть карту' : 'Открыть карту'}</span>}
       </button>
     </div>
   )

@@ -1,4 +1,5 @@
 """One private deal per room. All mutations run synchronously in the aiohttp event loop."""
+import re
 import secrets
 from dataclasses import dataclass, field
 from itertools import permutations
@@ -23,19 +24,52 @@ def clean(value, limit):
     return value.strip()
 
 
+def check_pin(pin):
+    check(isinstance(pin, str) and re.fullmatch(r"[0-9]{4}", pin), "Введите четыре цифры.")
+    return pin
+
+
+@dataclass
+class Handoff:
+    queue: list[dict]
+    pin: str = field(repr=False)
+    index: int = 0
+    failures: int = 0
+    retry_at: float = 0
+
+    def view(self):
+        current = self.queue[self.index] if self.index < len(self.queue) else None
+        return dict(current=current, index=self.index, total=len(self.queue))
+
+    def unlock(self, pin, now):
+        check(now >= self.retry_at, "Слишком много попыток. Подождите 30 секунд.")
+        if not secrets.compare_digest(self.pin, check_pin(pin)):
+            self.failures += 1
+            if self.failures % 5 == 0:
+                self.retry_at = now + 30
+            raise RoomError("Неверный PIN-код.")
+
+
 @dataclass
 class Room:
     code: str
     touched: float
     members: dict[int, str] = field(default_factory=dict)
+    guests: list[str] = field(default_factory=list)
     host: int | None = None
     version: int = 0
     cards: list[dict] = field(default_factory=deck)
     auto: bool = True
-    dealt: dict[int, dict] = field(default_factory=dict)
+    dealt: dict[int | str, dict] = field(default_factory=dict)
+    passing: Handoff | None = None
     notes: str = ""
     offers: dict[int, dict] = field(default_factory=dict)
     selected: int | None = None
+
+    @property
+    def size(self):
+        # Reserve one seat for the host, even before anyone volunteers.
+        return len(self.members) + len(self.guests) - 1
 
     def withdraw(self, uid):
         self.offers.pop(uid, None)
@@ -51,10 +85,21 @@ class Room:
         if self.auto and not self.dealt:
             special = sum(c["count"] for c in self.cards if c["name"] != CIVILIAN)
             civilian = next(c for c in self.cards if c["name"] == CIVILIAN)
-            civilian["count"] = max(0, len(self.members) - 1 - special)
+            civilian["count"] = max(0, self.size - special)
 
     def configure(self, action, body, image):
-        if action == "select":
+        if action == "guest":
+            name = clean(body.get("name"), 32)
+            check(self.size < LIMIT, "Комната заполнена.")
+            check(name and all(name.casefold() != other.casefold()
+                               for other in [*self.members.values(), *self.guests]),
+                  "Укажите уникальное имя игрока.")
+            self.guests.append(name)
+        elif action == "remove_guest":
+            name = body.get("name")
+            check(name in self.guests)
+            self.guests.remove(name)
+        elif action == "select":
             token = body.get("token")
             owner = next((u for u, offer in self.offers.items() if offer["token"] == token), None)
             check(token is None or owner is not None, "Эта колода больше недоступна.")
@@ -81,15 +126,21 @@ class Room:
                 if card["name"] == CIVILIAN:
                     self.auto = False
 
-    def deal(self, previous):
-        players = [u for u in self.members if u != self.host]
+    def deal(self, previous, pin):
+        if self.guests:
+            check_pin(pin)
+        # Guest names are room-local. Only integer account IDs enter active/previous.
+        players = {u: name for u, name in self.members.items() if u != self.host}
+        players.update({name: name for name in self.guests})
         pool = [card for card in self.illustrated() for _ in range(card["count"])]
         check(players and len(pool) == len(players), "Нужна одна карта на каждого игрока.")
         secrets.SystemRandom().shuffle(pool)
         groups = {}
         for seat, (user, card) in enumerate(zip(players, pool), 1):
             face = {k: v for k, v in card.items() if k != "count"}
-            self.dealt[user] = dict(seat=seat, name=self.members[user], card=face)
+            self.dealt[user] = dict(seat=seat, name=players[user], card=face)
+            if isinstance(user, str):
+                self.dealt[user]["guest"] = True
             if not face["image"]:
                 groups.setdefault(face["art"], []).append(user)
 
@@ -110,17 +161,37 @@ class Room:
                 host_art.setdefault(art, best[0])
                 for user, variant in zip(batch, best):
                     self.dealt[user]["card"]["variant"] = variant
-                    previous[user] = {art: variant}
+                    if isinstance(user, int):
+                        previous[user] = {art: variant}
         previous[self.host] = host_art
+        if self.guests:
+            self.passing = Handoff([self.dealt[g] for g in self.guests], pin)
         self.offers.clear()
         self.selected = None
 
-    def play(self, uid, body, previous, collection, image):
+    def after_deal(self, action, body, now):
+        if self.passing:
+            if action == "next":
+                check(self.passing.index < len(self.passing.queue))
+                self.passing.index += 1
+            else:
+                check(action == "unlock")
+                self.passing.unlock(body.get("pin"), now)
+                self.passing = None
+        elif action == "show":
+            seat = body.get("seat")
+            check(type(seat) is int and 1 <= seat <= len(self.dealt))
+            self.passing = Handoff([list(self.dealt.values())[seat - 1]], check_pin(body.get("pin")))
+        else:
+            check(action == "notes")
+            self.notes = clean(body.get("notes"), 4000)
+
+    def play(self, uid, body, previous, collection, image, now):
         action = body.get("action")
         check(body.get("version") == self.version, "Состав комнаты изменился. Повторите действие.")
         if self.dealt:
-            check(uid == self.host and action == "notes")
-            self.notes = clean(body.get("notes"), 4000)
+            check(uid == self.host)
+            self.after_deal(action, body, now)
         elif action == "offer":
             check(collection, "Сначала добавьте портреты в свою колоду.")
             self.offers[uid] = dict(token=secrets.token_urlsafe(8), images=collection)
@@ -134,7 +205,7 @@ class Room:
             if action == "resign":
                 self.host = None
             elif action == "deal":
-                self.deal(previous)
+                self.deal(previous, body.get("pin"))
             else:
                 self.configure(action, body, image)
         self.changed()
@@ -152,6 +223,9 @@ class Room:
             data.update(members=[
                 dict(name=name, me=u == uid, host=u == self.host) for u, name in self.members.items()
             ])
+            data["members"].extend(dict(name=name, guest=True) for name in self.guests)
+        elif uid == self.host and self.passing:
+            data["passing"] = self.passing.view()
         elif uid == self.host:
             data.update(notes=self.notes, players=list(self.dealt.values()))
         else:
@@ -189,7 +263,7 @@ class Rooms:
                     room = self.rooms.get(str(body.get("code")).strip().upper())
                     check(room is not None, "Комната не найдена. Проверьте код.")
                     check(not room.dealt, "Карты уже разданы.")
-                    check(len(room.members) <= LIMIT, "Комната заполнена.")
+                    check(room.size < LIMIT, "Комната заполнена.")
                 room.members[uid] = name
                 self.active[uid] = room
                 room.changed()
@@ -211,7 +285,7 @@ class Rooms:
                     elif not room.dealt:
                         room.changed()
                     return None
-                room.play(uid, body, self.previous, collection, image)
+                room.play(uid, body, self.previous, collection, image, now)
         if room:
             room.touched = now
             return room.view(uid)

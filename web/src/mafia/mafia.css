@@ -179,3 +179,15 @@ select.mf-input { display: block; font-size: 15px; font-weight: 500; text-transf
 @media (prefers-reduced-motion: reduce) {
   .mafia *, .mafia button { animation: none !important; transition: none !important; }
 }
+
+.mf-create { display: grid; gap: 8px; }
+.mf-pass {
+  position: fixed; inset: 0; z-index: 110; overflow-y: auto; overscroll-behavior: contain;
+  background: var(--color-spotify-black); padding: max(20px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+  display: flex; flex-direction: column;
+}
+.mf-pass > div { margin-block: auto; width: 100%; }
+.mf-pass .mf-flip { width: min(66vw, 28dvh, 300px); }
+.mf-pass .mf-reveal:disabled { opacity: 1; }
+.mf-pass .mf-secret { padding-top: 6px; }
+.mf-seats li:has(button) { padding-block: 4px; }

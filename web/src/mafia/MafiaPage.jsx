@@ -1,15 +1,17 @@
 import { useState } from 'react'
-import { BookOpen, Check, Crown, Layers, LogOut, NotebookPen, Save, X } from 'lucide-react'
+import { BookOpen, Check, Crown, Layers, LogOut, NotebookPen, Save, Smartphone, X } from 'lucide-react'
 import { motion as Motion } from 'framer-motion'
 import Loader from '../components/Loader'
 import { useRoom } from './useRoom'
 import { Portrait, Poster, SecretCard } from './Cards'
 import Lobby, { Start } from './Lobby'
 import Rules from './Rules'
+import { Handoff, ProtectedAction } from './Handoff'
 import './mafia.css'
 
-function Host({ room, act, busy }) {
+function Host({ room, act, busy, offline }) {
   const [draft, setDraft] = useState(null)
+  if (room.passing) return <Handoff key={room.passing.index} {...{ room, act, busy, offline }} />
   const dirty = draft != null && draft !== room.notes
   async function save() {
     if (await act('notes', { notes: draft })) setDraft(null)
@@ -18,11 +20,19 @@ function Host({ room, act, busy }) {
     <div className="mf-columns">
       <section className="mf-box">
         <h2 className="mf-line mb-3"><Crown />Все карты · {room.players.length}</h2>
-        {room.players.map(({ name, seat, card }) => (
-          <div className="mf-row" key={seat}>
-            <span className="mf-muted w-5">{seat}</span>
-            <Portrait {...card} />
-            <span className="flex-1"><b>{name}</b><span className="block mf-gold">{card.name}</span></span>
+        {room.players.map(player => (
+          <div className="mf-row" key={player.seat}>
+            <span className="mf-muted w-5">{player.seat}</span>
+            <Portrait {...player.card} />
+            <span className="flex-1">
+              <b>{player.name}</b>{player.guest && !room.local && <small className="ml-2">Гость</small>}
+              <span className="block mf-gold">{player.card.name}</span>
+            </span>
+            <ProtectedAction {...{ act, busy, player }}>
+              <button className="mf-icon" aria-label={'Показать карту · ' + player.name} disabled={busy}>
+                <Smartphone size={18} />
+              </button>
+            </ProtectedAction>
           </div>
         ))}
       </section>
@@ -46,7 +56,7 @@ function RoomActions({ room, busy, act }) {
   }
   return (
     <div className="flex justify-center gap-5 mt-5 text-sm">
-      {(!room.host || !room.dealt) && <button className="mf-line mf-muted" disabled={busy} onClick={() => exit(false)}><LogOut />Выйти</button>}
+      {!room.local && (!room.host || !room.dealt) && <button className="mf-line mf-muted" disabled={busy} onClick={() => exit(false)}><LogOut />Выйти</button>}
       {room.host && <button className="flex items-center gap-2 text-red-400" disabled={busy} onClick={() => exit(true)}><X size={16} />Закрыть партию</button>}
     </div>
   )
@@ -61,19 +71,19 @@ export default function MafiaPage() {
   return (
     <div className="mafia mf-page">
       {room ? <header className="mf-compact"><h1>Мафия</h1></header> : <Poster />}
-      {offline && <div role="alert" className="mt-4 text-center text-red-400">Нет связи. Переподключаемся…</div>}
+      {offline && !room?.passing && <div role="alert" className="mt-4 text-center text-red-400">Нет связи. Переподключаемся…</div>}
       {!rules ? <Loader scale={0.55} /> : <>
-        <nav className="mf-tabs">
+        {!room?.passing && <nav className="mf-tabs">
           <button aria-pressed={tab === 'room'} onClick={() => setTab('room')}><Layers size={17} />{section}</button>
           <button aria-pressed={tab === 'rules'} onClick={() => setTab('rules')}><BookOpen size={17} />Варианты правил</button>
-        </nav>
+        </nav>}
         <Motion.div key={room?.code + ':' + dealt} initial={{ opacity: 0, y: 7 }} animate={{ opacity: 1, y: 0 }}>
-          <div hidden={tab !== 'room'}>
+          <div hidden={tab !== 'room' && !room?.passing}>
             {!room ? <Start {...props} /> : !dealt ? <Lobby {...props} />
               : room.host ? <Host {...props} /> : tab === 'room' && <SecretCard room={room} />}
-            {room && <RoomActions {...props} />}
+            {room && !room.passing && <RoomActions {...props} />}
           </div>
-          <div hidden={tab !== 'rules'}><Rules rules={rules} /></div>
+          {!room?.passing && <div hidden={tab !== 'rules'}><Rules rules={rules} /></div>}
         </Motion.div>
       </>}
     </div>

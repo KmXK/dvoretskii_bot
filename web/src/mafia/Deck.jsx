@@ -51,14 +51,15 @@ export function Upload({ label, onUpload, onReading, disabled }) {
 
 export default function Deck({ rules, room, act, busy }) {
   const [open, setOpen] = useState(false)
-  const [images, setImages] = useState(null)
+  const [profile, setImages] = useState(null)
+  const images = room?.local ? room.images : profile
   const [saving, setSaving] = useState(false)
   const toast = useToast()
   const cards = rules.classic.cards
   const names = new Set([...(room?.roles || cards.map(c => c.name)), ...Object.keys(images || {})])
   async function load(show) {
     setOpen(show)
-    if (!show) return
+    if (!show || room?.local) return
     setImages(null)
     try {
       setImages(await api.get('/api/mafia/deck'))
@@ -68,11 +69,30 @@ export default function Deck({ rules, room, act, busy }) {
     }
   }
   async function save(name, image) {
+    if (room?.local) {
+      const updated = { ...room.images }
+      if (image) updated[name] = 'data:image/jpeg;base64,' + image
+      else delete updated[name]
+      act('images', { images: updated })
+      return
+    }
     setSaving(true)
     try {
       setImages(await api.post('/api/mafia/deck', { name, image }))
     } catch (e) {
       toast.error(e.status ? e.message : 'Не удалось сохранить портрет')
+    } finally {
+      setSaving(false)
+    }
+  }
+  async function importProfile() {
+    setSaving(true)
+    try {
+      const photos = await api.get('/api/mafia/deck')
+      if (!Object.keys(photos).length) toast.info('В профиле нет портретов')
+      else act('images', { images: { ...photos, ...room.images } })
+    } catch {
+      toast.error('Для загрузки из профиля нужна сеть')
     } finally {
       setSaving(false)
     }
@@ -92,7 +112,10 @@ export default function Deck({ rules, room, act, busy }) {
           <Dialog.Close className="mf-icon absolute top-3 right-3" aria-label="Закрыть"><X size={20} /></Dialog.Close>
           <Dialog.Title className="text-xl font-bold mb-2">Моя колода</Dialog.Title>
           <Dialog.Description className="sr-only">Портреты ролей</Dialog.Description>
-          {room && <div className="mb-4 space-y-2">
+          {room?.local && <button className="mf-btn w-full mb-3" disabled={saving} onClick={importProfile}>
+            Добавить фото из профиля
+          </button>}
+          {room && !room.local && <div className="mb-4 space-y-2">
             <button disabled={busy || saving || !Object.keys(images || {}).length}
               className="mf-btn mf-primary w-full" onClick={() => share('offer')}>
               {room.offered ? 'Обновить предложение' : 'Предложить колоду'}

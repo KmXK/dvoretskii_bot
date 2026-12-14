@@ -1,9 +1,10 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { ArrowRight, Check, Copy, Crown, Layers, Link, Minus, Plus, Trash2, Users } from 'lucide-react'
+import { ArrowRight, Check, Copy, Crown, Layers, Link, Minus, Plus, Smartphone, Trash2, UserPlus, Users, X } from 'lucide-react'
 import { useToast } from '../context/useToast'
 import { Portrait, RoleInfo } from './Cards'
 import Deck, { Upload } from './Deck'
+import { ProtectedAction } from './Handoff'
 
 export function Start({ rules, act, busy }) {
   const [params, setParams] = useSearchParams()
@@ -17,9 +18,14 @@ export function Start({ rules, act, busy }) {
   return (
     <>
       <div className="mf-entry">
-        <button className="mf-btn mf-primary" disabled={busy} onClick={() => enter('create')}>
-          <Plus size={19} />Создать комнату
-        </button>
+        <div className="mf-create">
+          <button className="mf-btn mf-primary" disabled={busy} onClick={() => enter('create')}>
+            <Plus size={19} />Создать комнату
+          </button>
+          <button className="mf-btn" disabled={busy} onClick={() => enter('local')}>
+            <Smartphone size={17} />Один телефон
+          </button>
+        </div>
         <span className="mf-or">или</span>
         <form className="flex gap-2 min-w-0" onSubmit={e => { e.preventDefault(); enter('join') }}>
           <input aria-label="Код комнаты" className="mf-input mf-code" placeholder="Код комнаты" autoComplete="off"
@@ -127,18 +133,49 @@ function Counter({ card, act, room, busy }) {
   )
 }
 
+function GuestEntry({ room, act, busy, list }) {
+  const [name, setName] = useState('')
+  if (room.members.length > room.limit) return null
+  async function add(e) {
+    e.preventDefault()
+    if (!name.trim() || busy) return
+    const input = e.currentTarget.elements.guest
+    if (await act('guest', { name: name.trim() })) {
+      setName('')
+      input.focus()
+      requestAnimationFrame(() => {
+        if (list.current) list.current.scrollTop = list.current.scrollHeight
+      })
+    }
+  }
+  return (
+    <form className="flex gap-2 mt-3" onSubmit={add}>
+      <input className="mf-input" name="guest" maxLength={32} placeholder={room.local ? 'Имя игрока' : 'Гость без подключения'}
+        aria-label="Имя игрока" autoComplete="off" value={name} onChange={e => setName(e.target.value)} />
+      <button className="mf-btn" aria-label="Добавить игрока" disabled={busy || !name.trim()}><UserPlus size={19} /></button>
+    </form>
+  )
+}
+
 function Setup({ room, act, busy }) {
   const count = room.cards.reduce((sum, c) => sum + c.count, 0)
   const players = room.members.length - 1
+  const guests = room.members.some(m => m.guest)
+  const disabled = busy || count !== players || !players
+  const dealButton = (
+    <button className="mf-btn mf-primary" disabled={disabled} onClick={guests ? undefined : () => act('deal')}>
+      <Layers size={18} />Раздать карты
+    </button>
+  )
   return (
     <section className="mf-box">
-      <label className="block mf-label mb-4">Портреты
+      {!room.local && <label className="block mf-label mb-4">Портреты
         <select className="mf-input mt-2" value={room.selected || ''} disabled={busy}
           onChange={e => act('select', { token: e.target.value || null })}>
           <option value="">Встроенная колода</option>
           {room.offers.map(o => <option key={o.token} value={o.token}>{o.name} · {o.count} фото</option>)}
         </select>
-      </label>
+      </label>}
       <h2 className="mb-3">Состав колоды</h2>
       {room.cards.map(card => (
         <Counter key={card.name} {...{ card, room, act, busy }} />
@@ -146,9 +183,9 @@ function Setup({ room, act, busy }) {
       <CustomRole act={act} busy={busy} />
       <div className="mf-deal">
         <span className="mf-line">Карт {count} · Игроков {players}{count === players && count > 0 && <Check size={18} />}</span>
-        <button className="mf-btn mf-primary" disabled={busy || count !== players || !players} onClick={() => act('deal')}>
-          <Layers size={18} />Раздать карты
-        </button>
+        {guests
+          ? <ProtectedAction act={act} busy={busy} disabled={disabled}>{dealButton}</ProtectedAction>
+          : dealButton}
       </div>
     </section>
   )
@@ -156,14 +193,18 @@ function Setup({ room, act, busy }) {
 
 export default function Lobby(props) {
   const { room, act, busy } = props
+  const list = useRef(null)
   const host = room.members.find(m => m.host)
   const players = room.members.filter(m => !m.host)
   return (
     <div className="mf-columns">
       <section className="space-y-4">
-        <Invitation {...props} />
+        {!room.local && <Invitation {...props} />}
         <div className="mf-box">
-          {host ? (
+          {room.local ? <>
+            <div className="mf-line"><Smartphone /><b>Один телефон</b></div>
+            <p className="mf-muted mt-2">При выходе со страницы партия исчезнет.</p>
+          </> : host ? (
             <div className="mf-line flex-wrap">
               <Crown /><b>Ведущий · {host.me ? 'Вы' : host.name}</b>
               {room.host && <button className="mf-muted underline" disabled={busy} onClick={() => act('resign')}>Уступить место</button>}
@@ -177,9 +218,15 @@ export default function Lobby(props) {
             <h2 className="mf-line"><Users />Игроки · {players.length}</h2>
             <Deck {...props} />
           </div>
-          <ol className="mf-seats max-h-56 overflow-y-auto">
-            {players.map((person, i) => <li key={i}><span>{i + 1}</span>{person.name}{person.me && <b className="mf-gold">Вы</b>}</li>)}
+          <ol ref={list} className="mf-seats max-h-56 overflow-y-auto">
+            {players.map((person, i) => <li key={i}>
+              <span>{i + 1}</span>{person.name}{person.me && <b className="mf-gold">Вы</b>}
+              {person.guest && !room.local && <small className="mf-gold">Гость</small>}
+              {person.guest && room.host && <button className="ml-auto p-2" aria-label={'Убрать ' + person.name}
+                disabled={busy} onClick={() => act('remove_guest', { name: person.name })}><X size={16} /></button>}
+            </li>)}
           </ol>
+          {room.host && <GuestEntry list={list} {...props} />}
         </div>
       </section>
       {room.host ? <Setup {...props} /> : (

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { localRoom, localView, updateLocal } from './localRoom'
 import { api } from '../api/client'
 import { useToast } from '../context/useToast'
 
 export function useRoom() {
   const toast = useToast()
   const [data, setData] = useState(null)
+  const [local, setLocal] = useState(null)
   const [busy, setBusy] = useState(false)
   const [offline, setOffline] = useState(false)
   const writing = useRef(false)
@@ -41,9 +43,21 @@ export function useRoom() {
     }
   }, [toast])
 
+  const single = !!local
+  useEffect(() => {
+    if (!single) return
+    const warn = event => {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [single])
+
   const initial = !data
   const inRoom = !!room
   useEffect(() => {
+    if (single) return
     let timer
     let disposed = false
     async function poll() {
@@ -58,11 +72,31 @@ export function useRoom() {
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', poll)
     }
-  }, [initial, inRoom, request])
+  }, [initial, inRoom, request, single])
 
   function act(action, extra) {
+    if (action === 'local' && !room) {
+      serial.current++
+      setLocal(localRoom(data.rules.classic.cards))
+      return true
+    }
+    if (local) {
+      // A file read or profile import can finish after the dialog has closed.
+      if (action === 'images') {
+        setLocal(current => current === local ? updateLocal(local, action, extra) : current)
+        return true
+      }
+      try {
+        setLocal(updateLocal(local, action, extra))
+        return true
+      } catch (error) {
+        toast.error(error.message)
+        return false
+      }
+    }
     return request({ action, code: room?.code, version: room?.version, dealt: room?.dealt, ...extra })
   }
 
+  if (local) return { rules: data.rules, room: localView(local), act, busy: false, offline: false }
   return { ...data, busy, offline, act }
 }
