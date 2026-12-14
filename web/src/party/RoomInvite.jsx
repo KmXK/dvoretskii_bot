@@ -4,6 +4,7 @@ import { api } from '../api/client'
 import { useAuth } from '../context/useAuth'
 import { useToast } from '../context/useToast'
 import { titles } from './links'
+import RoomQR from './RoomQR'
 
 export default function RoomInvite({ game, code, invite, className, codeClass, buttonClass }) {
   const { mode, webApp } = useAuth()
@@ -60,10 +61,11 @@ export default function RoomInvite({ game, code, invite, className, codeClass, b
   }
 
   return <>
-    <div className={className}>
+    <div className={'party-invite ' + className}>
       <button type="button" className={codeClass} aria-label={'Скопировать код ' + code} onClick={() => copy(code)}>
         {code} <Copy size={16} />
       </button>
+      <RoomQR game={game} code={code} url={url} />
       <button type="button" className={buttonClass} onClick={share} disabled={busy} aria-busy={busy}>
         {busy ? <LoaderCircle size={16} className="animate-spin" /> : <Send size={16} />} Пригласить
       </button>
