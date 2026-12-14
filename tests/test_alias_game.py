@@ -280,3 +280,53 @@ def test_score_goal_equal_turns_tiebreak_and_skip_penalty():
     assert r.phase == "end" and r.scores == [1, 2]
     play(r, 1, "rematch", 500)
     assert r.scores == [0, 0] and r.goal == 1
+
+
+def test_review_corrects_only_the_current_turn_and_rechecks_winner():
+    r = table()
+    play(r, 1, "goal", goal=1)
+    play(r, 1, "start")
+    play(r, 1, "begin")
+    play(r, 1, "award", 60, team=0)
+    assert r.result["cards"] == [] and r.result["delta"] == [1, 0]
+    play(r, 1, "next", 61)
+    assert r.view(3, 61)["result"] is None
+    with pytest.raises(GameError):
+        play(r, 1, "correct_last", 61, team=1)
+    play(r, 2, "begin", 62)
+    first = r.word
+    play(r, 2, "hit", 63)
+    second = r.word
+    play(r, 2, "skip", 64)
+    last = r.word
+    assert first not in json.dumps(r.view(3, 64), ensure_ascii=False)
+    r.tick(122)
+    assert r.view(3, 122)["result"] is None
+    play(r, 2, "award", 122, team=1)
+    original = r.view(3, 122)
+    assert original["result"]["cards"] == [dict(word=first, hit=True), dict(word=second, hit=False)]
+    assert original["result"]["word"] == last
+    assert r.phase == "summary" and r.scores == [1, 1]
+    deck = r.deck.copy()
+    for seat, action, data in [
+        (3, "correct", dict(index=1, hit=True)), (3, "correct_last", dict(team=0)),
+        (1, "correct_last", dict(team=True)), (1, "correct_last", dict(team=2)),
+        (2, "correct", dict(index=0, hit=1)), (2, "correct", dict(index=True, hit=False)),
+        (2, "correct", dict(index=-1, hit=False)), (2, "correct", dict(index=2, hit=False)),
+    ]:
+        with pytest.raises(GameError):
+            play(r, seat, action, 123, **data)
+    play(r, 2, "correct", 124, index=1, hit=True)
+    assert r.phase == "end" and r.scores == [1, 3]
+    assert r.result["delta"] == [0, 3] and r.hits == 2 and r.skips == 0
+    assert not original["result"]["cards"][1]["hit"]
+    with pytest.raises(GameError):
+        r.play(1, dict(action="correct_last", stage=original["stage"], team=0), {}, 125)
+    play(r, 1, "correct_last", 126, team=0)
+    assert r.phase == "summary" and r.scores == [2, 2]
+    play(r, 1, "correct_last", 127, team=-1)
+    assert r.phase == "end" and r.scores == [1, 2]
+    play(r, 1, "correct", 128, index=1, hit=False)
+    assert r.scores == [1, 0] and r.deck == deck and r.word == last
+    play(r, 1, "rematch", 129)
+    assert r.scores == [0, 0] and r.result is None

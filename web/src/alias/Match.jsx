@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { motion as Motion } from 'framer-motion'
-import { ArrowDown, ArrowRight, ArrowUp, EyeOff, Play, RotateCcw, Trophy, Users } from 'lucide-react'
-import { Bubbles, Cover } from './Art'
+import { AnimatePresence } from 'framer-motion'
+import { ArrowDown, ArrowRight, ArrowUp, Check, EyeOff, Play, RotateCcw, Trophy, Users, X } from 'lucide-react'
+import { Bubbles } from './Art'
+import WordCard from './WordCard'
 import { goalTitle, roomTeams } from './teams'
 
 function Clock({ deadline }) {
@@ -17,28 +18,68 @@ function Clock({ deadline }) {
   </div>
 }
 
+function TurnScores({ teams, scores, delta }) {
+  return <table className="al-totals" aria-label="Счёт команд" aria-live="polite">
+    <thead><tr><th>Команда</th><th>За ход</th><th>Всего</th></tr></thead>
+    <tbody>{teams.map((team, i) => <tr key={i} data-team={i}>
+      <th scope="row"><b><team.Icon size={18} />{team.title}</b></th>
+      <td className={delta[i] > 0 ? 'al-gain' : delta[i] < 0 ? 'al-loss' : ''}>
+        {delta[i] > 0 ? '+' : ''}{delta[i]}
+      </td>
+      <td><strong>{scores[i]}</strong></td>
+    </tr>)}</tbody>
+  </table>
+}
+
+function TurnWords({ result, teams, editable, busy, act }) {
+  return <div className="al-panel al-review">
+    <div className="al-row">
+      <h2>Слова хода</h2>
+      <small>Угадано {result.hits} · Пропущено {result.skips}</small>
+    </div>
+    {!!result.cards.length && <ol>{result.cards.map(({ word, hit }, index) => <li className="al-row" key={index}>
+      <b>{word}</b>
+      {editable ? <div className="al-marks">
+        {[false, true].map(value => <button key={String(value)} className={value ? 'al-gain' : 'al-loss'}
+          disabled={busy} aria-pressed={hit === value} aria-label={(value ? 'Угадали' : 'Пропуск') + ' · ' + word}
+          onClick={() => hit !== value && act('correct', { index, hit: value })}>
+          {value ? <Check /> : <X />}{value ? '+1' : '−1'}
+        </button>)}
+      </div> : <b className={hit ? 'al-gain' : 'al-loss'}>{hit ? '+1' : '−1'}</b>}
+    </li>)}</ol>}
+    <div className="al-result">
+      <small>Последнее слово</small>
+      <h2>{result.word}</h2>
+      {editable ? <select aria-label="Кто угадал последнее слово" value={result.team} disabled={busy}
+        onChange={event => act('correct_last', { team: Number(event.target.value) })}>
+        {teams.map(({ title }, i) => <option key={i} value={i}>{title} +1</option>)}
+        <option value={-1}>Никто не угадал</option>
+      </select> : <b>{result.team === -1 ? 'Никто не угадал' : teams[result.team].title + ' +1'}</b>}
+    </div>
+  </div>
+}
+
 function Summary({ room, act, host, busy }) {
   const { result, scores } = room
   const teams = roomTeams(room)
   const winners = teams.filter((_, i) => scores[i] === Math.max(...scores))
   const end = room.phase === 'end'
   const next = room.players.find(p => p.id === room.queue[(room.turn + 1) % room.queue.length])
-  return <div className="al-panel al-center">
-    {end && <Trophy className="text-gold" size={54} />}
-    <h1>{!end ? 'Итоги хода' : winners.length === 1 ? 'Победили «' + winners[0].title + '»!' : 'Ничья!'}</h1>
-    <p>Угадано +{result.hits} · Пропущено {result.skips ? '−' + result.skips : 0}</p>
-    <div className="al-result">
-      <small>Последнее слово</small>
-      <h2>{result.word}</h2>
-      <b>{result.team === -1 ? 'Никто не угадал' : teams[result.team].title + ' +1'}</b>
+  const editable = host || room.control
+  return <>
+    <div className="al-panel al-standing">
+      <h1>{end && <Trophy className="text-gold" size={32} />}
+        {!end ? 'Итоги хода' : winners.length === 1 ? 'Победили «' + winners[0].title + '»!' : 'Ничья!'}</h1>
+      <TurnScores teams={teams} scores={scores} delta={result.delta} />
     </div>
+    <TurnWords result={result} teams={teams} editable={editable} busy={busy} act={act} />
     {end ? host ? <>
       <button className="al-main" disabled={busy} onClick={() => act('rematch')}><RotateCcw />Реванш</button>
       <button className="al-alt" disabled={busy} onClick={() => act('reset')}>В лобби</button>
     </> : <p>Ждём решения ведущего</p>
-      : host || room.control ? <button className="al-main" disabled={busy} onClick={() => act('next')}>
+      : editable ? <button className="al-main" disabled={busy} onClick={() => act('next')}>
         Дальше · {next.name} <ArrowRight /></button> : <p>Дальше объясняет {next.name}</p>}
-  </div>
+  </>
 }
 
 export default function Match(props) {
@@ -54,14 +95,14 @@ export default function Match(props) {
     if (last) navigator.vibrate?.([180, 90, 180])
   }, [last])
   return <section className="al-match al-stack">
-    <div className="al-score">
+    {!result && <div className="al-score">
       {scores.map((score, i) => {
         const { Icon, title } = teams[i]
-        return <div key={i} data-team={i} className={speaker.team === i && !result ? 'active' : ''}>
+        return <div key={i} data-team={i} className={speaker.team === i ? 'active' : ''}>
           <b><Icon size={16} />{title}</b><strong>{score}</strong>
         </div>
       })}
-    </div>
+    </div>}
     <div className="al-row"><b>{team.title} · {speaker.name}</b><small>{room.goal ? goalTitle(room.goal) : `Ход ${turn + 1} из ${queue.length}`}</small></div>
     {phase === 'ready' && <div className="al-center al-panel">
       <Bubbles />
@@ -77,18 +118,11 @@ export default function Match(props) {
         <Users size={24} /><div><h2>Последнее слово!</h2><p>Теперь угадывают все команды</p></div>
       </div>}
       {control ? <>
-        <Motion.div key={room.stage} className="al-word" initial={{ y: -7, rotate: -1 }} animate={{ y: 0, rotate: 0 }}
-          transition={{ duration: .14 }}
-          drag={playing && !busy ? 'y' : false} dragConstraints={{ top: 0, bottom: 0 }}
-          dragElastic={0.55} dragMomentum={false}
-          onDragEnd={(_, { offset }) => {
-            if (!playing || busy || Math.abs(offset.y) < 52 || Math.abs(offset.x) > Math.abs(offset.y)) return
-            act(offset.y < 0 ? 'hit' : 'skip')
-          }}>
-          <div className="al-row"><b>{allPacks[room.source]?.title}</b><Cover id={room.source} /></div>
-          <strong lang="ru" className={room.word.length > 18 ? 'long' : ''}>{room.word}</strong>
-          <div className="al-row"><b>Угадано · {room.hits}</b><b>Пропущено · {room.skips}</b></div>
-        </Motion.div>
+        <div className="al-deck">
+          <AnimatePresence custom={room.hits}>
+            <WordCard key={room.hits + room.skips} room={room} pack={allPacks[room.source]} act={act} busy={busy} />
+          </AnimatePresence>
+        </div>
         {last ? <>
           <h2>Кто угадал первым?</h2>
           <div className="al-buttons">

@@ -253,6 +253,23 @@ class Room:
         else:
             raise GameError("Действие недоступно в лобби.")
 
+    def finish_turn(self, cards, team):
+        self.hits = sum(card["hit"] for card in cards)
+        self.skips = len(cards) - self.hits
+        delta = [0] * self.teams
+        delta[self.players[self.queue[self.turn]].team] = self.hits - self.skips
+        if team >= 0:
+            delta[team] += 1
+        self.scores = [score + change for score, change in zip(self.before_turn, delta)]
+        self.result = dict(word=self.word, team=team, cards=cards, delta=delta,
+                           hits=self.hits, skips=self.skips)
+        finished = self.turn + 1 == len(self.queue)
+        if self.goal:
+            best = max(self.scores)
+            finished = ((self.turn + 1) % self.teams == 0 and best >= self.goal
+                        and self.scores.count(best) == 1)
+        self.phase = "end" if finished else "summary"
+
     def play(self, seat, body, library, now):
         action = body.get("action")
         check(body.get("stage") == self.stage, "Игра уже изменилась. Проверьте экран.")
@@ -271,6 +288,7 @@ class Room:
                     self.withdraw(owner)
             self.phase = "lobby"
             self.queue = []
+            self.cards = []
             self.scores = []
             self.word = self.proxy = self.result = None
         elif action == "take":
@@ -280,11 +298,14 @@ class Room:
         elif self.phase == "ready" and action == "begin":
             check(seat == self.device)
             self.phase = "play"
+            self.before_turn = self.scores.copy()
+            self.cards = []
             self.deadline = now + 60
             self.draw()
         elif self.phase == "play" and action in ("hit", "skip"):
             check(seat == self.device)
             team = self.players[self.queue[self.turn]].team
+            self.cards.append(dict(word=self.word, hit=action == "hit"))
             self.scores[team] += 1 if action == "hit" else -1
             if action == "hit":
                 self.hits += 1
@@ -295,15 +316,20 @@ class Room:
             check(seat == self.device)
             team = body.get("team")
             check(type(team) is int and -1 <= team < self.teams)
-            if team >= 0:
-                self.scores[team] += 1
-            self.result = dict(word=self.word, team=team, hits=self.hits, skips=self.skips)
-            finished = self.turn + 1 == len(self.queue)
-            if self.goal:
-                best = max(self.scores)
-                finished = ((self.turn + 1) % self.teams == 0 and best >= self.goal
-                            and self.scores.count(best) == 1)
-            self.phase = "end" if finished else "summary"
+            self.finish_turn(self.cards, team)
+            self.cards = []
+        elif self.phase in ("summary", "end") and action in ("correct", "correct_last"):
+            check(seat in (self.host, self.device))
+            cards, team = self.result["cards"], self.result["team"]
+            if action == "correct":
+                index, hit = body.get("index"), body.get("hit")
+                check(type(index) is int and 0 <= index < len(cards) and type(hit) is bool)
+                cards = cards.copy()
+                cards[index] = dict(word=cards[index]["word"], hit=hit)
+            else:
+                team = body.get("team")
+                check(type(team) is int and -1 <= team < self.teams)
+            self.finish_turn(cards, team)
         elif self.phase == "summary" and action == "next":
             check(seat in (self.host, self.device))
             self.turn = (self.turn + 1) % len(self.queue)

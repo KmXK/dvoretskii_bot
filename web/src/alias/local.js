@@ -78,11 +78,27 @@ function start(r, packs) {
   r.deck = []
 }
 
+function finishTurn(r, played, team) {
+  const speaker = r.players.find(p => p.id === r.queue[r.turn])
+  r.hits = played.filter(card => card.hit).length
+  r.skips = played.length - r.hits
+  const delta = r.scores.map(() => 0)
+  delta[speaker.team] = r.hits - r.skips
+  if (team >= 0) delta[team]++
+  r.scores = r.beforeTurn.map((score, i) => score + delta[i])
+  r.result = { word: r.word, team, cards: played, delta, hits: r.hits, skips: r.skips }
+  const best = Math.max(...r.scores)
+  const finished = r.goal
+    ? (r.turn + 1) % r.teams === 0 && best >= r.goal && r.scores.filter(n => n === best).length === 1
+    : r.turn + 1 === r.queue.length
+  r.phase = finished ? 'end' : 'summary'
+}
+
 export function localAction(room, action, body, packs, now) {
   if (action === 'leave') return null
   const r = { ...room, stage: room.stage + 1 }
   if (action === 'reset') {
-    return { ...r, phase: 'lobby', result: null, queue: [], scores: [], deck: [], words: [], word: null }
+    return { ...r, phase: 'lobby', result: null, queue: [], scores: [], deck: [], words: [], played: [], word: null }
   }
   const { id, name, team } = body
   if (r.phase === 'lobby') {
@@ -114,12 +130,15 @@ export function localAction(room, action, body, packs, now) {
     start(r, packs)
   } else if (r.phase === 'ready' && action === 'begin') {
     r.phase = 'play'
+    r.beforeTurn = r.scores
+    r.played = []
     r.deadline = now + 60000
     draw(r)
   } else if (r.phase === 'play') {
     if (now >= r.deadline) r.phase = 'last'
     else if (action === 'hit' || action === 'skip') {
       const speaker = r.players.find(p => p.id === r.queue[r.turn])
+      r.played = [...r.played, { word: r.word, hit: action === 'hit' }]
       r.scores = [...r.scores]
       r.scores[speaker.team] += action === 'hit' ? 1 : -1
       if (action === 'hit') r.hits++
@@ -127,19 +146,23 @@ export function localAction(room, action, body, packs, now) {
       draw(r)
     }
   } else if (r.phase === 'last' && action === 'award') {
-    r.scores = [...r.scores]
-    if (team >= 0) r.scores[team]++
-    r.result = { word: r.word, team, hits: r.hits, skips: r.skips }
-    const best = Math.max(...r.scores)
-    const finished = r.goal
-      ? (r.turn + 1) % r.teams === 0 && best >= r.goal && r.scores.filter(n => n === best).length === 1
-      : r.turn + 1 === r.queue.length
-    r.phase = finished ? 'end' : 'summary'
-  } else if (r.phase === 'summary' && action === 'next') {
-    r.turn = (r.turn + 1) % r.queue.length
-    r.hits = r.skips = 0
-    r.result = null
-    r.phase = 'ready'
+    finishTurn(r, r.played, team)
+    r.played = []
+  } else if (r.phase === 'summary' || r.phase === 'end') {
+    const { cards, team: awarded } = r.result
+    if (action === 'correct') {
+      const { index, hit } = body
+      if (!Number.isInteger(index) || !cards[index] || typeof hit !== 'boolean') return room
+      finishTurn(r, cards.map((card, i) => i === index ? { ...card, hit } : card), awarded)
+    } else if (action === 'correct_last') {
+      if (!Number.isInteger(team) || team < -1 || team >= r.teams) return room
+      finishTurn(r, cards, team)
+    } else if (r.phase === 'summary' && action === 'next') {
+      r.turn = (r.turn + 1) % r.queue.length
+      r.hits = r.skips = 0
+      r.result = null
+      r.phase = 'ready'
+    }
   }
   return r
 }
