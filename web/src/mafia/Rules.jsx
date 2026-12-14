@@ -1,6 +1,14 @@
 import { useState } from 'react'
-import { Moon, Sun, Trophy } from 'lucide-react'
+import { ChevronDown, CircleHelp, ExternalLink, Moon, MoonStar, Sun, Trophy, Vote } from 'lucide-react'
 import { Portrait, RoleInfo } from './Cards'
+
+const chapters = [
+  ['first', 'Подготовка и первая ночь', <MoonStar />],
+  ['day', 'Утро и обсуждение', <Sun />],
+  ['vote', 'Голосование и равенство голосов', <Vote />],
+  ['night', 'Ночные ходы и их результаты', <Moon />],
+  ['examples', 'Примеры за столом', <CircleHelp />],
+]
 
 export default function Rules({ rules }) {
   const [key, setKey] = useState('classic')
@@ -18,8 +26,24 @@ export default function Rules({ rules }) {
       <section className="mf-box space-y-3">
         <h2>{info.summary}</h2>
         <p className="mf-line"><Moon />{info.order}</p>
-        <p className="mf-line"><Sun />Днём обсудите события ночи и проголосуйте. Игрок с большинством голосов покидает стол.</p>
         <p className="mf-line"><Trophy />{info.goal}</p>
+      </section>
+      <section key={key} className="mf-guide mf-box">
+        {chapters.map(([id, title, icon]) => (
+          <details key={id}>
+            <summary className="mf-line">
+              {icon}<span className="flex-1">{title}</span><ChevronDown />
+            </summary>
+            <ol>
+              {info[id].map(step => <li key={step}>{step}</li>)}
+            </ol>
+          </details>
+        ))}
+        {key === 'sport' && (
+          <a className="mf-line mf-gold" href="https://fiim.world/fiim-rules" target="_blank" rel="noreferrer">
+            <ExternalLink />Турнирные правила ФИИМ
+          </a>
+        )}
       </section>
       <h2>Роли за столом</h2>
       <div className="mf-rules">

@@ -56,6 +56,18 @@ def test_manual_private_deal_and_notes(key):
     assert not t.rooms.active and not t.rooms.rooms
 
 
+@pytest.mark.parametrize("key", PRESETS)
+def test_rules_have_complete_chapters_and_roles(key):
+    guide = catalog()[key]
+    for chapter in ("first", "day", "vote", "night", "examples"):
+        assert len(guide[chapter]) >= 2
+        assert all(step.strip() for step in guide[chapter])
+    assert guide["goal"] and guide["order"]
+    roles = {c["name"] for c in guide["cards"] if c["count"] or c["name"] == CIVILIAN}
+    assert set(guide["order"].split(" → ")) == roles - {CIVILIAN}
+    assert all(c["text"] for c in guide["cards"] if c["name"] in roles)
+
+
 def test_all_roles_available_and_rules_do_not_change_counts():
     t = Table(2)
     initial = t.rooms.request(1, "", None, 1)

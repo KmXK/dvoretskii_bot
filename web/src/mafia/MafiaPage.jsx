@@ -73,7 +73,7 @@ export default function MafiaPage() {
               : room.host ? <Host {...props} /> : tab === 'room' && <SecretCard room={room} />}
             {room && <RoomActions {...props} />}
           </div>
-          {tab === 'rules' && <Rules rules={rules} />}
+          <div hidden={tab !== 'rules'}><Rules rules={rules} /></div>
         </Motion.div>
       </>}
     </div>
