@@ -204,3 +204,33 @@ html.light .spy { --accent: var(--color-amber-800); }
 .short .dossier-info b { font-size: 19px; }
 .short .dossier-place { font-size: 13px; margin: 5px auto 0; }
 .short .dossier-place svg { display: none; }
+
+.spy-handoff { width: min(100%, 470px); margin-inline: auto; }
+.spy-row.spy-groups { justify-content: flex-start; gap: 7px; }
+.spy-names { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.spy-select { display: block; width: 100%; margin-top: 6px; border-radius: 12px; padding: 10px 12px; background: var(--color-spotify-dark); }
+.spy-progress { display: flex; gap: 5px; }
+.spy-progress span { height: 4px; background: var(--line); border-radius: 5px; flex: 1; }
+.spy-progress .filled { background: var(--color-gold); }
+.spy .spy-pass { gap: 13px; }
+.spy-recipient { text-align: center; display: grid; gap: 5px; }
+.spy-recipient small, .spy-recipient h2 { display: flex; align-items: center; justify-content: center; gap: 7px; }
+.spy-recipient h2 { font-size: 22px; line-height: 1.15; }
+.spy-recipient .spy-badge { background: var(--color-gold-soft); color: var(--accent); }
+.spy-pass .spy-card { height: clamp(365px, 47svh, 406px); }
+.spy-speaker { display: grid; gap: 4px; border: 1px solid var(--line); border-radius: 16px; background: var(--color-gold-soft); padding: 14px; }
+.spy-speaker b { font-size: 19px; color: var(--accent); }
+.spy-revealed { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr)); gap: 10px; perspective: 900px; }
+.spy-result {
+  display: grid; position: relative; align-content: start; text-align: center; overflow: hidden;
+  border-radius: 15px; border: 1px solid var(--line); padding-bottom: 12px;
+  background: var(--color-slate-950); color: white;
+}
+.spy-result img { width: 100%; aspect-ratio: 1.24; object-fit: cover; mask-image: linear-gradient(black 72%, transparent); }
+.spy-result b { padding: 0 7px; }
+.spy-result small { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .12em; }
+.spy-result .spy-agent-text { color: var(--color-orange-300); }
+.spy-result .spy-local-text { color: var(--color-teal-200); }
+.spy-result-number, .spy-result svg { position: absolute; top: 6px; border-radius: 8px; background: var(--color-slate-950); }
+.spy-result-number { left: 6px; font-size: 11px; font-weight: 700; padding: 2px 6px; }
+.spy-result svg { right: 6px; color: var(--color-gold); padding: 3px; width: 24px; height: 24px; }

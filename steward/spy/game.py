@@ -30,6 +30,7 @@ class Player:
     seat: int
     name: str
     seen: float
+    guest_of: int | None = None
     left: bool = False
     last_message: float = -10
 
@@ -55,12 +56,41 @@ class Room:
     messages: list[dict] = field(default_factory=list)
     events: list[str] = field(default_factory=list)
 
-    def add(self, name, now):
+    def add(self, name, now, guest_of=None):
         check(self.phase == "lobby", "Партия уже идёт.")
         check(len(self.players) < LIMIT, "В комнате нет мест.")
         seat = next(i for i in range(1, LIMIT + 1) if i not in self.players)
-        self.players[seat] = Player(seat, name, now)
+        self.players[seat] = Player(seat, name, now, guest_of)
         return seat
+
+    def seats_for(self, owner):
+        return [owner] + [s for s, p in self.players.items() if p.guest_of == owner]
+
+    def turn(self, seats):
+        if self.phase == "deal":
+            pending = self.active - self.ready
+        elif self.phase == "vote":
+            pending = self.voters - self.votes.keys()
+        else:
+            return None
+        return next((s for s in seats if s in pending), None)
+
+    def device_action(self, owner, action, body, now):
+        seats = self.seats_for(owner)
+        if action == "add_guest":
+            name = body.get("name")
+            check(isinstance(name, str) and 0 < len(name.strip()) <= 28, "Введите имя гостя.")
+            self.add(name.strip(), now, guest_of=owner)
+        elif action == "remove_guest":
+            guest = body.get("seat")
+            check(self.phase == "lobby" and type(guest) is int and guest in seats[1:])
+            self.leave(guest)
+        else:
+            actor = body.get("seat", owner)
+            check(type(actor) is int and actor in seats)
+            if len(seats) > 1 and (action == "vote" or (action == "ready" and self.phase == "deal")):
+                check(actor == self.turn(seats), "Сейчас очередь другого игрока.")
+            self.play(actor, action, body, now)
 
     def transition(self, phase):
         self.stage += 1
@@ -84,30 +114,42 @@ class Room:
         self.summary = reason
         self.transition("end")
 
-    def eliminate(self, seat, reason):
+    def record_exit(self, seat, reason):
         self.active.remove(seat)
         self.events.append(f"{reason} · №{seat} {self.players[seat].name}")
-        if not (self.spies & self.active):
+
+    def check_winner(self):
+        if not self.active:
+            self.finish("draw", "Все игроки покинули стол.")
+        elif not (self.spies & self.active):
             self.finish("locals", "В игре не осталось шпионов.")
         elif len(self.active) == 1:
             self.finish("spies", "Шпион остался за столом один.")
 
     def leave(self, seat):
-        if self.phase == "lobby":
-            del self.players[seat]
-        else:
-            self.players[seat].left = True
-            if seat in self.active and self.phase != "end":
-                self.eliminate(seat, "Выход")
-                if self.phase in ("talk", "vote"):
-                    self.discuss()
-                elif self.phase == "deal":
-                    self.advance()
-            elif self.phase == "vote":
+        self.leave_seats([seat])
+
+    def leave_seats(self, seats):
+        # A disconnected phone leaves in one step, before deciding the winner.
+        for seat in seats:
+            if self.phase == "lobby":
+                del self.players[seat]
+            else:
+                self.players[seat].left = True
                 self.votes.pop(seat, None)
-                self.advance()
-        if seat == self.host:
-            self.host = next((s for s, p in self.players.items() if not p.left), 0)
+        if self.host in seats:
+            self.host = next((s for s, p in self.players.items() if not p.left and not p.guest_of), 0)
+        if self.phase in ("lobby", "end"):
+            return
+        leaving = self.active.intersection(seats)
+        for seat in sorted(leaving):
+            self.record_exit(seat, "Выход")
+        if leaving:
+            self.check_winner()
+            if self.phase in ("talk", "vote"):
+                self.discuss()
+                return
+        self.advance()
 
     def resolve(self):
         totals = Counter(self.votes.values())
@@ -118,7 +160,8 @@ class Room:
             self.runoff = leaders
             return
         reason = "Жребий" if len(leaders) > 1 else f"Совет {self.round} · голосов {top}"
-        self.eliminate(rng.choice(sorted(leaders)), reason)
+        self.record_exit(rng.choice(sorted(leaders)), reason)
+        self.check_winner()
         if self.phase != "end":
             self.discuss()
 
@@ -182,14 +225,21 @@ class Room:
 
     def view(self, seat, now):
         finished = self.phase == "end"
+        seats = self.seats_for(seat)
+        shared = len(seats) > 1
+        turn = self.turn(seats)
+        # Shared phones only receive the next unconfirmed card during the deal.
+        card = seat if not shared else turn if self.phase == "deal" else None
         roster = []
         for s, p in self.players.items():
             roster.append(dict(seat=s, name=p.name, left=p.left, online=now - p.seen < 12,
+                               guest=bool(p.guest_of),
                                ready=s in self.ready or s in self.votes, active=s in self.active,
                                spy=(s in self.spies) if finished else None))
         return dict(**self.info(), me=seat, host=self.host, phase=self.phase, stage=self.stage,
                     round=self.round, roster=roster,
-                    spy=seat in self.spies,
-                    location=self.location if finished or seat not in self.spies else None,
-                    voters=sorted(self.voters), vote=self.votes.get(seat), runoff=sorted(self.runoff), winner=self.winner,
+                    seats=seats, turn=turn, spy=card in self.spies if card else None,
+                    location=self.location if finished or (card and card not in self.spies) else None,
+                    voters=sorted(self.voters), vote=None if shared else self.votes.get(seat),
+                    runoff=sorted(self.runoff), winner=self.winner,
                     summary=self.summary, events=self.events, messages=self.messages)

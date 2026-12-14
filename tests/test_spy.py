@@ -193,3 +193,75 @@ async def test_http_room_privacy_permissions_and_hidden_count(monkeypatch):
         assert len({v["location"] for v in views if not v["spy"]}) == 1
         public = await send(4, {**create, "private": False})
         assert (await send(5))["rooms"][0]["code"] == public["room"]["code"]
+
+
+def test_mixed_devices_reveal_one_card_and_one_secret_ballot_at_a_time():
+    lobby = Lobby()
+    code = lobby.request(100, "А", dict(action="create", private=True, count=3), 0)["room"]["code"]
+
+    def send(uid, action=None, **fields):
+        body = None if not action else dict(action=action, stage=room.stage, code=code, **fields)
+        return lobby.request(uid, "", body, 1)["room"]
+
+    room = lobby.rooms[code]
+    assert send(100, "add_guest", name="Б")["seats"] == [1, 2]
+    send(200, "join")
+    with pytest.raises(GameError):
+        send(200, "remove_guest", seat=2)
+    with pytest.raises(GameError):
+        send(200, "chat", seat=2, text="Чужой")
+    send(100, "start")
+    room.spies = {1, 3}
+    first = send(100)
+    assert first["turn"] == 1 and first["spy"] and first["location"] is None
+    with pytest.raises(GameError):
+        send(100, "add_guest", name="В")
+    with pytest.raises(GameError):
+        send(100, "ready", seat=2)
+    with pytest.raises(GameError):
+        send(200, "ready", seat=1)
+    second = send(100, "ready", seat=1)
+    assert second["turn"] == 2 and not second["spy"] and second["location"] == room.location
+    with pytest.raises(GameError):
+        send(100, "ready", seat=1)
+    hidden = send(100, "ready", seat=2)
+    assert hidden["turn"] is hidden["spy"] is hidden["location"] is None
+    send(200, "ready")
+    assert send(100, "chat", seat=2, text="Привет")["messages"][-1]["name"] == "Б"
+    send(100, "ready", seat=1)
+    assert send(100, "ready", seat=2)["phase"] == "vote"
+    with pytest.raises(GameError):
+        send(200, "vote", seat=2, target=1)
+    with pytest.raises(GameError):
+        send(100, "vote", seat=2, target=1)
+    ballot = send(100, "vote", seat=1, target=3)
+    assert ballot["vote"] is None and ballot["turn"] == 2
+    assert ballot["location"] is ballot["spy"] is None
+    send(100, "vote", seat=2, target=3)
+    assert send(200, "vote", target=1)["phase"] == "talk"
+    send(100, "ready", seat=1)
+    assert send(100, "ready", seat=2)["turn"] is None
+    assert send(200, "vote", target=1)["winner"] == "locals"
+    assert send(100, "reset")["seats"] == [1, 2]
+    assert send(100, "remove_guest", seat=2)["seats"] == [1]
+
+
+def test_guest_limit_and_disconnect_as_one_device():
+    lobby = Lobby()
+    code = lobby.request(10, "host", dict(action="create", private=False, count=0), 0)["room"]["code"]
+    cmd = dict(code=code, stage=0)
+    for i in range(10):
+        lobby.request(10, "", dict(**cmd, action="add_guest", name=str(i)), 10)
+    room = lobby.request(20, "next", dict(**cmd, action="join"), 20)["room"]
+    assert room["size"] == 12
+    with pytest.raises(GameError):
+        lobby.request(20, "", dict(**cmd, action="add_guest", name="full"), 25)
+    lobby.request(10, "", None, 60)
+    assert all(p["online"] for p in lobby.request(20, "", None, 64)["room"]["roster"])
+    lobby.request(10, "", dict(**cmd, action="start"), 70)
+    lobby.rooms[code].spies = {1, 4, 9}
+    lobby.request(20, "", None, 115)
+    result = lobby.request(20, "", None, 165)["room"]
+    assert result["host"] == 12 and result["winner"] == "locals"
+    assert [p["seat"] for p in result["roster"] if p["active"]] == [12]
+    assert all(p["left"] for p in result["roster"][:-1])

@@ -1,48 +1,18 @@
 import { useState } from 'react'
 import { motion as Motion } from 'framer-motion'
 import {
-  ArrowRight, Check, ChevronRight, Copy, Dices, Globe2, KeyRound, LockKeyhole,
-  Minus, Plus, Radio, Send, Users,
+  ArrowRight, ChevronRight, Copy, Globe2, KeyRound, LockKeyhole,
+  Plus, Radio, Send, Users, UserPlus,
 } from 'lucide-react'
 import { useToast } from '../context/useToast'
 import { useAuth } from '../context/useAuth'
-import Poster from './Poster'
-
-function Settings({ value, change, busy }) {
-  const { count } = value
-  const fixed = count !== 0
-  return <>
-    <div className="spy-row">
-      <b>Шпионы</b>
-      <button className="spy-chip" aria-pressed={!fixed} disabled={busy}
-        onClick={() => change({ count: fixed ? 0 : 1 })}>
-        <Dices size={16} /> Случайно {!fixed && <Check size={14} />}
-      </button>
-      <div className="spy-step">
-        <button aria-label="На одного меньше" disabled={busy || count <= 1} onClick={() => change({ count: count - 1 })}><Minus size={16} /></button>
-        <strong>{count || '?'}</strong>
-        <button aria-label="На одного больше" disabled={busy || count >= 12} onClick={() => change({ count: count + 1 })}><Plus size={16} /></button>
-      </div>
-    </div>
-    <p className="spy-hint">{fixed
-      ? 'Все увидят число шпионов. Можно выбрать хоть весь стол.'
-      : 'От одного до всех. Точное число узнаете только в финале.'}</p>
-  </>
-}
+import { Settings } from './Table'
 
 export function Lobby({ data, busy, act }) {
   const [settings, setSettings] = useState({ private: false, count: 1 })
   const [code, setCode] = useState(() => new URLSearchParams(location.search).get('code')?.toUpperCase().slice(0, 6) || '')
   function change(patch) { setSettings({ ...settings, ...patch }) }
   return <>
-    <div className="spy-hero">
-      <Poster />
-      <div>
-        <small><Radio size={15} /> 3–12 игроков</small>
-        <h1>Шпион</h1>
-        <p>Вычисли чужого.<br />Или сыграй своего.</p>
-      </div>
-    </div>
     <div className="spy-columns">
       <section className="spy-panel">
         <h2><Plus /> Новая комната</h2>
@@ -81,6 +51,31 @@ export function Lobby({ data, busy, act }) {
   </>
 }
 
+function Guests({ room, act, busy }) {
+  const [name, setName] = useState('')
+  const full = room.size >= 12
+  async function add(e) {
+    e.preventDefault()
+    if (await act('add_guest', { name })) setName('')
+  }
+  return <form className="spy-panel" onSubmit={add}>
+    <h2><UserPlus /> Гости на этом телефоне</h2>
+    <p className="spy-hint">У каждого своя карта и голос. Передавайте телефон по очереди.</p>
+    {room.seats.slice(1).map(seat => {
+      const guest = room.roster.find(p => p.seat === seat)
+      return <div key={seat} className="spy-row">
+        <b>№{seat} · {guest.name}</b>
+        <button type="button" className="spy-link" disabled={busy}
+          onClick={() => act('remove_guest', { seat })}>Убрать</button>
+      </div>
+    })}
+    {full ? <p>Все места заняты</p> : <div className="spy-row">
+      <input aria-label="Имя гостя" placeholder="Имя гостя" value={name} maxLength={28} onChange={e => setName(e.target.value)} />
+      <button className="spy-alt" disabled={busy || !name.trim()}><Plus size={16} /> Добавить</button>
+    </div>}
+  </form>
+}
+
 export function Waiting({ data, busy, act }) {
   const { room, invite } = data
   const toast = useToast()
@@ -99,20 +94,23 @@ export function Waiting({ data, busy, act }) {
     if (mode === 'miniapp') webApp.openTelegramLink(link)
     else window.open(link, '_blank', 'noopener,noreferrer')
   }
-  return <section className="spy-panel">
-    <h2>{room.private ? <LockKeyhole /> : <Globe2 />} {room.private ? 'Вход по коду' : 'Открытая комната'}</h2>
-    <div className="spy-row">
-      <button className="spy-ticket" onClick={copy} aria-label={'Скопировать код ' + room.code}>{room.code} <Copy size={17} /></button>
-      <button className="spy-alt" onClick={share}><Send size={16} /> Пригласить</button>
-    </div>
-    {room.me === room.host ? <>
-      <Settings value={room} busy={busy} change={patch => act('settings', patch)} />
-      <button className="spy-main" disabled={busy || missing > 0} onClick={() => act('start')}>
-        {missing > 0 ? 'Ждём ещё · ' + missing : 'Раздать роли'} <ArrowRight size={17} />
-      </button>
-    </> : <>
-      <p>{room.count ? 'Шпионов · ' + room.count : 'Число шпионов скрыто'}</p>
-      <p className="spy-hint">Ведущий начнёт партию, когда все соберутся.</p>
-    </>}
-  </section>
+  return <>
+    <section className="spy-panel">
+      <h2>{room.private ? <LockKeyhole /> : <Globe2 />} {room.private ? 'Вход по коду' : 'Открытая комната'}</h2>
+      <div className="spy-row">
+        <button className="spy-ticket" onClick={copy} aria-label={'Скопировать код ' + room.code}>{room.code} <Copy size={17} /></button>
+        <button className="spy-alt" onClick={share}><Send size={16} /> Пригласить</button>
+      </div>
+      {room.me === room.host ? <>
+        <Settings value={room} busy={busy} change={patch => act('settings', patch)} />
+        <button className="spy-main" disabled={busy || missing > 0} onClick={() => act('start')}>
+          {missing > 0 ? 'Ждём ещё · ' + missing : 'Раздать роли'} <ArrowRight size={17} />
+        </button>
+      </> : <>
+        <p>{room.count ? 'Шпионов · ' + room.count : 'Число шпионов скрыто'}</p>
+        <p className="spy-hint">Ведущий начнёт партию, когда все соберутся.</p>
+      </>}
+    </section>
+    <Guests room={room} busy={busy} act={act} />
+  </>
 }

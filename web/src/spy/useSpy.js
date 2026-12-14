@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api/client'
 import { useToast } from '../context/useToast'
 
-export function useSpy() {
+export function useSpy(enabled) {
   const toast = useToast()
   const [data, setData] = useState(null)
   const [offline, setOffline] = useState(false)
@@ -41,6 +41,7 @@ export function useSpy() {
 
   const inRoom = !!room
   useEffect(() => {
+    if (!enabled) return
     let timer
     let disposed = false
     async function poll() {
@@ -57,7 +58,7 @@ export function useSpy() {
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', refresh)
     }
-  }, [request, inRoom])
+  }, [request, inRoom, enabled])
 
   function act(action, extra) {
     return request({ action, code: room?.code, stage: room?.stage, ...extra })

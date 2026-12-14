@@ -22,7 +22,7 @@ function Seal() {
   </svg>
 }
 
-export default function RoleCard({ room, act, busy, me }) {
+export default function RoleCard({ room, act, busy, me, pass = false }) {
   const [shown, setShown] = useState(false)
   const [seen, setSeen] = useState(false)
   const deal = room.phase === 'deal'
@@ -33,7 +33,11 @@ export default function RoleCard({ room, act, busy, me }) {
   useEffect(() => {
     function hide() { setShown(false) }
     document.addEventListener('visibilitychange', hide)
-    return () => document.removeEventListener('visibilitychange', hide)
+    window.addEventListener('pagehide', hide)
+    return () => {
+      document.removeEventListener('visibilitychange', hide)
+      window.removeEventListener('pagehide', hide)
+    }
   }, [])
 
   return <>
@@ -41,12 +45,16 @@ export default function RoleCard({ room, act, busy, me }) {
       animate={{ rotate: 0, scale: 1, opacity: 1 }} transition={{ type: 'spring', stiffness: 280, damping: 20 }}
       className={'spy-card' + (deal ? '' : ' short')} aria-pressed={shown}
       aria-label={shown ? `${role}. ${place}. ${hint}. Скрыть роль` : 'Открыть роль'}
-      onClick={() => { setSeen(true); setShown(!shown) }}>
+      disabled={busy} onClick={() => {
+        if (pass && !shown) navigator.vibrate?.(18)
+        setSeen(true)
+        setShown(!shown)
+      }}>
       <span className="spy-flip">
         <span className="spy-back" aria-hidden={shown}>
           {deal && <span className="dossier-id">Досье №{number}</span>}
           <Seal />
-          <span className="dossier-open">{deal ? 'Открыть досье' : 'Посмотреть свою роль'}</span>
+          <span className="dossier-open">{pass ? 'Это я · Открыть' : deal ? 'Открыть досье' : 'Посмотреть свою роль'}</span>
           {deal && <small>Только для вас</small>}
         </span>
         <span className={'spy-front ' + (room.spy ? 'agent' : 'local')} aria-hidden={!shown}>
@@ -66,7 +74,7 @@ export default function RoleCard({ room, act, busy, me }) {
     </Motion.button>
     {deal && <button className="spy-main" disabled={busy || me.ready || !seen} onClick={() => {
       setShown(false)
-      act('ready')
-    }}><Check size={18} /> {me.ready ? 'Ждём остальных' : 'Я запомнил роль'}</button>}
+      act('ready', { seat: me.seat })
+    }}><Check size={18} /> {pass ? 'Скрыть и передать' : me.ready ? 'Ждём остальных' : 'Я запомнил роль'}</button>}
   </>
 }

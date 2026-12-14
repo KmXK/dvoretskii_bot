@@ -27,7 +27,7 @@ class Lobby:
     def leave(self, uid):
         code, seat = self.members.pop(uid)
         room = self.rooms[code]
-        room.leave(seat)
+        room.leave_seats(room.seats_for(seat))
         if not room.host:
             del self.rooms[code]
 
@@ -39,7 +39,8 @@ class Lobby:
             return None, None
         code, seat = self.members[uid]
         room = self.rooms[code]
-        room.players[seat].seen = now
+        for owned in room.seats_for(seat):
+            room.players[owned].seen = now
         return room, seat
 
     def request(self, uid, name, body, now):
@@ -71,7 +72,7 @@ class Lobby:
                     check(room.host == seat and room.phase == "lobby")
                     room.count, _ = settings({**body, "private": room.private})
                 else:
-                    room.play(seat, action, body, now)
+                    room.device_action(seat, action, body, now)
         if room:
             return {"room": room.view(seat, now), "places": PLACES}
         return {"room": None, "rooms": [
