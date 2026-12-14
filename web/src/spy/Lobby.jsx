@@ -2,14 +2,14 @@ import { useState } from 'react'
 import { motion as Motion } from 'framer-motion'
 import {
   ArrowRight, Check, ChevronRight, Copy, Dices, Globe2, KeyRound, LockKeyhole,
-  Minus, Plus, Radio, Send, Timer, Users,
+  Minus, Plus, Radio, Send, Users,
 } from 'lucide-react'
 import { useToast } from '../context/useToast'
 import { useAuth } from '../context/useAuth'
 import Poster from './Poster'
 
 function Settings({ value, change, busy }) {
-  const { count, minutes } = value
+  const { count } = value
   const fixed = count !== 0
   return <>
     <div className="spy-row">
@@ -27,16 +27,11 @@ function Settings({ value, change, busy }) {
     <p className="spy-hint">{fixed
       ? 'Все увидят число шпионов. Можно выбрать хоть весь стол.'
       : 'От одного до всех. Точное число узнаете только в финале.'}</p>
-    <div className="spy-row">
-      <b>Обсуждение</b>
-      <div className="spy-segment">{[3, 5, 8, 12].map(m =>
-        <button key={m} disabled={busy} aria-pressed={minutes === m} onClick={() => change({ minutes: m })}>{m} мин</button>)}</div>
-    </div>
   </>
 }
 
 export function Lobby({ data, busy, act }) {
-  const [settings, setSettings] = useState({ private: false, count: 1, minutes: 5 })
+  const [settings, setSettings] = useState({ private: false, count: 1 })
   const [code, setCode] = useState(() => new URLSearchParams(location.search).get('code')?.toUpperCase().slice(0, 6) || '')
   function change(patch) { setSettings({ ...settings, ...patch }) }
   return <>
@@ -77,7 +72,7 @@ export function Lobby({ data, busy, act }) {
           </div>}
           {data.rooms.map(r =>
             <button className="spy-join" key={r.code} disabled={busy} onClick={() => act('join', { code: r.code })}>
-              <span><b>{r.owner}</b><small>Шпионов · {r.count || '?'} · {r.minutes} мин</small></span>
+              <span><b>{r.owner}</b><small>Шпионов · {r.count || '?'}</small></span>
               <Users size={15} /> {r.size}/12 <ChevronRight size={18} />
             </button>)}
         </section>
@@ -111,12 +106,12 @@ export function Waiting({ data, busy, act }) {
       <button className="spy-alt" onClick={share}><Send size={16} /> Пригласить</button>
     </div>
     {room.me === room.host ? <>
-      <Settings value={room} busy={busy} change={patch => act('settings', { count: room.count, minutes: room.minutes, ...patch })} />
+      <Settings value={room} busy={busy} change={patch => act('settings', patch)} />
       <button className="spy-main" disabled={busy || missing > 0} onClick={() => act('start')}>
         {missing > 0 ? 'Ждём ещё · ' + missing : 'Раздать роли'} <ArrowRight size={17} />
       </button>
     </> : <>
-      <p className="spy-row"><Timer size={17} /> {room.minutes} мин · {room.count ? 'Шпионов · ' + room.count : 'Число шпионов скрыто'}</p>
+      <p>{room.count ? 'Шпионов · ' + room.count : 'Число шпионов скрыто'}</p>
       <p className="spy-hint">Ведущий начнёт партию, когда все соберутся.</p>
     </>}
   </section>

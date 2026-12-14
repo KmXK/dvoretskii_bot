@@ -24,7 +24,7 @@ export function useSpy() {
         : await api.get('/api/spy')
       if (version.current !== id) return false
       setOffline(false)
-      setData({ ...result, received: Date.now() })
+      setData(result)
       return true
     } catch (error) {
       if (version.current !== id) return false

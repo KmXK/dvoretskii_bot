@@ -100,7 +100,6 @@ html.light .spy { --accent: var(--color-amber-800); }
   .spy .spy-chip { padding: 8px 6px; gap: 3px; }
   .spy-hero .spy-poster { height: 82%; right: -18%; }
 }
-.spy-clock { display: flex; gap: 5px; align-items: center; font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .spy .spy-card { perspective: 1000px; width: min(250px, 100%); margin: 0 auto; aspect-ratio: 4/5; }
 .spy .spy-card.short { width: 100%; aspect-ratio: auto; height: 128px; }
 .spy-flip { width: 100%; height: 100%; position: relative; transform-style: preserve-3d; transition: transform .5s cubic-bezier(.2,.8,.25,1); }

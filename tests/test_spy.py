@@ -13,15 +13,28 @@ from steward.spy.http import Lobby, register_routes
 
 
 def start(size=5, count=1):
-    room = Room("ABCDEF", 1, False, count, 3)
+    room = Room("ABCDEF", 1, False, count)
     for i in range(size):
         room.add(f"Игрок {i+1}", 0)
     room.play(1, "start", {}, 1)
     return room
 
 
+def confirm_roles(room):
+    assert room.phase == "deal"
+    for seat in sorted(room.active):
+        room.play(seat, "ready", {}, 2)
+    assert room.phase == "talk"
+
+
+def request_vote(room):
+    assert room.phase == "talk"
+    for seat in sorted(room.active)[:len(room.active) // 2 + 1]:
+        room.play(seat, "ready", {}, 3)
+
+
 def ballot(room, votes):
-    room.advance(room.deadline)
+    request_vote(room)
     assert room.phase == "vote"
     for voter, target in votes.items():
         room.play(voter, "vote", {"target": target}, 2)
@@ -44,7 +57,7 @@ def test_everyone_can_be_a_spy_until_last_survivor(size, random, monkeypatch):
         ballot(room, {s: n if s != n else 1 for s in room.voters})
     assert room.phase == "talk" and room.active == {1, 2}
     assert room.voters == set(range(3, size + 1))
-    room.advance(room.deadline)
+    request_vote(room)
     with pytest.raises(GameError):
         room.play(1, "vote", {"target": 2}, 3)
     for s in range(3, size + 1):
@@ -58,13 +71,13 @@ def test_everyone_can_be_a_spy_until_last_survivor(size, random, monkeypatch):
 def test_locals_win_when_last_spy_leaves_and_host_can_reset():
     room = start(count=2)
     room.spies = {4, 5}
-    room.advance(47)
+    confirm_roles(room)
     room.play(1, "chat", {"text": "Вопрос?"}, 48)
     ballot(room, {1: 5, 2: 5, 3: 5, 4: 5, 5: 1})
     assert room.phase == "talk"
     with pytest.raises(GameError):
         room.play(5, "chat", {"text": "Подсказка"}, 49)
-    room.leave(4, 50)
+    room.leave(4)
     assert room.winner == "locals" and room.active == {1, 2, 3}
     with pytest.raises(GameError):
         room.play(2, "reset", {}, 51)
@@ -75,8 +88,8 @@ def test_locals_win_when_last_spy_leaves_and_host_can_reset():
 
 def test_tie_runoff_and_secret_votes():
     room = start(4, 2)
-    room.advance(47)
-    room.advance(room.deadline)
+    confirm_roles(room)
+    request_vote(room)
     room.play(1, "vote", {"target": 2}, 48)
     assert room.view(2, 49)["vote"] is None
     for voter, target in [(1, 3), (2, 2), (3, 77), (4, True)]:
@@ -93,22 +106,43 @@ def test_tie_runoff_and_secret_votes():
     assert "Жребий" in room.events[-1]
 
 
-def test_timeout_and_final_without_jury():
+def test_final_without_jury_still_waits_for_both_players():
     room = start(3, 3)
-    room.advance(47)
-    room.advance(room.deadline)
-    room.advance(room.deadline)
-    assert len(room.active) == 2
-    room.leave(next(iter(room.voters)), 300)
+    confirm_roles(room)
+    ballot(room, {1: 3, 2: 3, 3: 1})
+    room.leave(3)
     assert not room.voters
-    room.advance(room.deadline)
-    room.advance(room.deadline)
+    room.play(1, "ready", {}, 50)
+    assert room.phase == "talk"
+    room.play(2, "ready", {}, 100)
     assert room.phase == "end" and len(room.active) == 1
+
+
+def test_manual_vote_waits_for_majority_and_all_ballots():
+    room = start(4, 4)
+    for seat in (1, 2, 3):
+        room.play(seat, "ready", {}, 10000)
+    assert room.phase == "deal"
+    room.play(4, "ready", {}, 20000)
+    assert room.phase == "talk"
+    for seat in (2, 3):
+        room.play(seat, "ready", {}, 30000)
+    room.play(2, "unready", {}, 40000)
+    room.play(4, "ready", {}, 50000)
+    assert room.phase == "talk" and room.ready == {3, 4}
+    room.play(2, "ready", {}, 60000)
+    assert room.phase == "vote"
+    for seat in (1, 2, 3):
+        room.play(seat, "vote", {"target": 4}, 70000)
+    assert room.phase == "vote" and len(room.active) == 4
+    room.play(4, "vote", {"target": 1}, 80000)
+    assert room.phase == "talk" and room.active == {1, 2, 3}
+    assert not room.ready and not room.votes
 
 
 def test_disconnect_rejoin_host_transfer_and_expiry():
     games = Lobby()
-    r = games.request(41, "А", dict(action="create", private=True, count=0, minutes=5), 1)["room"]
+    r = games.request(41, "А", dict(action="create", private=True, count=0), 1)["room"]
     games.request(42, "Б", dict(action="join", code=r["code"]), 20)
     assert games.request(41, "", None, 45)["room"]["me"] == r["me"]
     assert games.request(42, "", None, 100)["room"]["host"] == 1
@@ -134,10 +168,11 @@ async def test_http_room_privacy_permissions_and_hidden_count(monkeypatch):
             return await resp.json()
 
         await send(0, status=401)
-        create = dict(action="create", count=0, private=True, minutes=3)
+        create = dict(action="create", count=0, private=True)
         for count in [-1, 13, True, 2.5]:
             await send(1, {**create, "count": count}, 409)
         created = await send(1, create)
+        assert {"minutes", "remaining", "deadline"}.isdisjoint(created["room"])
         code = created["room"]["code"]
         assert created["room"]["owner"] == "Аня" and created["invite"].endswith("spy_" + code)
         assert code not in json.dumps(await send(2))
@@ -147,7 +182,7 @@ async def test_http_room_privacy_permissions_and_hidden_count(monkeypatch):
         for n in [2, 3]:
             await send(n, dict(action="join", code=code.lower()))
         await send(2, start_cmd, 409)
-        await send(2, {**start_cmd, "action": "settings", "count": 2, "minutes": 5}, 409)
+        await send(2, {**start_cmd, "action": "settings", "count": 2}, 409)
         await send(1, start_cmd)
         await send(1, {**start_cmd, "action": "ready"}, 409)
         await send(4, dict(action="join", code=code), 409)

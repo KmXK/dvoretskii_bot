@@ -6,17 +6,17 @@ from aiohttp import web
 
 from steward.api.auth import require_user
 from steward.helpers.webapp import get_webapp_deep_link
-from steward.spy.game import GameError, LIMIT, MINUTES, PLACES, Room, check
+from steward.spy.game import GameError, LIMIT, PLACES, Room, check
 
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 GRACE = 90
 
 
 def settings(body):
-    count, minutes, private = body.get("count"), body.get("minutes"), body.get("private")
+    count, private = body.get("count"), body.get("private")
     check(type(count) is int and 0 <= count <= LIMIT, "Выберите число шпионов или случайный режим.")
-    check(type(minutes) is int and minutes in MINUTES and type(private) is bool, "Проверьте параметры.")
-    return count, minutes, private
+    check(type(private) is bool, "Проверьте параметры.")
+    return count, private
 
 
 class Lobby:
@@ -24,23 +24,22 @@ class Lobby:
         self.rooms: dict[str, Room] = {}
         self.members: dict[int, tuple[str, int]] = {}
 
-    def leave(self, uid, now):
+    def leave(self, uid):
         code, seat = self.members.pop(uid)
         room = self.rooms[code]
-        room.leave(seat, now)
+        room.leave(seat)
         if not room.host:
             del self.rooms[code]
 
     def poll(self, uid, now):
         for other, (code, seat) in list(self.members.items()):
             if now - self.rooms[code].players[seat].seen > GRACE:
-                self.leave(other, now)
+                self.leave(other)
         if uid not in self.members:
             return None, None
         code, seat = self.members[uid]
         room = self.rooms[code]
         room.players[seat].seen = now
-        room.advance(now)
         return room, seat
 
     def request(self, uid, name, body, now):
@@ -50,12 +49,12 @@ class Lobby:
             if action in ("create", "join"):
                 check(room is None, "Вы уже в комнате.")
                 if action == "create":
-                    count, minutes, private = settings(body)
+                    count, private = settings(body)
                     while True:
                         code = "".join(secrets.choice(ALPHABET) for _ in range(6))
                         if code not in self.rooms:
                             break
-                    room = self.rooms[code] = Room(code, 1, private, count, minutes)
+                    room = self.rooms[code] = Room(code, 1, private, count)
                 else:
                     code = str(body.get("code", "")).strip().upper()
                     room = self.rooms.get(code)
@@ -66,11 +65,11 @@ class Lobby:
                 check(room and room.code == body.get("code"), "Вы уже вышли из комнаты.")
                 check(body.get("stage") == room.stage, "Этап игры уже сменился.")
                 if action == "leave":
-                    self.leave(uid, now)
+                    self.leave(uid)
                     room = None
                 elif action == "settings":
                     check(room.host == seat and room.phase == "lobby")
-                    room.count, room.minutes, _ = settings({**body, "private": room.private})
+                    room.count, _ = settings({**body, "private": room.private})
                 else:
                     room.play(seat, action, body, now)
         if room:

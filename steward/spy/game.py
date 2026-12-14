@@ -14,7 +14,6 @@ PLACES = (
     "Супермаркет", "Тату-салон", "Тропический остров", "Фестиваль музыки", "Цирк",
 )
 LIMIT = 12
-MINUTES = (3, 5, 8, 12)
 
 
 class GameError(ValueError):
@@ -41,11 +40,9 @@ class Room:
     host: int
     private: bool
     count: int
-    minutes: int
     players: dict[int, Player] = field(default_factory=dict)
     phase: str = "lobby"
     stage: int = 0
-    deadline: float = 0
     round: int = 0
     spies: set[int] = field(default_factory=set)
     active: set[int] = field(default_factory=set)
@@ -65,17 +62,16 @@ class Room:
         self.players[seat] = Player(seat, name, now)
         return seat
 
-    def transition(self, phase, now, seconds=0):
+    def transition(self, phase):
         self.stage += 1
         self.phase = phase
-        self.deadline = now + seconds if seconds else 0
         self.ready.clear()
         self.votes.clear()
         self.runoff.clear()
 
-    def discuss(self, now):
+    def discuss(self):
         self.round += 1
-        self.transition("talk", now, 60 if len(self.active) == 2 else self.minutes * 60)
+        self.transition("talk")
 
     @property
     def voters(self):
@@ -86,7 +82,7 @@ class Room:
     def finish(self, team, reason):
         self.winner = team
         self.summary = reason
-        self.transition("end", 0)
+        self.transition("end")
 
     def eliminate(self, seat, reason):
         self.active.remove(seat)
@@ -96,7 +92,7 @@ class Room:
         elif len(self.active) == 1:
             self.finish("spies", "Шпион остался за столом один.")
 
-    def leave(self, seat, now):
+    def leave(self, seat):
         if self.phase == "lobby":
             del self.players[seat]
         else:
@@ -104,36 +100,37 @@ class Room:
             if seat in self.active and self.phase != "end":
                 self.eliminate(seat, "Выход")
                 if self.phase in ("talk", "vote"):
-                    self.discuss(now)
+                    self.discuss()
                 elif self.phase == "deal":
-                    self.advance(now)
+                    self.advance()
             elif self.phase == "vote":
                 self.votes.pop(seat, None)
-                self.advance(now)
+                self.advance()
         if seat == self.host:
             self.host = next((s for s, p in self.players.items() if not p.left), 0)
 
-    def resolve(self, now):
+    def resolve(self):
         totals = Counter(self.votes.values())
         top = max(totals.values(), default=0)
         leaders = {s for s in (self.runoff or self.active) if totals[s] == top}
         if len(leaders) > 1 and not self.runoff and top:
-            self.transition("vote", now, 30)
+            self.transition("vote")
             self.runoff = leaders
             return
         reason = "Жребий" if len(leaders) > 1 else f"Совет {self.round} · голосов {top}"
         self.eliminate(rng.choice(sorted(leaders)), reason)
         if self.phase != "end":
-            self.discuss(now)
+            self.discuss()
 
-    def advance(self, now):
-        expired = now >= self.deadline
-        if self.phase == "deal" and (expired or self.active <= self.ready):
-            self.discuss(now)
-        elif self.phase == "talk" and (expired or len(self.ready & self.active) * 2 > len(self.active)):
-            self.transition("vote", now, 45)
-        elif self.phase == "vote" and (expired or self.voters <= self.votes.keys()):
-            self.resolve(now)
+    def advance(self):
+        if self.phase == "deal" and self.active <= self.ready:
+            self.discuss()
+        elif self.phase == "talk" and len(self.ready & self.active) * 2 > len(self.active):
+            self.transition("vote")
+            if not self.voters:
+                self.resolve()
+        elif self.phase == "vote" and self.voters <= self.votes.keys():
+            self.resolve()
 
     def play(self, seat, action, body, now):
         player = self.players[seat]
@@ -144,7 +141,7 @@ class Room:
             size = self.count or rng.randint(1, len(self.active))
             self.spies = set(rng.sample(sorted(self.active), size))
             self.location = rng.choice(PLACES)
-            self.transition("deal", now, 45)
+            self.transition("deal")
         elif action == "reset":
             check(seat == self.host and self.phase == "end")
             self.players = {s: p for s, p in self.players.items() if not p.left}
@@ -154,7 +151,7 @@ class Room:
             self.messages.clear()
             self.location = self.summary = self.winner = ""
             self.round = 0
-            self.transition("lobby", now)
+            self.transition("lobby")
         elif action == "chat":
             check(self.phase == "lobby" or (seat in self.active and self.phase in ("talk", "vote")))
             message = body.get("text")
@@ -166,18 +163,21 @@ class Room:
         elif action == "ready":
             check(seat in self.active and self.phase in ("deal", "talk"))
             self.ready.add(seat)
-            self.advance(now)
+            self.advance()
+        elif action == "unready":
+            check(seat in self.active and self.phase == "talk")
+            self.ready.discard(seat)
         elif action == "vote":
             target = body.get("target")
             check(self.phase == "vote" and seat in self.voters and seat not in self.votes)
             check(type(target) is int and target != seat and target in (self.runoff or self.active))
             self.votes[seat] = target
-            self.advance(now)
+            self.advance()
         else:
             raise GameError("Неизвестное действие.")
 
     def info(self):
-        return dict(code=self.code, private=self.private, count=self.count, minutes=self.minutes,
+        return dict(code=self.code, private=self.private, count=self.count,
                     owner=self.players[self.host].name, size=len(self.players))
 
     def view(self, seat, now):
@@ -188,7 +188,7 @@ class Room:
                                ready=s in self.ready or s in self.votes, active=s in self.active,
                                spy=(s in self.spies) if finished else None))
         return dict(**self.info(), me=seat, host=self.host, phase=self.phase, stage=self.stage,
-                    round=self.round, remaining=max(0, self.deadline - now), roster=roster,
+                    round=self.round, roster=roster,
                     spy=seat in self.spies,
                     location=self.location if finished or seat not in self.spies else None,
                     voters=sorted(self.voters), vote=self.votes.get(seat), runoff=sorted(self.runoff), winner=self.winner,

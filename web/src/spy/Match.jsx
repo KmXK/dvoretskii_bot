@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { motion as Motion } from 'framer-motion'
 import {
-  Check, Eye, EyeOff, Fingerprint, MapPin, RotateCcw, ScanFace, Timer, Trophy, Vote,
+  Check, Eye, EyeOff, Fingerprint, MapPin, RotateCcw, ScanFace, Trophy, Vote,
 } from 'lucide-react'
 import confetti from 'canvas-confetti'
 import Poster from './Poster'
@@ -10,22 +10,10 @@ export function Rules() {
   return <div className="spy-stack">
     <p><b>Соберите 3–12 человек.</b> Ведущий выбирает число шпионов или режим «Случайно». В нём шпионов от одного до всех, число скрыто даже от ведущего.</p>
     <p><b>Посмотрите свою карту.</b> Мирные видят одно и то же место. Шпионы не знают ни места, ни друг друга. Отвечайте так, чтобы вас приняли за своего.</p>
-    <p><b>По очереди задавайте вопросы</b> в чате или вслух. Например, «Что ты взял с собой?» Не называйте место прямо. Большинство может закончить обсуждение досрочно.</p>
-    <p><b>Голосуйте против одного игрока.</b> Выбывает тот, у кого больше голосов. При равенстве голосуем повторно. При второй ничьей или отсутствии голосов решает жребий.</p>
-    <p><b>Если шпионов не осталось,</b> мирные за столом победили. Иначе игра продолжается. У последних двоих минута на защиту, а выбывшие решают, кто уйдёт. Шпион побеждает, только если остаётся за столом один.</p>
+    <p><b>По очереди задавайте вопросы</b> в чате или вслух. Например, «Что ты взял с собой?» Не называйте место прямо. Обсуждайте сколько хотите. Когда большинство игроков за столом нажмёт «К голосованию», откроется выбор подозреваемого.</p>
+    <p><b>Голосуйте против одного игрока.</b> Выбывает тот, у кого больше голосов. При равенстве голосуем повторно. При второй ничьей или если все выбывшие ушли до финального голосования, решает жребий.</p>
+    <p><b>Если шпионов не осталось,</b> мирные за столом победили. Иначе игра продолжается. Последние двое сами завершают защиту, а выбывшие решают, кто уйдёт. Шпион побеждает, только если остаётся за столом один.</p>
   </div>
-}
-
-function Clock({ data }) {
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    const interval = setInterval(() => setNow(Date.now()), 250)
-    return () => clearInterval(interval)
-  }, [])
-  const left = Math.max(0, Math.ceil(data.room.remaining + (data.received - now) / 1000))
-  return <span role="timer" className={'spy-clock ' + (left < 11 ? 'text-rose-400' : 'spy-accent')}>
-    <Timer size={16} /> {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}
-  </span>
 }
 
 function Card({ room, act, busy, me }) {
@@ -123,26 +111,31 @@ export function Match({ data, me, act, busy }) {
   const { room } = data
   const active = room.roster.filter(p => p.active)
   const final = active.length === 2
+  const support = active.filter(p => p.ready).length
+  const required = Math.floor(active.length / 2) + 1
   const deal = room.phase === 'deal'
   const vote = room.phase === 'vote'
   if (room.phase === 'end') return <Finale room={room} act={act} busy={busy} />
   return <Motion.section key={room.stage} className="spy-panel" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
     <div className="spy-row">
       <small className="spy-label">{deal ? 'Раздача ролей' : final ? 'Финал' : 'Раунд ' + room.round} · В игре {active.length}</small>
-      <Clock data={data} />
     </div>
     {room.events.length > 0 && <p className="spy-hint">Вне игры · {room.events.at(-1)}</p>}
     {vote ? <Ballot room={room} act={act} busy={busy} final={final} /> : <>
       {!deal && <>
         <h2><Eye /> {final ? 'Последнее слово' : 'Обсуждение'}</h2>
-        <p>{final ? 'У двоих осталась минута на защиту. Затем выбывшие проголосуют против одного из них.'
+        <p>{final ? 'Когда оба финалиста закончат защиту, выбывшие решат, кто покинет игру.'
           : 'Задавайте друг другу вопросы. Не называйте место вслух.'}</p>
         <p className="spy-hint">Шпионов в начале · {room.count || 'неизвестно'}</p>
       </>}
       {me.active ? <Card room={room} act={act} busy={busy} me={me} /> : <p>Вы выбыли. Оставайтесь до финала, чтобы проголосовать.</p>}
-      {!deal && me.active && <button className="spy-main" disabled={busy || me.ready} onClick={() => act('ready')}>
-        <Vote size={18} /> {me.ready ? 'Ждём большинство' : 'К голосованию'} · {active.filter(p => p.ready).length}/{Math.floor(active.length / 2) + 1}
-      </button>}
+      {!deal && me.active && <>
+        <button className={me.ready ? 'spy-alt' : 'spy-main'} disabled={busy}
+          onClick={() => act(me.ready ? 'unready' : 'ready')}>
+          <Vote size={18} /> {me.ready ? 'Отозвать голос' : 'К голосованию'} · {support}/{required}
+        </button>
+        <p className="spy-hint">{final ? 'Нужно согласие обоих финалистов.' : 'Голосование начнётся, когда большинство будет готово.'}</p>
+      </>}
     </>}
     {!deal && <details><summary>Возможные места · {data.places.length}</summary><p className="spy-hint mt-3">{data.places.join(' · ')}</p></details>}
   </Motion.section>
