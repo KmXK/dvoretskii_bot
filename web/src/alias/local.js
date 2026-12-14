@@ -63,6 +63,8 @@ function draw(r) {
 }
 
 function start(r, packs) {
+  // A restored lobby can reference a private pack deleted on another device.
+  if (r.phase === 'lobby') r.selected = r.selected.filter(id => packs[id]?.words?.length)
   const groups = Array.from({ length: r.teams }, (_, t) => r.players.filter(p => p.team === t))
   if (!r.selected.length || groups.some(g => g.length < 2)) return
   const offset = r.game % r.teams

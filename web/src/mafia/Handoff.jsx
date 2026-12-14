@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { ArrowRight, Crown, LockKeyhole, Smartphone, X } from 'lucide-react'
+import { ArrowRight, Crown, LockKeyhole, X } from 'lucide-react'
 import { SecretCard } from './Cards'
 
 function PinForm({ busy, label, submit }) {
@@ -55,9 +55,7 @@ export function Handoff({ room, act, busy, offline }) {
           <div className="mx-auto max-w-sm text-center">
             {offline && <div role="alert" className="mb-3 text-red-400">Нет связи. Переподключаемся…</div>}
             {current ? <>
-              <div className="mf-line mf-gold justify-center text-sm mb-3">
-                <Smartphone />Передайте телефон{total > 1 && ` · ${index + 1} из ${total}`}
-              </div>
+              {total > 1 && <div className="mf-gold text-sm mb-3">{index + 1} из {total}</div>}
               <Dialog.Title className="text-2xl font-bold">{current.name}</Dialog.Title>
               <SecretCard room={current} finished={finished} onFinish={() => setFinished(true)} />
               {finished && <button className="mf-btn mf-primary w-full" disabled={busy} onClick={() => act('next')}>
@@ -65,7 +63,7 @@ export function Handoff({ room, act, busy, offline }) {
               </button>}
             </> : <>
               <Crown size={38} className="mf-gold mx-auto mb-4" />
-              <Dialog.Title className="text-2xl font-bold">Телефон ведущему</Dialog.Title>
+              <Dialog.Title className="text-2xl font-bold">PIN ведущего</Dialog.Title>
               <PinForm busy={busy} label="Открыть все карты" submit={pin => act('unlock', { pin })} />
               <button className="mf-muted mt-8" disabled={busy} onClick={() => {
                 if (window.confirm('Завершить партию без PIN? Карты и заметки исчезнут у всех. Участники останутся в комнате.')) act('finish')

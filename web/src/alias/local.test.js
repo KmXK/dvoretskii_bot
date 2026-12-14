@@ -176,3 +176,15 @@ test('reviewing a turn preserves previous points and recalculates the winner and
   assert.equal(r.result, null)
   assert.deepEqual(r.scores, [0, 0])
 })
+
+test('restored lobbies skip removed packs and never start with an empty deck', () => {
+  const saved = singlePhone(['removed', 'test'])
+  const started = localAction(saved, 'start', {}, packs, 0)
+  assert.deepEqual(started.selected, ['test'])
+  assert.deepEqual(saved.selected, ['removed', 'test'])
+  const playing = localAction(started, 'begin', {}, packs, 1)
+  assert.ok(packs.test.words.includes(playing.word))
+  const empty = localAction(saved, 'start', {}, {}, 0)
+  assert.equal(empty.phase, 'lobby')
+  assert.deepEqual(empty.selected, [])
+})

@@ -107,11 +107,10 @@ export default function Match(props) {
     {phase === 'ready' && <div className="al-center al-panel">
       <Bubbles />
       <small>Партия {room.game} · 60 секунд</small>
-      <h1>{control ? 'Телефон берёт ' : 'Объясняет '}{speaker.name}</h1>
-      {control ? <>
-        <p>Слово должны видеть только вы.</p>
-        <button className="al-main" disabled={busy} onClick={() => act('begin')}><Play />Начать минуту</button>
-      </> : <p>На телефоне · {device?.name}</p>}
+      <h1>Объясняет {speaker.name}</h1>
+      {control ? <button className="al-main" disabled={busy} onClick={() => act('begin')}>
+        <Play />Начать минуту
+      </button> : device?.id !== speaker.id && <p>На телефоне · {device?.name}</p>}
     </div>}
     {(playing || last) && <>
       {playing ? <Clock deadline={room.deadline} /> : <div className="al-last">
@@ -136,7 +135,7 @@ export default function Match(props) {
         </div>}
       </> : <div className="al-center al-panel">
         <EyeOff size={40} />
-        <h2>{last ? 'Отвечайте вслух!' : 'Угадывают «' + team.title + '»'}</h2>
+        {!last && <h2>Угадывают «{team.title}»</h2>}
         <p>Угадано за ход · {room.hits}</p>
       </div>}
     </>}
