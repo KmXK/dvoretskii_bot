@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useRoomPoll } from '../party/useRoomPoll'
 import { api } from '../api/client'
 import { useAuth } from '../context/useAuth'
 import { useToast } from '../context/useToast'
@@ -81,22 +82,10 @@ export function useAlias() {
     return () => { closed = true; clearTimeout(timer) }
   }, [library])
 
-  useEffect(() => {
-    if (onPhone) return
-    let timer, closed
-    async function poll() {
-      await request()
-      if (!closed && (inRoom || !loaded || offline)) timer = setTimeout(poll, inRoom ? 1200 : 4000)
-    }
-    function refresh() { if (!document.hidden) request() }
-    poll()
-    document.addEventListener('visibilitychange', refresh)
-    return () => {
-      closed = true
-      clearTimeout(timer)
-      document.removeEventListener('visibilitychange', refresh)
-    }
-  }, [request, inRoom, onPhone, offline, loaded])
+  useRoomPoll(request, {
+    enabled: !onPhone,
+    interval: inRoom ? 1200 : !loaded || offline ? 4000 : null,
+  })
 
   useEffect(() => {
     try {
@@ -115,7 +104,7 @@ export function useAlias() {
     if (!playing) return
     const timer = setTimeout(() => {
       if (onPhone) setLocal(r => localAction(r, 'tick', {}, null, Date.now()))
-      else request()
+      else if (!document.hidden) request()
     }, Math.max(0, room.deadline - Date.now()) + 15)
     return () => clearTimeout(timer)
   }, [playing, room?.deadline, onPhone, request])

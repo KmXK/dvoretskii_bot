@@ -1,14 +1,15 @@
 import { useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { ArrowRight, Check, Copy, Crown, Layers, Link, Minus, Plus, Smartphone, Trash2, UserPlus, Users, X } from 'lucide-react'
-import { useToast } from '../context/useToast'
+import { ArrowRight, Check, Crown, Layers, Minus, Plus, Smartphone, Trash2, UserPlus, Users, X } from 'lucide-react'
+import RoomInvite from '../party/RoomInvite'
+import { normalizeCode } from '../party/links'
 import { Portrait, RoleInfo } from './Cards'
 import Deck, { Upload } from './Deck'
 import { ProtectedAction } from './Handoff'
 
 export function Start({ rules, act, busy }) {
   const [params, setParams] = useSearchParams()
-  const [code, setCode] = useState(params.get('code') || '')
+  const [code, setCode] = useState(() => normalizeCode(params.get('code')))
   async function enter(action) {
     if (await act(action, { code })) {
       params.delete('code')
@@ -29,7 +30,7 @@ export function Start({ rules, act, busy }) {
         <span className="mf-or">или</span>
         <form className="flex gap-2 min-w-0" onSubmit={e => { e.preventDefault(); enter('join') }}>
           <input aria-label="Код комнаты" className="mf-input mf-code" placeholder="Код комнаты" autoComplete="off"
-            maxLength={6} value={code} onChange={e => setCode(e.target.value.trim().toUpperCase())} />
+            maxLength={6} value={code} onChange={e => setCode(normalizeCode(e.target.value))} />
           <button className="mf-btn" disabled={busy || code.length !== 6}>Войти <ArrowRight size={17} /></button>
         </form>
       </div>
@@ -47,34 +48,6 @@ export function Start({ rules, act, busy }) {
         </div>
       </section>
     </>
-  )
-}
-
-function Invitation({ room, invite }) {
-  const toast = useToast()
-  const link = invite || location.origin + '/mafia?code=' + room.code
-  const [fallback, setFallback] = useState('')
-  async function copy(value) {
-    try {
-      await navigator.clipboard.writeText(value)
-      toast.success(value === link ? 'Ссылка скопирована' : 'Код скопирован')
-    } catch {
-      setFallback(value)
-    }
-  }
-  return (
-    <div className="mf-invite">
-      <div className="flex justify-between gap-2 items-center">
-        <div>
-          <div className="mf-label">Код комнаты</div>
-          <button className="flex items-center gap-2 font-bold text-2xl tracking-widest" onClick={() => copy(room.code)}>
-            {room.code}<Copy size={16} />
-          </button>
-        </div>
-        <button className="mf-btn" onClick={() => copy(link)}><Link size={16} />Пригласить</button>
-      </div>
-      {fallback && <input aria-label="Для копирования" className="mf-input mt-2" value={fallback} readOnly onFocus={e => e.target.select()} />}
-    </div>
   )
 }
 
@@ -236,7 +209,9 @@ export default function Lobby(props) {
   return (
     <div className="mf-columns">
       <section className="space-y-4">
-        {!room.local && <Invitation {...props} />}
+        {!room.local && <RoomInvite game="mafia" code={room.code} invite={props.invite}
+          className="mf-invite flex flex-wrap justify-between gap-2 items-center"
+          codeClass="flex items-center gap-2 font-bold text-2xl tracking-widest" buttonClass="mf-btn" />}
         <div className="mf-box">
           {room.local ? <LocalHost {...{ host, players, act }} /> : host ? (
             <div className="mf-line flex-wrap">

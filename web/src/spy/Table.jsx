@@ -52,7 +52,7 @@ function RevealedRoles({ room }) {
   </section>
 }
 
-export function People({ room }) {
+export function People({ room, act, busy }) {
   if (room.phase === 'end') return <RevealedRoles room={room} />
   return <section className="spy-panel">
     <h2><Users /> Игроки <span className="spy-tag">{room.roster.length}/12</span></h2>
@@ -66,13 +66,17 @@ export function People({ room }) {
           {room.host === p.seat && <Crown size={15} className="text-gold" aria-label="Ведущий" />}
           <span className="ml-auto" />
           {p.left ? <small>Вышел</small>
+            : p.dismissible ? <Sheet trigger="Убрать" title={'Убрать игрока ' + p.name + '?'}>
+              <p>Вместе с игроком выйдут его гости. Во время партии вернуться нельзя.</p>
+              <Dialog.Close asChild><button className="spy-main" disabled={busy}
+                onClick={() => act('dismiss', { target: p.seat })}>Убрать из комнаты</button></Dialog.Close>
+            </Sheet>
             : !room.local && !p.online ? <small>Нет связи</small>
             : room.phase !== 'lobby' && !p.active ? <small>Вне игры</small>
             : p.ready && <Check size={17} className="text-spotify-green" aria-label="Готово" />}
         </Motion.div>)}
       </AnimatePresence>
     </div>
-    {room.phase === 'lobby' && <p className="spy-hint">При потере связи место сохраняется на 90 секунд.</p>}
   </section>
 }
 

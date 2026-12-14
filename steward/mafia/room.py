@@ -4,10 +4,9 @@ import secrets
 from dataclasses import dataclass, field
 from itertools import permutations
 
-from .roles import ART, CIVILIAN, LIMIT, deck
+from steward.party.rooms import expired_codes, new_code
 
-IDLE = 12 * 60 * 60
-ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+from .roles import ART, CIVILIAN, LIMIT, deck
 
 
 class RoomError(ValueError):
@@ -252,19 +251,15 @@ class Rooms:
         del self.rooms[room.code]
 
     def request(self, uid, name, body, now, *, collection=None, image=None):
-        for old in list(self.rooms.values()):
-            if now - old.touched >= IDLE:
-                self.close(old)
+        for code in expired_codes(self.rooms, now):
+            self.close(self.rooms[code])
         room = self.active.get(uid)
         if body is not None:
             action = body.get("action")
             if action in ("create", "join"):
                 check(room is None, "Сначала выйдите из текущей комнаты.")
                 if action == "create":
-                    while True:
-                        code = "".join(secrets.choice(ALPHABET) for _ in range(6))
-                        if code not in self.rooms:
-                            break
+                    code = new_code(self.rooms)
                     room = self.rooms[code] = Room(code, now)
                 else:
                     room = self.rooms.get(str(body.get("code")).strip().upper())

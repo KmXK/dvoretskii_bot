@@ -1,16 +1,16 @@
 import { useState } from 'react'
 import {
-  ArrowLeftRight, ArrowRight, Check, Copy, Crown, KeyRound, Layers, Pencil, Plus, Send, Shuffle, Smartphone, Users, X,
+  ArrowLeftRight, ArrowRight, Check, Crown, KeyRound, Layers, Pencil, Plus, Shuffle, Smartphone, Users, X,
 } from 'lucide-react'
-import { useToast } from '../context/useToast'
-import { useAuth } from '../context/useAuth'
+import RoomInvite from '../party/RoomInvite'
+import { normalizeCode } from '../party/links'
 import { Bubbles, Logo } from './Art'
 import { Categories } from './Packs'
 import { goalTitle, roomTeams } from './teams'
 
 export function Home({ allPacks, act, busy, offline }) {
   const [selected, pick] = useState(['warmup'])
-  const [code, setCode] = useState(() => new URLSearchParams(location.search).get('code')?.toUpperCase().slice(0, 6) || '')
+  const [code, setCode] = useState(() => normalizeCode(new URLSearchParams(location.search).get('code')))
   return <>
     <div className="al-hero">
       <div>
@@ -30,34 +30,12 @@ export function Home({ allPacks, act, busy, offline }) {
       <form className="al-join" onSubmit={e => { e.preventDefault(); act('join', { code }) }}>
         <KeyRound size={18} />
         <input aria-label="Код комнаты" placeholder="Код комнаты" autoComplete="off" autoCapitalize="characters"
-          value={code} onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z2-9]/g, '').slice(0, 6))} />
+          value={code} onChange={e => setCode(normalizeCode(e.target.value))} />
         <button disabled={busy || offline || code.length !== 6}>Войти<ArrowRight /></button>
       </form>
     </section>
     <Categories allPacks={allPacks} picked={selected} choose={pick} />
   </>
-}
-
-function Invite({ room, invite }) {
-  const { webApp, mode } = useAuth()
-  const toast = useToast()
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(room.code)
-      toast.success('Код скопирован')
-    } catch { toast.info('Код комнаты · ' + room.code) }
-  }
-  function share() {
-    const url = invite || location.origin + '/alias?code=' + room.code
-    const text = 'Сыграем в Алиас? Код комнаты ' + room.code
-    const link = 'https://t.me/share/url?' + new URLSearchParams({ url, text })
-    if (mode === 'miniapp') webApp.openTelegramLink(link)
-    else window.open(link, '_blank', 'noopener,noreferrer')
-  }
-  return <div className="al-row al-invite">
-    <button onClick={copy} className="al-code">{room.code} <Copy /></button>
-    <button onClick={share}><Send />Пригласить</button>
-  </div>
 }
 
 function Person({ player: p, room, busy, act, host }) {
@@ -158,7 +136,7 @@ export function Lobby(props) {
     <div className="al-row"><h1>{room.local ? 'Один телефон' : 'Лобби'}</h1>
       <small><Users size={15} /> {room.players.length} / 20</small>
     </div>
-    {!room.local && <Invite {...props} />}
+    {!room.local && <RoomInvite game="alias" code={room.code} invite={props.invite} className="al-row al-invite" codeClass="al-code" />}
     <div className="al-columns">
       <section className="al-panel">
         <div className="al-row">

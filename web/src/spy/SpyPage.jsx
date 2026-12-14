@@ -63,7 +63,10 @@ function Room(props) {
         {room.phase === 'lobby' ? <Waiting {...props} /> : <Match {...props} me={me} />}
         {['lobby', 'talk', 'vote'].includes(room.phase) && <Chat {...props} room={room} />}
       </div>
-      <People room={room} />
+      <div className="spy-stack">
+        {room.claim && <button className="spy-alt" disabled={busy} onClick={() => act('claim')}>Стать ведущим</button>}
+        <People room={room} act={act} busy={busy} />
+      </div>
     </div>
   </>
 }

@@ -1,4 +1,5 @@
 METRIC_META = {
+    "party_events_total": ("Игры для компании · события комнат", "🎲"),
     "belarus_solo_rounds_total": ("Свободная игра: ответы", "📍"),
     "belarus_solo_games_total": ("Свободная игра: партии", "🗺️"),
     "belarus_duel_rounds_total": ("Дуэли: ответы", "📍"),

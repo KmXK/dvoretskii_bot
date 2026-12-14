@@ -132,7 +132,7 @@ class FeatureMap:
             names = imports(ast.parse(path.read_text()))
             for name in names:
                 if not name.startswith(("steward.helpers.", "steward.data.models.", "steward.delayed_action.",
-                                        "steward.features.", *domains)):
+                                        "steward.features.", "steward.party.", *domains)):
                     continue
                 candidate = module_file(name)
                 if candidate.is_file() and candidate not in paths:
@@ -147,7 +147,10 @@ class FeatureMap:
             print(f"Диспетчер: {stage}. Группа настроек: {primary.category or 'служебная'}.")
         for path in WEB.get(key, ()):
             print("  ", "web/src/" + path)
-        for directory in sorted({p.parent for p in paths}):
+        directories = {p.parent for p in paths}
+        if any(path.parent == ROOT / "steward/party" for path in related):
+            directories.add(ROOT / "steward/party")
+        for directory in sorted(directories):
             notes = directory / "DEVELOPMENT.md"
             if notes.is_file():
                 print(notes.read_text().strip())

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
+import { useRoomPoll } from '../party/useRoomPoll'
 import { api } from '../api/client'
 import { useToast } from '../context/useToast'
 
@@ -39,26 +40,7 @@ export function useSpy(enabled) {
     }
   }, [toast])
 
-  const inRoom = !!room
-  useEffect(() => {
-    if (!enabled) return
-    let timer
-    let disposed = false
-    async function poll() {
-      await request()
-      if (!disposed) timer = setTimeout(poll, inRoom ? 1500 : 5000)
-    }
-    function refresh() {
-      if (!document.hidden) request()
-    }
-    poll()
-    document.addEventListener('visibilitychange', refresh)
-    return () => {
-      disposed = true
-      clearTimeout(timer)
-      document.removeEventListener('visibilitychange', refresh)
-    }
-  }, [request, inRoom, enabled])
+  useRoomPoll(request, { enabled, interval: room ? 1500 : 5000 })
 
   function act(action, extra) {
     return request({ action, code: room?.code, stage: room?.stage, ...extra })

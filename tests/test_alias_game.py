@@ -107,7 +107,8 @@ def test_disconnect_recovery_and_expiry():
     play(room, 2, "take", 21)
     assert "word" not in lobby.request(11, "", None, {}, 22)
     assert lobby.request(0, "", None, {}, 22)["remaining"] == 38
-    assert lobby.request(0, "", None, {}, 4000) is None
+    assert lobby.request(0, "", None, {}, 4000)["code"] == code
+    assert lobby.request(11, "", None, {}, 4000 + 43200) is None
     assert not lobby.members and not lobby.rooms
 
 

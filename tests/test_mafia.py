@@ -11,7 +11,8 @@ from PIL import Image
 from steward.api.auth import SESSION_COOKIE, auth_middleware, make_session_token
 from steward.mafia.http import COLLECTIONS, register_routes
 from steward.mafia.roles import ART, CIVILIAN, MAFIA, PRESETS, SHERIFF, catalog
-from steward.mafia.room import IDLE, RoomError, Rooms
+from steward.mafia.room import RoomError, Rooms
+from steward.party.rooms import IDLE
 
 
 class Table:

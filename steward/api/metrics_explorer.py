@@ -21,6 +21,7 @@ from steward.api.auth import session_user_id
 from steward.data.repository import Repository
 from steward.metrics.base import MetricsEngine
 from steward.metrics.catalog import METRIC_META, metric_meta
+from steward.party import EVENT_LABELS, TITLES
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,8 @@ _MAX_DIM_VALUES = 10
 
 # Известные значения лейблов-измерений: (метрика, лейбл, значение) -> (имя, эмодзи)
 _SUB_META = {
+    **{("party_events_total", "game", key): (name, "🎲") for key, name in TITLES.items()},
+    **{("party_events_total", "event", key): (name, "🎲") for key, name in EVENT_LABELS.items()},
     ("bot_messages_total", "action_type", "chat"): ("Сообщения: текст", "💬"),
     ("bot_messages_total", "action_type", "reaction"): ("Реакции", "❤️"),
     ("bot_messages_total", "action_type", "callback"): ("Кнопки", "🔘"),

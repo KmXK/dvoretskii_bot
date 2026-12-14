@@ -14,6 +14,7 @@ PLACES = (
     "Супермаркет", "Тату-салон", "Тропический остров", "Фестиваль музыки", "Цирк",
 )
 LIMIT = 12
+ABSENCE = 90
 
 
 class GameError(ValueError):
@@ -41,6 +42,7 @@ class Room:
     host: int
     private: bool
     count: int
+    touched: float = 0.0
     players: dict[int, Player] = field(default_factory=dict)
     phase: str = "lobby"
     stage: int = 0
@@ -62,6 +64,10 @@ class Room:
         seat = next(i for i in range(1, LIMIT + 1) if i not in self.players)
         self.players[seat] = Player(seat, name, now, guest_of)
         return seat
+
+    def absent(self, seat, now):
+        player = self.players.get(seat)
+        return bool(player and not player.left and not player.guest_of and now - player.seen >= ABSENCE)
 
     def seats_for(self, owner):
         return [owner] + [s for s, p in self.players.items() if p.guest_of == owner]
@@ -233,12 +239,12 @@ class Room:
         roster = []
         for s, p in self.players.items():
             roster.append(dict(seat=s, name=p.name, left=p.left, online=now - p.seen < 12,
-                               guest=bool(p.guest_of),
+                               guest=bool(p.guest_of), dismissible=seat == self.host and self.absent(s, now),
                                ready=s in self.ready or s in self.votes, active=s in self.active,
                                spy=(s in self.spies) if finished else None))
         return dict(**self.info(), me=seat, host=self.host, phase=self.phase, stage=self.stage,
                     round=self.round, roster=roster,
-                    seats=seats, turn=turn, spy=card in self.spies if card else None,
+                    claim=self.absent(self.host, now), seats=seats, turn=turn, spy=card in self.spies if card else None,
                     location=self.location if finished or (card and card not in self.spies) else None,
                     voters=sorted(self.voters), vote=None if shared else self.votes.get(seat),
                     runoff=sorted(self.runoff), winner=self.winner,

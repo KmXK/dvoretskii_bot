@@ -10,6 +10,7 @@ from steward.features.stats.service import STATS_BY_NAME, _MSK, _display_value, 
 from steward.metrics.activity import active_users_query
 from steward.metrics.base import MetricQueryError
 from steward.metrics.catalog import DOWNLOAD_SOURCES, METRIC_META
+from steward.party import EVENT_LABELS, TITLES
 from steward.poker.engine import HAND_NAMES
 
 _SUMMARY = ("messages", "reactions", "curses", "downloads")
@@ -21,7 +22,8 @@ _DIMENSIONS = {
     "source": ("download_type", {"bot_downloads_total"}, DOWNLOAD_SOURCES),
     "action": ("action_type", {"bot_messages_total"}, {"chat", "reaction", "callback", "message_edited"}),
     "result": ("result", {"casino_games_total", "poker_hands_total"}, {"win", "loss", "fold"}),
-    "game": ("game", {"casino_games_total", "casino_monkeys_bet_total", "casino_monkeys_won_total"},
+    "event": ("event", {"party_events_total"}, EVENT_LABELS),
+    "game": ("game", {"casino_games_total", "casino_monkeys_bet_total", "casino_monkeys_won_total", "party_events_total"},
              {"slots", "coinflip", "roulette", "slots5x5", "rocket", "race", "chess", "checkers"}),
     "combination": ("combination", {"poker_combinations_total", "poker_combinations_won_total"},
                     set(HAND_NAMES.values())),
@@ -61,6 +63,8 @@ def _selector(ctx, scope, metric, source, by_member):
     if name not in METRIC_META:
         raise ValueError("Неизвестный показатель")
     labels = [f'{k}="{v}"' for k, v in stat.filters.items()] if stat else []
+    if name == "party_events_total" and scope != "bot":
+        raise ValueError("Для игр компании доступны только анонимные итоги бота")
     if scope == "me":
         if name.startswith("tennis_") or name == "bot_handler_calls_total":
             raise ValueError("Этот показатель не привязан к пользователю")
@@ -166,6 +170,8 @@ async def activity(ctx, scope, period, by_member, metric, source, group_by, *, c
             if group_by not in _DIMENSIONS or name not in _DIMENSIONS[group_by][1]:
                 raise ValueError("Для показателя нет такой разбивки")
             label, _, allowed = _DIMENSIONS[group_by]
+            if group_by == "game" and name == "party_events_total":
+                allowed = TITLES
             totals = defaultdict(float)
             values = await _read(ctx.metrics, f"sum by ({label}) ({expr})", label)
             for raw, value in values.items():

@@ -1,16 +1,16 @@
 import { useState } from 'react'
 import { motion as Motion } from 'framer-motion'
 import {
-  ArrowRight, ChevronRight, Copy, Globe2, KeyRound, LockKeyhole,
-  Plus, Radio, Send, Users, UserPlus,
+  ArrowRight, ChevronRight, Globe2, KeyRound, LockKeyhole,
+  Plus, Radio, Users, UserPlus,
 } from 'lucide-react'
-import { useToast } from '../context/useToast'
-import { useAuth } from '../context/useAuth'
+import RoomInvite from '../party/RoomInvite'
+import { normalizeCode } from '../party/links'
 import { Settings } from './Table'
 
 export function Lobby({ data, busy, act }) {
   const [settings, setSettings] = useState({ private: false, count: 1 })
-  const [code, setCode] = useState(() => new URLSearchParams(location.search).get('code')?.toUpperCase().slice(0, 6) || '')
+  const [code, setCode] = useState(() => normalizeCode(new URLSearchParams(location.search).get('code')))
   function change(patch) { setSettings({ ...settings, ...patch }) }
   return <>
     <div className="spy-columns">
@@ -30,7 +30,7 @@ export function Lobby({ data, busy, act }) {
           <h2><KeyRound /> Войти по коду</h2>
           <div className="spy-row">
             <input aria-label="Код комнаты" className="spy-code" placeholder="Код из 6 знаков" value={code}
-              autoComplete="off" autoCapitalize="characters" onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z2-9]/g, '').slice(0, 6))} />
+              autoComplete="off" autoCapitalize="characters" onChange={e => setCode(normalizeCode(e.target.value))} />
             <button className="spy-alt" disabled={busy || code.length !== 6}>Войти <ArrowRight size={16} /></button>
           </div>
         </form>
@@ -77,29 +77,12 @@ function Guests({ room, act, busy }) {
 
 export function Waiting({ data, busy, act }) {
   const { room, invite } = data
-  const toast = useToast()
-  const { webApp, mode } = useAuth()
   const missing = Math.max(3, room.count) - room.size
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(room.code)
-      toast.success('Код скопирован')
-    } catch { toast.info('Код комнаты · ' + room.code) }
-  }
-  function share() {
-    const url = invite || location.origin + '/spy?code=' + room.code
-    const text = 'Сыграем в «Шпиона»? Код комнаты ' + room.code
-    const link = 'https://t.me/share/url?' + new URLSearchParams({ url, text })
-    if (mode === 'miniapp') webApp.openTelegramLink(link)
-    else window.open(link, '_blank', 'noopener,noreferrer')
-  }
   return <>
     <section className="spy-panel">
       <h2>{room.private ? <LockKeyhole /> : <Globe2 />} {room.private ? 'Вход по коду' : 'Открытая комната'}</h2>
-      <div className="spy-row">
-        <button className="spy-ticket" onClick={copy} aria-label={'Скопировать код ' + room.code}>{room.code} <Copy size={17} /></button>
-        <button className="spy-alt" onClick={share}><Send size={16} /> Пригласить</button>
-      </div>
+      <RoomInvite game="spy" code={room.code} invite={invite}
+        className="spy-row" codeClass="spy-ticket" buttonClass="spy-alt" />
       {room.me === room.host ? <>
         <Settings value={room} busy={busy} change={patch => act('settings', patch)} />
         <button className="spy-main" disabled={busy || missing > 0} onClick={() => act('start')}>

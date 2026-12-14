@@ -33,7 +33,7 @@ async def test_catalog_is_discoverable_and_scoped_before_aggregation(viewer, met
     for scope in ("me", "chat", "bot"):
         viewer.metrics.query.reset_mock()
         allowed = scope == "bot" or (
-            metric != "bot_handler_calls_total" and
+            metric not in {"bot_handler_calls_total", "party_events_total"} and
             (not metric.startswith("tennis_") if scope == "me" else metric.startswith(("bot_", "tennis_")))
         )
         if not allowed:
@@ -86,6 +86,8 @@ async def test_fixed_minsk_windows(viewer, period, seconds, end):
 
 @pytest.mark.parametrize("metric,group,label,public,expected", [
     ("bot_messages_total", "action", "action_type", "callback", "callback"),
+    ("party_events_total", "game", "game", "spy", "Шпион"),
+    ("party_events_total", "event", "event", "join", "Входы в комнату"),
     ("casino_games_total", "result", "result", "win", "win"),
     ("casino_monkeys_bet_total", "game", "game", "slots", "slots"),
     ("poker_combinations_total", "combination", "combination", "Pair", "Pair"),

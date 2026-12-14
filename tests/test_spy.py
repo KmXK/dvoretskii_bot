@@ -146,9 +146,13 @@ def test_disconnect_rejoin_host_transfer_and_expiry():
     games.request(42, "Б", dict(action="join", code=r["code"]), 20)
     assert games.request(41, "", None, 45)["room"]["me"] == r["me"]
     assert games.request(42, "", None, 100)["room"]["host"] == 1
-    assert games.request(42, "", None, 140)["room"]["host"] == 2
-    assert games.request(41, "", None, 141)["room"] is None
-    games.request(43, "", None, 240)
+    assert games.request(42, "", None, 140)["room"]["claim"]
+    cmd = dict(code=r["code"], stage=r["stage"])
+    assert games.request(42, "", dict(**cmd, action="claim"), 141)["room"]["host"] == 2
+    assert games.request(41, "", None, 142)["room"]["me"] == 1
+    with pytest.raises(GameError):
+        games.request(42, "", dict(**cmd, action="dismiss", target=1), 143)
+    games.request(43, "", None, 143 + 43200)
     assert not games.rooms and not games.members
 
 
@@ -261,7 +265,15 @@ def test_guest_limit_and_disconnect_as_one_device():
     lobby.request(10, "", dict(**cmd, action="start"), 70)
     lobby.rooms[code].spies = {1, 4, 9}
     lobby.request(20, "", None, 115)
-    result = lobby.request(20, "", None, 165)["room"]
+    cmd["stage"] = lobby.rooms[code].stage
+    with pytest.raises(GameError):
+        lobby.request(20, "", dict(**cmd, action="claim"), 120)
+    assert lobby.request(20, "", None, 165)["room"]["host"] == 1
+    lobby.request(20, "", dict(**cmd, action="claim"), 166)
+    with pytest.raises(GameError):
+        lobby.request(20, "", dict(**cmd, action="dismiss", target=2), 167)
+    result = lobby.request(20, "", dict(**cmd, action="dismiss", target=1), 168)["room"]
+    assert lobby.request(10, "", None, 169)["room"] is None
     assert result["host"] == 12 and result["winner"] == "locals"
     assert [p["seat"] for p in result["roster"] if p["active"]] == [12]
     assert all(p["left"] for p in result["roster"][:-1])

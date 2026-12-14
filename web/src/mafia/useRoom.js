@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { localRoom, localView, updateLocal } from './localRoom'
+import { useRoomPoll } from '../party/useRoomPoll'
 import { api } from '../api/client'
 import { useToast } from '../context/useToast'
 
@@ -54,25 +55,7 @@ export function useRoom() {
     return () => window.removeEventListener('beforeunload', warn)
   }, [single])
 
-  const initial = !data
-  const inRoom = !!room
-  useEffect(() => {
-    if (single) return
-    let timer
-    let disposed = false
-    async function poll() {
-      clearTimeout(timer)
-      if (!document.hidden) await request(null, initial)
-      if (!disposed) timer = setTimeout(poll, inRoom ? 2000 : 8000)
-    }
-    poll()
-    document.addEventListener('visibilitychange', poll)
-    return () => {
-      disposed = true
-      clearTimeout(timer)
-      document.removeEventListener('visibilitychange', poll)
-    }
-  }, [initial, inRoom, request, single])
+  useRoomPoll(request, { enabled: !single, interval: room ? 2000 : 8000, initial: !data })
 
   function act(action, extra) {
     if (action === 'local' && !room) {

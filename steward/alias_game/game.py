@@ -52,6 +52,7 @@ class Player:
 class Room:
     def __init__(self, code, selected):
         self.code = code
+        self.touched = 0.0
         self.players: dict[int, Player] = {}
         self.seen: dict[int, float] = {}
         self.offers = {}

@@ -1,15 +1,12 @@
 """Authenticated, per-viewer snapshots. One in-memory lobby per bot process."""
-import secrets
 import time
 
 from aiohttp import web
 
 from steward.api.auth import require_user
-from steward.helpers.webapp import get_webapp_deep_link
+from steward.party.rooms import expire_seated_rooms, new_code
+from steward.party.http import read_action, register_room_routes, room_response
 from steward.spy.game import GameError, LIMIT, PLACES, Room, check
-
-ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-GRACE = 90
 
 
 def settings(body):
@@ -32,9 +29,7 @@ class Lobby:
             del self.rooms[code]
 
     def poll(self, uid, now):
-        for other, (code, seat) in list(self.members.items()):
-            if now - self.rooms[code].players[seat].seen > GRACE:
-                self.leave(other)
+        expire_seated_rooms(self.rooms, self.members, now)
         if uid not in self.members:
             return None, None
         code, seat = self.members[uid]
@@ -51,10 +46,7 @@ class Lobby:
                 check(room is None, "Вы уже в комнате.")
                 if action == "create":
                     count, private = settings(body)
-                    while True:
-                        code = "".join(secrets.choice(ALPHABET) for _ in range(6))
-                        if code not in self.rooms:
-                            break
+                    code = new_code(self.rooms)
                     room = self.rooms[code] = Room(code, 1, private, count)
                 else:
                     code = str(body.get("code", "")).strip().upper()
@@ -68,12 +60,22 @@ class Lobby:
                 if action == "leave":
                     self.leave(uid)
                     room = None
+                elif action == "claim":
+                    check(room.absent(room.host, now), "Ведущий снова на связи.")
+                    room.host = seat
+                elif action == "dismiss":
+                    target = body.get("target")
+                    check(room.host == seat and type(target) is int and room.absent(target, now),
+                          "Игрок снова на связи или уже вышел.")
+                    other = next(u for u, member in self.members.items() if member == (room.code, target))
+                    self.leave(other)
                 elif action == "settings":
                     check(room.host == seat and room.phase == "lobby")
                     room.count, _ = settings({**body, "private": room.private})
                 else:
                     room.device_action(seat, action, body, now)
         if room:
+            room.touched = now
             return {"room": room.view(seat, now), "places": PLACES}
         return {"room": None, "rooms": [
             r.info() for r in reversed(self.rooms.values())
@@ -86,31 +88,17 @@ LOBBY = web.AppKey("spy_lobby", Lobby)
 
 async def handle_spy(request):
     uid = require_user(request)
-    body = None
-    name = ""
-    if request.method == "POST":
-        try:
-            body = await request.json()
-            if not isinstance(body, dict):
-                raise ValueError
-        except ValueError:
-            return web.json_response({"error": "Проверьте запрос."}, status=400)
-        if body.get("action") in ("create", "join"):
-            user = next((u for u in request.app["repository"].db.users if u.id == uid), None)
-            name = ((user.first_name or user.username) if user else None) or "Игрок"
+    body, name = await read_action(request, uid)
     try:
         # Keep transitions synchronous, including the personalized snapshot.
-        data = request.app[LOBBY].request(uid, name[:28], body, time.monotonic())
+        data = request.app[LOBBY].request(uid, name, body, time.monotonic())
     except GameError as exc:
         return web.json_response({"error": str(exc)}, status=409)
-    bot = request.app.get("bot")
     room = data.get("room")
-    if bot and room and room["phase"] == "lobby":
-        data["invite"] = get_webapp_deep_link(bot, "spy_" + room["code"])
-    return web.json_response(data, headers={"Cache-Control": "no-store"})
+    return await room_response(request, uid, "spy", data, body,
+                               waiting=room and room["phase"] == "lobby")
 
 
 def register_routes(app):
     app[LOBBY] = Lobby()
-    app.router.add_get("/api/spy", handle_spy)
-    app.router.add_post("/api/spy", handle_spy)
+    register_room_routes(app, "spy", handle_spy)

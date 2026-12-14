@@ -44,7 +44,7 @@ class StatsFeature(Feature):
     async def activity(
         self, ctx: FeatureContext, scope: Literal["me", "chat", "bot"] = "me",
         period: str = "day", by_member: bool = False, metric: Metric = "summary", source: Source = "all",
-        group_by: Literal["none", "day", "source", "action", "result", "game", "combination", "handler"] = "none",
+        group_by: Literal["none", "day", "source", "action", "result", "game", "event", "combination", "handler"] = "none",
         chart: Chart = "none",
     ):
         """Статистика. me — только автор по всем чатам, chat — эта группа, bot — анонимные итоги.
@@ -52,6 +52,7 @@ class StatsFeature(Feature):
         Сколько скинули TikTok за неделю — metric=downloads, source=tiktok, period=7d.
         Считай успешные скачивания, включая inline. Instagram = reels. messages — обычные сообщения,
         bot_messages_total — все действия. Игры без чата, теннис без игрока, handler только для bot.
+        party_events_total — события комнат только для bot. Группировка game или event.
         period: day, yesterday, week (7d), this_week (с понедельника), month, year, last_week, last_month,
         alltime, Nd (последние 1–540 суток), previous_Nd (столько же суток перед ними)
         или YYYY-MM-DD..YYYY-MM-DD включительно, Минск. by_member — только текущая группа.

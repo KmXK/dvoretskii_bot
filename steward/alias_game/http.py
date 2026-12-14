@@ -6,7 +6,8 @@ import time
 from aiohttp import web
 
 from steward.api.auth import require_user
-from steward.helpers.webapp import get_webapp_deep_link
+from steward.party.rooms import expire_seated_rooms, new_code
+from steward.party.http import read_action, register_room_routes, room_response
 from .game import GameError, Room, check, pack_from
 from .packs import PACKS
 
@@ -19,11 +20,7 @@ class Lobby:
         self.pack_lock = asyncio.Lock()
 
     def request(self, uid, name, body, library, now):
-        expired = [c for c, r in self.rooms.items() if now - max(r.seen.values()) > 3600]
-        if expired:
-            for code in expired:
-                del self.rooms[code]
-            self.members = {u: m for u, m in self.members.items() if m[0] in self.rooms}
+        expire_seated_rooms(self.rooms, self.members, now)
         code, seat = self.members.get(uid, (None, None))
         room = self.rooms.get(code)
         if room:
@@ -35,10 +32,7 @@ class Lobby:
                 check(not room, "Вы уже в комнате.")
                 if action == "create":
                     selected = body.get("selected", ["warmup"])
-                    while True:
-                        code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(6))
-                        if code not in self.rooms:
-                            break
+                    code = new_code(self.rooms)
                     room = Room(code, selected)
                 else:
                     code = str(body.get("code", "")).strip().upper()
@@ -69,7 +63,10 @@ class Lobby:
                     room = None
                 else:
                     room.play(seat, body, library, now)
-        return room.view(seat, now) if room else None
+        if room:
+            room.touched = now
+            return room.view(seat, now)
+        return None
 
 
 LOBBY = web.AppKey("alias_game", Lobby)
@@ -103,18 +100,7 @@ async def update_library(repo, owner, body):
 async def handle(request):
     uid = require_user(request)
     repo = request.app["repository"]
-    body = None
-    name = ""
-    if request.method == "POST":
-        try:
-            body = await request.json()
-            if not isinstance(body, dict):
-                raise ValueError
-        except ValueError:
-            return web.json_response({"error": "Проверьте запрос."}, status=400)
-        if body.get("action") in ("create", "join"):
-            user = next((u for u in repo.db.users if u.id == uid), None)
-            name = ((user.first_name or user.username) if user else None) or "Игрок"
+    body, name = await read_action(request, uid)
     try:
         lobby = request.app[LOBBY]
         library = repo.db.alias_packs.get(str(uid), {})
@@ -122,19 +108,16 @@ async def handle(request):
             if body is not None:
                 async with lobby.pack_lock:
                     library = await update_library(repo, str(uid), body)
-            data = dict(builtins=PACKS, library=library)
-        else:
-            room = lobby.request(uid, name[:28], body, library, time.monotonic())
-            data = {"room": room}
-            if request.app.get("bot") and room and room["phase"] == "lobby":
-                data["invite"] = get_webapp_deep_link(request.app["bot"], "alias_" + room["code"])
+            return web.json_response(dict(builtins=PACKS, library=library), headers={"Cache-Control": "no-store"})
+        room = lobby.request(uid, name, body, library, time.monotonic())
     except GameError as exc:
         return web.json_response({"error": str(exc)}, status=409)
-    return web.json_response(data, headers={"Cache-Control": "no-store"})
+    return await room_response(request, uid, "alias", {"room": room}, body,
+                               waiting=room and room["phase"] == "lobby")
 
 
 def register_routes(app):
     app[LOBBY] = Lobby()
-    for path in ("/api/alias", "/api/alias/packs"):
-        app.router.add_get(path, handle)
-        app.router.add_post(path, handle)
+    app.router.add_get("/api/alias/packs", handle)
+    app.router.add_post("/api/alias/packs", handle)
+    register_room_routes(app, "alias", handle)
