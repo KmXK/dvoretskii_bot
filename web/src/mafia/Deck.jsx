@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Images, ImagePlus, Trash2, X } from 'lucide-react'
+import { Check, Images, ImagePlus, Trash2, X } from 'lucide-react'
 import { api } from '../api/client'
 import { useToast } from '../context/useToast'
 import { Portrait } from './Cards'
@@ -85,23 +85,20 @@ export default function Deck({ rules, room, act, busy }) {
   }
   return (
     <Dialog.Root open={open} onOpenChange={load}>
-      <Dialog.Trigger className="mf-line mf-gold text-sm font-bold"><Images />Моя колода</Dialog.Trigger>
+      <Dialog.Trigger className="mf-line mf-gold text-sm font-bold">{room?.offered ? <Check aria-label="Колода предложена" /> : <Images />}Моя колода</Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md" />
         <Dialog.Content className="mafia mf-dialog mf-library">
           <Dialog.Close className="mf-icon absolute top-3 right-3" aria-label="Закрыть"><X size={20} /></Dialog.Close>
           <Dialog.Title className="text-xl font-bold mb-2">Моя колода</Dialog.Title>
-          <Dialog.Description className="mf-muted mb-3">
-            Фото обрезаются по центру и сохраняются в вашем профиле. Пустые места займут встроенные портреты.
-          </Dialog.Description>
-          {room ? <div className="mb-4 space-y-2">
-            <p className="mf-muted">Ведущий сможет выбрать предложенные фото для этой партии. После правок предложите колоду заново.</p>
+          <Dialog.Description className="sr-only">Портреты ролей</Dialog.Description>
+          {room && <div className="mb-4 space-y-2">
             <button disabled={busy || saving || !Object.keys(images || {}).length}
               className="mf-btn mf-primary w-full" onClick={() => share('offer')}>
               {room.offered ? 'Обновить предложение' : 'Предложить колоду'}
             </button>
             {room.offered && <button className="mf-btn w-full" disabled={busy} onClick={() => share('withdraw')}>Отозвать колоду</button>}
-          </div> : <p className="mf-muted mb-3">В комнате вы сможете предложить колоду ведущему.</p>}
+          </div>}
           {images ? [...names].map(name => (
             <div className="mf-row" key={name}>
               <Portrait art={cards.find(c => c.name === name)?.art} image={images[name]} />

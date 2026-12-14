@@ -91,7 +91,7 @@ function CustomRole({ act, busy }) {
   return (
     <form className="space-y-2 mt-3" onSubmit={submit}>
       <input className="mf-input" name="name" aria-label="Название роли" placeholder="Название роли" maxLength={32} required />
-      <textarea className="mf-input" name="text" aria-label="Описание роли" placeholder="Описание для настройки колоды" maxLength={240} />
+      <textarea className="mf-input" name="text" aria-label="Описание роли" placeholder="Описание роли" maxLength={240} />
       <div className="flex items-center gap-2">
         {image && <Portrait className="w-12" image={'data:image/jpeg;base64,' + image} />}
         <Upload label={image ? 'Заменить фото' : 'Свой портрет'} onUpload={setImage} onReading={setReading} />
@@ -148,9 +148,9 @@ function Setup({ room, rules, act, busy }) {
         </select>
       </label>
       <h2 className="mb-3">Состав колоды</h2>
-      <Presets rules={rules} selected={room.preset} onSelect={preset} busy={busy} />
-      {room.selected && <p className="mf-muted mt-2">Портрет авторской роли из формы имеет приоритет над фото в колоде.</p>}
-      <p className="mf-muted my-3">Мирные занимают оставшиеся места, пока вы не измените их количество.</p>
+      <div className="mb-3">
+        <Presets rules={rules} selected={room.preset} onSelect={preset} busy={busy} />
+      </div>
       {room.cards.filter(c => expanded || !other.includes(c)).map(card => (
         <Counter key={card.name} {...{ card, room, act, busy }} />
       ))}
@@ -177,18 +177,20 @@ export default function Lobby(props) {
       <section className="space-y-4">
         <Invitation {...props} />
         <div className="mf-box">
-          <Deck {...props} />
-          <p className="mf-muted mt-2">{room.offered ? 'Вы предложили свою колоду.' : 'Настройте портреты и предложите их для раздачи.'}</p>
-        </div>
-        <div className="mf-box">
-          <div className="mf-line mb-3"><Crown /><b>{host ? 'Ведущий · ' + (host.me ? 'Вы' : host.name) : 'Кто ведёт партию?'}</b></div>
-          {!host && <>
-            <p className="mf-muted mb-3">Ведущий настраивает раздачу и видит карты всех игроков. Себе карту не получает.</p>
-            <button className="mf-btn mf-primary w-full" disabled={busy} onClick={() => act('host')}>Стать ведущим</button>
-          </>}
-          {room.host && <button className="mf-muted underline" disabled={busy} onClick={() => act('resign')}>Уступить место</button>}
-          <h2 className="mf-line mt-5 mb-2"><Users />Игроки · {players.length}</h2>
-          {!players.length && <p className="mf-muted">Поделитесь кодом или ссылкой на комнату.</p>}
+          {host ? (
+            <div className="mf-line flex-wrap">
+              <Crown /><b>Ведущий · {host.me ? 'Вы' : host.name}</b>
+              {room.host && <button className="mf-muted underline" disabled={busy} onClick={() => act('resign')}>Уступить место</button>}
+            </div>
+          ) : (
+            <button className="mf-btn mf-primary w-full" disabled={busy} onClick={() => act('host')}>
+              <Crown size={18} />Стать ведущим
+            </button>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2 mt-5 mb-2">
+            <h2 className="mf-line"><Users />Игроки · {players.length}</h2>
+            <Deck {...props} />
+          </div>
           <ol className="mf-seats max-h-56 overflow-y-auto">
             {players.map((person, i) => <li key={i}><span>{i + 1}</span>{person.name}{person.me && <b className="mf-gold">Вы</b>}</li>)}
           </ol>
@@ -198,7 +200,6 @@ export default function Lobby(props) {
         <div className="mf-box text-center">
           <Portrait art={8} className="mx-auto w-28 mb-5" />
           <h2>{host ? 'Ждём раздачу' : 'Собираем компанию'}</h2>
-          <p className="mf-muted mt-2">Когда ведущий раздаст роли, здесь появится ваша карта.</p>
         </div>
       )}
     </div>

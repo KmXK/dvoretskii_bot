@@ -27,10 +27,9 @@ function Host({ room, act, busy }) {
         ))}
       </section>
       <section className="mf-box">
-        <h2 className="mf-line"><NotebookPen />Заметки ведущего</h2>
-        <p className="mf-muted my-2">Видны только вам до закрытия партии.</p>
+        <h2 className="mf-line mb-3"><NotebookPen />Заметки ведущего</h2>
         <textarea className="mf-input" aria-label="Заметки ведущего" rows={7} maxLength={4000}
-          value={draft ?? room.notes} onChange={e => setDraft(e.target.value)} placeholder="Ночь 1. Кого проверял шериф?" />
+          value={draft ?? room.notes} onChange={e => setDraft(e.target.value)} />
         <button className="mf-btn w-full mt-2" onClick={save} disabled={busy || !dirty}>
           {!dirty && room.notes ? <><Check size={16} />Сохранено</> : <><Save size={16} />Сохранить заметки</>}
         </button>
