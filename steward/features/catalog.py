@@ -127,6 +127,7 @@ WEB_GAMES = {
     "poker": WebGame("steward.poker.http", "pages/PokerPage.jsx", "Покерные столы, приглашения и статистика игроков"),
     "boardgames": WebGame("steward.boardgames.http", "pages/BoardGamesPage.jsx", "Комнаты шахмат и шашек и приглашения в чат"),
     "blackjack": WebGame("steward.blackjack.http", "pages/BlackjackPage.jsx", "Блэкджек в реальном времени через WebSocket"),
+    "mafia": WebGame("steward.mafia.http", "mafia/MafiaPage.jsx", "Мафия — комнаты, тайная раздача ролей и заметки ведущего"),
     "casino": WebGame("steward.casino.http", "pages/CasinoPage.jsx", "Игры на манки, бонусы, баланс и достижения"),
 }
 
