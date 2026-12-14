@@ -15,11 +15,11 @@ from steward.data.models.user import User
 
 
 def test_decks_are_distinct():
-    assert len(PACKS) == 6
+    assert len(PACKS) == 14
     words = [w.lower().replace("ё", "е") for p in PACKS.values() for w in p["words"]]
-    assert len(set(words)) == len(words) == 600
+    assert len(set(words)) == len(words) == 3800
     for p in PACKS.values():
-        assert len(pack_from(p)["words"]) == 100
+        assert len(pack_from(p)["words"]) >= 200
 
 
 def play(room, seat, action, now=0, **extra):
@@ -28,7 +28,7 @@ def play(room, seat, action, now=0, **extra):
 
 
 def table(n=4):
-    r = Room("ABCDEF", "warmup")
+    r = Room("ABCDEF", ["warmup"])
     for i in range(n):
         r.add(str(i), 0)
     return r
@@ -65,7 +65,7 @@ def test_timed_play_last_word_race_and_equal_turns():
             play(r, seat, "award", t + 64, team=1)
         if i < 5:
             play(r, 1, "next", t + 65)
-    assert r.phase == "end" and r.scores == [3, 4]
+    assert r.phase == "end" and r.scores == [0, 1]
     play(r, 1, "reset", 500)
     assert r.phase == "lobby" and len(r.players) == 5
 
@@ -147,9 +147,9 @@ async def test_private_packs_persistence_and_invitation(monkeypatch):
         await send(1, body=offer)
         host = (await send(2))["room"]
         assert "первое" not in str(host) and host["offers"]["offer-2"]["author"] == "Аня"
-        await send(2, body=dict(action="pick", id="offer-2", code=code, stage=host["stage"]))
+        await send(2, body=dict(action="pick", selected=["offer-2"], code=code, stage=host["stage"]))
         await send(1, body=dict(action="leave", code=code))
-        assert (await send(2))["room"]["pack"] == "warmup"
+        assert (await send(2))["room"]["selected"] == ["warmup"]
         await send(1, "/packs", dict(action="delete", id=key))
         assert not (await send(1, "/packs"))["library"]
 
@@ -164,3 +164,119 @@ def test_host_can_free_offline_device_and_guest_seats_in_lobby():
         lobby.request(11, "", dismiss, {}, 5)
     assert len(lobby.request(11, "", dismiss, {}, 15)["players"]) == 1
     assert lobby.request(22, "", None, {}, 16) is None
+
+
+def test_team_names_rights_uniqueness_and_rematch():
+    room = table()
+    for team, name in [(0, "Чужая"), (1, "  "), (1, "а" * 25), (1, "иСКРЫ"), (2, "Ой"), (True, "Нет")]:
+        with pytest.raises(GameError):
+            play(room, 2, "team_name", team=team, name=name)
+    play(room, 2, "team_name", team=1, name="  Кофе   с собой ")
+    assert room.view(1, 0)["names"] == ["Искры", "Кофе с собой"]
+    play(room, 1, "team_name", team=1, name="Молнии")
+    play(room, 1, "teams", count=3)
+    assert room.view(2, 0)["names"] == ["Искры", "Молнии", "Кофе с собой"]
+    play(room, 1, "teams", count=2)
+    play(room, 1, "start")
+    with pytest.raises(GameError):
+        play(room, 1, "team_name", team=0, name="Опоздали")
+    play(room, 1, "reset")
+    assert room.view(2, 0)["names"] == ["Искры", "Молнии"]
+
+
+def test_mixed_categories_no_repeats_between_rematches_and_lobby():
+    r = table()
+    for bad in [None, "warmup", ["bad"], ["party", "party"], [{}]]:
+        with pytest.raises(GameError):
+            play(r, 1, "pick", selected=bad)
+    play(r, 1, "pick", selected=[])
+    with pytest.raises(GameError):
+        play(r, 1, "start")
+    r.offers[1] = dict(title="Дача", author="А", words=["ёж", "Дом", "ива", "Крот", "кот"])
+    r.offers[2] = dict(title="Лес", author="Б", words=["ЕЖ", "дом", "дуб", "пень", "лист"])
+    play(r, 1, "pick", selected=["offer-1", "offer-2"])
+    play(r, 1, "start")
+    assert len({*r.selected}) == 2
+    words = []
+    for i in range(3):
+        if i:
+            with pytest.raises(GameError):
+                play(r, 2, "rematch")
+            play(r, 1, "rematch")
+            assert r.scores == [0, 0] and r.phase == "ready" and r.turn == 0
+            assert r.round == i + 1 and r.players[r.queue[0]].team == i % 2
+        for j in range(4):
+            t = (4 * i + j) * 70
+            play(r, r.device, "begin", t)
+            words.append(r.word.lower().replace("ё", "е"))
+            assert r.source in r.selected
+            assert "source" not in r.view(r.device % 4 + 1, t)
+            play(r, r.device, "award", t + 60, team=1)
+            if j < 3:
+                play(r, 1, "next", t + 61)
+        assert r.phase == "end" and r.scores == [0, 4]
+    assert len(set(words[:8])) == 8
+    assert not set(words[4:8]) & set(words[8:12])
+    play(r, 1, "reset", 900)
+    assert r.selected == ["offer-1", "offer-2"]
+    play(r, 1, "withdraw", 901)
+    assert r.selected == ["offer-2"]
+
+
+def test_history_survives_new_room_and_never_appears_in_snapshot():
+    lobby = Lobby()
+    for _ in range(2):
+        view = lobby.request(1, "А", dict(action="create", selected=["trip", "net"]), {}, 1)
+        room = lobby.rooms[view["code"]]
+        for seat in range(2, 5):
+            room.add(str(seat), 1, device=1)
+        room.start()
+        for i in range(100):
+            room.draw()
+        assert "histories" not in room.view(1, 1)
+        lobby.request(1, "", dict(action="leave", code=room.code), {}, 3)
+    assert len(lobby.histories[1]) == 200
+
+
+@pytest.mark.parametrize("size,count", [(4, 2), (5, 2), (10, 3), (19, 4)])
+def test_random_teams_are_balanced_and_change_teammates(size, count):
+    r = table(size)
+    play(r, 1, "teams", count=count)
+    with pytest.raises(GameError):
+        play(r, 2, "shuffle")
+
+    def groups():
+        return {frozenset(i for i, p in r.players.items() if p.team == t) for t in range(count)}
+
+    for _ in range(20):
+        before = groups()
+        play(r, 1, "shuffle")
+        assert groups() != before
+        assert max(map(len, groups())) - min(map(len, groups())) <= 1
+        assert all(i == p.device for i, p in r.players.items())
+
+
+def test_score_goal_equal_turns_tiebreak_and_skip_penalty():
+    r = table()
+    for goal in [True, -1, 1000, 2.5, "25"]:
+        with pytest.raises(GameError):
+            play(r, 1, "goal", goal=goal)
+    with pytest.raises(GameError):
+        play(r, 2, "goal", goal=10)
+    play(r, 1, "goal", goal=1)
+    play(r, 1, "start")
+    for step, seat in enumerate([1, 2, 3, 4, 1, 2]):
+        t = step * 70
+        assert r.device == seat and r.view(seat, t)["goal"] == 1
+        play(r, seat, "begin", t)
+        if step == 0:
+            play(r, seat, "skip", t + 1)
+            assert r.scores == [-1, 0]
+            play(r, seat, "hit", t + 2)
+        play(r, seat, "award", t + 60, team=[0, 1, -1, -1, 1, -1][step])
+        if step < 5:
+            assert r.phase == "summary"
+            play(r, seat, "next", t + 61)
+    assert r.phase == "end" and r.scores == [1, 2]
+    play(r, 1, "rematch", 500)
+    assert r.scores == [0, 0] and r.goal == 1

@@ -1,4 +1,5 @@
 import asyncio
+from collections import OrderedDict
 import secrets
 import time
 
@@ -14,6 +15,7 @@ class Lobby:
     def __init__(self):
         self.rooms = {}
         self.members = {}
+        self.histories = OrderedDict()
         self.pack_lock = asyncio.Lock()
 
     def request(self, uid, name, body, library, now):
@@ -32,18 +34,22 @@ class Lobby:
             if action in ("create", "join"):
                 check(not room, "Вы уже в комнате.")
                 if action == "create":
-                    pack = body.get("pack", "warmup")
-                    check(isinstance(pack, str) and pack in PACKS)
+                    selected = body.get("selected", ["warmup"])
                     while True:
                         code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(6))
                         if code not in self.rooms:
                             break
-                    room = Room(code, pack)
+                    room = Room(code, selected)
                 else:
                     code = str(body.get("code", "")).strip().upper()
                     room = self.rooms.get(code)
                     check(room, "Комната не найдена. Проверьте код.")
-                seat = room.add(name, now)
+                history = self.histories.get(uid, {})
+                seat = room.add(name, now, history=history)
+                self.histories[uid] = history
+                self.histories.move_to_end(uid)
+                if len(self.histories) > 128:
+                    self.histories.popitem(last=False)
                 room.stage += 1
                 self.rooms[code] = room
                 self.members[uid] = (code, seat)

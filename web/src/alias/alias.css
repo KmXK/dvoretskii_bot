@@ -80,7 +80,20 @@ html.light .al { --a-gold: var(--color-amber-800); }
 .al-join button { flex-shrink: 0; white-space: nowrap; color: var(--a-gold); }
 .al-section { margin: 10px 0 -3px; }
 .al-section h2 { font-size: 24px; }
+.al-section button { color: var(--a-gold); }
+.al-picker .al-section { flex-wrap: wrap; margin-top: 0; }
+.al-picker .al-section h2 { font-size: 20px; }
+.al-picker .al-section .al-row { gap: 14px; }
+.al-picker .al-section button { font-size: 13px; }
 .al-pack { --cover: var(--color-pink-300); }
+.al-pack[data-id="music"] { --cover: var(--color-blue-300); }
+.al-pack[data-id="tech"] { --cover: var(--color-cyan-300); }
+.al-pack[data-id="memes"] { --cover: var(--color-lime-400); }
+.al-pack[data-id="adult"] { --cover: var(--color-rose-500); }
+.al-pack[data-id="nature"] { --cover: var(--color-lime-300); }
+.al-pack[data-id="food"] { --cover: var(--color-rose-300); }
+.al-pack[data-id="sport"] { --cover: var(--color-teal-400); }
+.al-pack[data-id="idioms"] { --cover: var(--color-indigo-300); }
 .al-pack[data-id="warmup"] { --cover: var(--a-sun); }
 .al-pack[data-id="party"] { --cover: var(--color-fuchsia-400); }
 .al-pack[data-id="cinema"] { --cover: var(--a-mint); }
@@ -94,17 +107,16 @@ html.light .al { --a-gold: var(--color-amber-800); }
 .al button.al-pack:disabled { opacity: 1; }
 .al button.al-pack[aria-pressed=true] { border-color: var(--a-gold); background: var(--color-gold-soft); box-shadow: inset 0 0 0 1px var(--a-gold); }
 .al-cover-box {
-  width: 31%; flex-shrink: 0; display: grid; place-items: center; align-self: stretch; min-height: 96px;
+  width: 31%; flex-shrink: 0; display: grid; place-items: center; align-self: stretch; min-height: 82px;
   background: radial-gradient(circle,rgb(0 0 0 / .11) 1px,transparent 1.3px) 0 0/6px 6px, var(--cover); border-radius: 12px;
 }
 .al-cover { width: 85%; transform: rotate(-10deg); transition: transform .24s; }
-.al-pack-info { display: grid; gap: 5px; align-self: stretch; grid-template-rows: auto 1fr auto; min-width: 0; padding: 3px 0; }
+.al-pack-info { display: grid; gap: 5px; align-content: center; min-width: 0; padding: 3px 0; }
 .al-pack-info strong { font-size: 17px; padding-right: 19px; }
 .al-pack-info small { font-weight: 500; font-size: 12px; line-height: 1.32; }
-.al-pack-info b { font-size: 12px; }
 .al-radio {
   position: absolute; top: 12px; right: 10px; height: 18px; width: 18px; display: grid; place-items: center;
-  border-radius: 50%; border: 1.5px solid var(--a-line);
+  border-radius: 6px; border: 1.5px solid var(--a-hint);
 }
 .al-pack[aria-pressed=true] .al-radio { border: 0; background: var(--a-sun); color: var(--a-ink); }
 @media (hover:hover) {
@@ -135,7 +147,9 @@ html.light .al [data-team] { --ink: color-mix(in srgb,var(--team) 55%,black); }
 .al-person span { flex: 1; font-size: 14px; }
 .al-person button { color: var(--a-hint); width: 26px; }
 .al-person button svg { width: 15px; }
-.al-person select { width: auto; max-width: 37%; font-size: 12px; border-radius: 9px; padding: 7px; }
+.al-move { position: relative; display: grid; place-items: center; width: 34px; height: 34px; color: var(--ink); }
+.al-move:focus-within { outline: 2px solid currentColor; border-radius: 8px; }
+.al-move select { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; }
 .al-picker { gap: 12px; }
 .al-picker .al-categories { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
 .al-picker button.al-pack { padding: 10px; gap: 8px; }
@@ -204,14 +218,14 @@ html.light .al [data-team] { --ink: color-mix(in srgb,var(--team) 55%,black); }
   .al-pack-info { padding: 3px 2px; }
   .al-pack-info strong { font-size: 16px; padding: 0; }
   .al-pack-info small { font-size: 11px; }
-  .al-pack-info b { font-size: 11px; }
   .al-panel { padding: 14px; }
   .al-person { gap: 3px; padding-left: 8px; }
   .al-picker button.al-pack { display: flex; padding: 8px; }
   .al-picker .al-cover-box { min-height: 44px; }
   .al-picker .al-cover-box svg { width: 90%; }
   .al-picker .al-pack-info { display: flex; flex-direction: column; justify-content: center; }
-  .al-picker .al-radio { display: none; }
+  .al-picker .al-radio { width: 14px; height: 14px; top: 4px; left: 4px; }
+  .al-picker .al-radio svg { width: 10px; height: 10px; }
   .al-match .al-buttons button { padding: 10px; font-size: 15px; }
   .al-invite { padding: 10px; }
 }
@@ -230,4 +244,34 @@ html.light .al [data-team] { --ink: color-mix(in srgb,var(--team) 55%,black); }
   .al-actions button small { font-size: 10px; }
   .al-hero small { font-size: 10px; }
   .al button.al-code { font-size: 17px; }
+}
+.al button.al-team-title { justify-self: start; text-align: left; font-size: 15px; }
+.al .al-team-title > svg { width: 14px; color: var(--a-hint); }
+.al-team form button { min-width: 32px; }
+.al-team strong, .al-score b { min-width: 0; }
+.al-team strong svg, .al-score svg, .al-score strong, .al-match > .al-row small { flex-shrink: 0; }
+.al-score > div { gap: 6px; min-width: 0; }
+
+@container alias (min-width: 856px) {
+  .al-stack > .al-categories { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .al-picker > .al-categories { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .al-stack:not(.al-picker) > .al-categories > button { display: grid; grid-template-columns: 1fr; align-items: start; gap: 10px; padding: 10px; }
+  .al-stack:not(.al-picker) > .al-categories .al-cover-box { width: 100%; }
+  .al-stack:not(.al-picker) > .al-categories .al-cover { width: 74px; }
+  .al-stack:not(.al-picker) > .al-categories .al-radio { top: 16px; right: 16px; background: rgb(0 0 0 / .15); border-color: white; }
+  .al-stack:not(.al-picker) > .al-categories [aria-pressed=true] .al-radio { background: var(--a-sun); border: 2px solid var(--a-ink); }
+  .al-stack:not(.al-picker) > .al-categories .al-pack-info strong { padding: 0; }
+}
+.al .al-goal select { width: auto; font-size: 15px; padding: 9px 14px; cursor: pointer; }
+.al-word { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.al-match .al-buttons button:has(> svg) { font-size: clamp(13px, 3.9cqi, 17px); gap: 5px; padding-inline: 5px; }
+.al-match .al-buttons button.al-alt:has(> svg) { color: var(--color-rose-400); }
+html.light .al-match .al-buttons button.al-alt:has(> svg) { color: var(--color-rose-700); }
+@container alias (max-width: 355px) {
+  .al-picker button.al-pack { padding: 8px 6px; gap: 6px; }
+  .al-picker .al-pack-info strong { font-size: 13px; }
+  .al-picker .al-cover-box { width: 24%; }
+  .al-panel form button.al-alt { padding-inline: 9px; font-size: 14px; }
+  .al-score > div { padding: 8px; }
+  .al-score b { font-size: 12px; }
 }

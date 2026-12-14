@@ -1,15 +1,15 @@
 import { useState } from 'react'
 import {
-  ArrowRight, Check, Copy, Crown, KeyRound, Layers, Pencil, Plus, Send, Smartphone, Users, X,
+  ArrowLeftRight, ArrowRight, Check, Copy, Crown, KeyRound, Layers, Pencil, Plus, Send, Shuffle, Smartphone, Users, X,
 } from 'lucide-react'
 import { useToast } from '../context/useToast'
 import { useAuth } from '../context/useAuth'
 import { Bubbles, Logo } from './Art'
 import { Categories } from './Packs'
-import { teams } from './teams'
+import { goalTitle, roomTeams } from './teams'
 
 export function Home({ allPacks, act, busy, offline }) {
-  const [pack, pick] = useState('warmup')
+  const [selected, pick] = useState(['warmup'])
   const [code, setCode] = useState(() => new URLSearchParams(location.search).get('code')?.toUpperCase().slice(0, 6) || '')
   return <>
     <div className="al-hero">
@@ -21,10 +21,10 @@ export function Home({ allPacks, act, busy, offline }) {
       <Bubbles />
     </div>
     <section className="al-actions">
-      <button className="al-main" disabled={busy || offline} onClick={() => act('create', { pack })}>
+      <button className="al-main" disabled={busy || offline} onClick={() => act('create', { selected })}>
         <Users /><span>Создать комнату<small>Телефоны и гости</small></span><ArrowRight />
       </button>
-      <button className="al-alt" disabled={busy} onClick={() => act('phone', { pack })}>
+      <button className="al-alt" disabled={busy} onClick={() => act('phone', { selected })}>
         <Smartphone /><span>Один телефон<small>Можно без сети</small></span><ArrowRight />
       </button>
       <form className="al-join" onSubmit={e => { e.preventDefault(); act('join', { code }) }}>
@@ -34,8 +34,7 @@ export function Home({ allPacks, act, busy, offline }) {
         <button disabled={busy || offline || code.length !== 6}>Войти<ArrowRight /></button>
       </form>
     </section>
-    <div className="al-row al-section"><h2>Категории</h2><small>{Object.values(allPacks).reduce((sum, p) => sum + p.words.length, 0)} карточек</small></div>
-    <Categories allPacks={allPacks} picked={pack} choose={pick} />
+    <Categories allPacks={allPacks} picked={selected} choose={pick} />
   </>
 }
 
@@ -82,10 +81,13 @@ function Person({ player: p, room, busy, act, host }) {
     </span>
     {canEdit && <>
       <button aria-label={'Изменить имя ' + p.name} onClick={() => { setName(p.name); setEdit(true) }}><Pencil /></button>
-      <select aria-label={'Команда · ' + p.name} value={p.team} disabled={busy}
-        onChange={e => act('move', { id: p.id, team: Number(e.target.value) })}>
-        {teams.slice(0, room.teams).map(({ title }, t) => <option value={t} key={t}>{title}</option>)}
-      </select>
+      <label className="al-move" title="Сменить команду">
+        <ArrowLeftRight size={16} />
+        <select aria-label={'Команда · ' + p.name} value={p.team} disabled={busy}
+          onChange={e => act('move', { id: p.id, team: Number(e.target.value) })}>
+          {roomTeams(room).map(({ title }, t) => <option value={t} key={t}>{title}</option>)}
+        </select>
+      </label>
       {host && p.offline && !guest && <button disabled={busy} aria-label={'Убрать ' + p.name}
         onClick={() => {
           if (window.confirm('Убрать игрока и его гостей из комнаты?')) act('dismiss', { id: p.id })
@@ -96,10 +98,61 @@ function Person({ player: p, room, busy, act, host }) {
   </div>
 }
 
+function TeamName({ room, host, act, busy, team }) {
+  const [draft, setDraft] = useState(null)
+  const { Icon, title } = roomTeams(room)[team]
+  const canEdit = host || room.players.some(p => p.id === room.me && p.team === team)
+  const label = <strong><Icon size={18} />{title}</strong>
+  if (!canEdit) return label
+  if (draft === null) return <button className="al-team-title" aria-label={'Переименовать команду ' + title}
+    onClick={() => setDraft(title)}>{label}<Pencil /></button>
+
+  const name = draft.trim().replace(/\s+/g, ' ')
+  const taken = room.names.slice(0, room.teams).some((n, i) => i !== team && n.toLowerCase() === name.toLowerCase())
+  return <form onSubmit={async e => {
+    e.preventDefault()
+    if (name && !taken && await act('team_name', { name, team })) setDraft(null)
+  }}>
+    <div className="al-row">
+      <input autoFocus aria-label="Название команды" maxLength={24} value={draft}
+        onFocus={e => e.target.select()} onChange={e => setDraft(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Escape') setDraft(null) }} />
+      <button aria-label="Сохранить название" disabled={!name || taken || busy}><Check /></button>
+      <button type="button" aria-label="Отменить" onClick={() => setDraft(null)}><X /></button>
+    </div>
+    {taken && <small role="alert">Такое название уже занято.</small>}
+  </form>
+}
+
+function Goal({ room, act, busy, host }) {
+  const [custom, setCustom] = useState(null)
+  const options = [...new Set([0, 10, 20, 30, 50, 100, room.goal || 0])].sort((a, b) => a - b)
+  if (host && custom !== null) return <form className="al-row" onSubmit={async e => {
+    e.preventDefault()
+    if (await act('goal', { goal: Number(custom) })) setCustom(null)
+  }}>
+    <b>До</b>
+    <input autoFocus aria-label="Цель в очках" type="number" inputMode="numeric" min="1" max="999"
+      step="1" required value={custom} onChange={e => setCustom(e.target.value)} />
+    <b>очков</b>
+    <button aria-label="Сохранить цель" disabled={busy || !custom}><Check /></button>
+    <button type="button" aria-label="Отменить" onClick={() => setCustom(null)}><X /></button>
+  </form>
+  return <div className="al-row al-goal">
+    <strong>Партия</strong>
+    {host ? <select aria-label="Длина партии" value={room.goal || 0} disabled={busy}
+      onChange={e => e.target.value === 'custom' ? setCustom('') : act('goal', { goal: Number(e.target.value) })}>
+      {options.map(n => <option key={n} value={n}>{goalTitle(n)}</option>)}
+      <option value="custom">Своя цель…</option>
+    </select> : <b>{goalTitle(room.goal)}</b>}
+  </div>
+}
+
 export function Lobby(props) {
   const { room, host, act, busy, allPacks, open } = props
   const [name, setName] = useState('')
-  const groups = teams.slice(0, room.teams).map((_, i) => room.players.filter(p => p.team === i))
+  const groups = roomTeams(room).map((_, i) => room.players.filter(p => p.team === i))
+  const selected = room.selected.filter(id => allPacks[id])
   const ready = groups.every(g => g.length >= 2)
   return <>
     <div className="al-row"><h1>{room.local ? 'Один телефон' : 'Лобби'}</h1>
@@ -114,11 +167,11 @@ export function Lobby(props) {
             <button key={count} aria-pressed={count === room.teams} disabled={busy || count === room.teams}
               onClick={() => act('teams', { count })}>{count}</button>)}</div>}
         </div>
-        {!room.local && <p>Гости без подключения играют с вашего телефона.</p>}
+        {host && <button className="al-alt" disabled={busy || room.players.length < room.teams}
+          onClick={() => act('shuffle')}><Shuffle />Перемешать</button>}
         {groups.map((players, t) => {
-          const { Icon, title } = teams[t]
           return <div className="al-team" key={t} data-team={t}>
-            <strong><Icon size={18} /> {title}</strong>
+            <TeamName {...props} team={t} />
             {players.map(p => <Person key={p.id} player={p} {...props} />)}
             {!players.length && <small>Свободные места</small>}
           </div>
@@ -131,18 +184,20 @@ export function Lobby(props) {
             placeholder={room.local ? 'Имя игрока' : 'Имя гостя'} aria-label="Добавить игрока" />
           <button className="al-alt" disabled={!name.trim() || busy}><Plus />Добавить</button>
         </form>}
+        <Goal {...props} />
         {host ? <>
           {!ready && <small>Нужно минимум по два игрока в каждой команде.</small>}
-          <button className="al-main" disabled={!ready || busy || !allPacks[room.pack]} onClick={() => act('start')}>
+          {!selected.length && <small>Нужна хотя бы одна категория.</small>}
+          <button className="al-main" disabled={!ready || busy || !selected.length} onClick={() => act('start')}>
             Начать игру <ArrowRight />
           </button>
-        </> : <p>Когда все соберутся, ведущий начнёт игру.</p>}
+        </> : null}
       </section>
       <section className="al-stack al-picker">
-        <div className="al-row"><h2>Категория</h2>
-          <button onClick={() => open('Мои паки')}><Layers />{host ? 'Свой пак' : 'Предложить пак'}</button>
-        </div>
-        <Categories allPacks={allPacks} picked={room.pack} disabled={!host || busy} choose={id => act('pick', { id })} />
+        <Categories allPacks={allPacks} picked={selected} disabled={!host || busy}
+          choose={ids => act('pick', { selected: ids })} action={
+            <button onClick={() => open('Мои паки')}><Layers />{host ? 'Свой пак' : 'Предложить пак'}</button>
+          } />
       </section>
     </div>
   </>

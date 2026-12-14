@@ -5,7 +5,7 @@ import { singlePhone, localAction } from './local.js'
 const packs = { test: { words: ['кран', 'йод', 'нос', 'санки', 'пешка'] } }
 
 test('a shared phone handles the whole game without fetching any new cards', () => {
-  let r = singlePhone('test', 'Лена')
+  let r = singlePhone(['test'], 'Лена')
   let now = 0
   function act(action, data = {}) {
     r = localAction(r, action, data, packs, now)
@@ -37,7 +37,7 @@ test('a shared phone handles the whole game without fetching any new cards', () 
     if (i < 5) act('next')
   }
   assert.equal(r.phase, 'end')
-  assert.deepEqual(r.scores, [3, 4])
+  assert.deepEqual(r.scores, [-6, -5])
   act('reset')
   assert.equal(r.phase, 'lobby')
   assert.equal(r.players[1].name, 'Ира')
@@ -46,7 +46,88 @@ test('a shared phone handles the whole game without fetching any new cards', () 
 })
 
 test('shared devices cannot start with a single player on a team', () => {
-  let r = singlePhone('test')
+  let r = singlePhone(['test'])
   r = localAction(r, 'teams', { count: 3 })
   assert.equal(localAction(r, 'start', {}, packs, 0).phase, 'lobby')
+})
+
+test('team names are unique and survive team changes and a rematch', () => {
+  let r = singlePhone(['test'])
+  r = localAction(r, 'team_name', { team: 0, name: '  Чайные  совы ' })
+  r = localAction(r, 'team_name', { team: 1, name: 'чайные СОВЫ' })
+  assert.deepEqual(r.names.slice(0, 2), ['Чайные совы', 'Кометы'])
+  r = localAction(r, 'team_name', { team: 1, name: 'Молнии' })
+  r = localAction(r, 'teams', { count: 3 })
+  assert.deepEqual(r.names.slice(0, 3), ['Чайные совы', 'Молнии', 'Кометы'])
+  r = localAction(r, 'teams', { count: 2 })
+  r = localAction(r, 'start', {}, packs, 0)
+  r = localAction(r, 'reset', {})
+  assert.deepEqual(r.names.slice(0, 2), ['Чайные совы', 'Молнии'])
+})
+
+test('mixed packs deduplicate words and keep recent cards out of rematches', () => {
+  const decks = {
+    a: { words: ['Ёж', 'Сова', 'Слон', 'Сом', 'Пёс'] },
+    b: { words: ['ЕЖ', 'сова', 'Крот', 'Кит', 'Кот'] },
+  }
+  let r = singlePhone(['a'])
+  const act = (action, data = {}, now = 0) => { r = localAction(r, action, data, decks, now) }
+  act('pick', { selected: ['a', 'b'] })
+  act('start')
+  assert.equal(r.words.length, 8)
+  const words = []
+  for (let i = 0; i < 3; i++) {
+    if (i) act('rematch')
+    assert.equal(r.game, i + 1)
+    assert.deepEqual(r.scores, [0, 0])
+    for (let j = 0; j < 4; j++) {
+      act('begin')
+      words.push(r.word)
+      act('tick', {}, 60000)
+      act('award', { team: 0 })
+      if (j < 3) act('next')
+    }
+    assert.equal(r.phase, 'end')
+  }
+  assert.equal(new Set(words.slice(0, 8)).size, 8)
+  assert.equal(new Set(words.slice(4, 12)).size, 8)
+  act('reset')
+  assert.deepEqual(r.selected, ['a', 'b'])
+  assert.equal(r.recent.length, 8)
+})
+
+test('shuffling changes teammates without losing players or team names', () => {
+  let r = singlePhone(['test'])
+  const firstPair = state => state.players.filter(p => p.team === state.players[0].team).map(p => p.id).sort()
+  for (let i = 0; i < 20; i++) {
+    const pair = firstPair(r)
+    r = localAction(r, 'shuffle', {})
+    assert.equal(firstPair(r).length, 2)
+    assert.ok(pair.some(id => firstPair(r).includes(id)))
+    assert.notDeepEqual(firstPair(r), pair)
+    assert.deepEqual(r.players.map(p => p.id).sort(), [1, 2, 3, 4])
+  }
+})
+
+test('target score waits for equal turns and a single winner, including after a full lap', () => {
+  let r = singlePhone(['test'])
+  const act = (action, data = {}, now = 0) => { r = localAction(r, action, data, packs, now) }
+  act('goal', { goal: 1 })
+  act('start')
+  for (const [step, team] of [0, 1, -1, -1, 1, -1].entries()) {
+    act('begin')
+    if (!step) {
+      act('skip')
+      assert.deepEqual(r.scores, [-1, 0])
+      act('hit')
+    }
+    act('tick', {}, 60000)
+    act('award', { team })
+    if (step < 5) {
+      assert.equal(r.phase, 'summary')
+      act('next')
+    }
+  }
+  assert.equal(r.phase, 'end')
+  assert.deepEqual(r.scores, [1, 2])
 })

@@ -94,6 +94,54 @@ export function Cover({ id }) {
       <path d="M22 39H23M41 39H42M60 39H61" strokeWidth="10" />
       <path fill="var(--a-sun)" d="M49 49L95 63 78 70 89 85 77 94 67 77 57 90Z" />
     </>,
+    tech: <>
+      <path d="M10 31H90M10 50H90M10 69H90M31 10V90M50 10V90M69 10V90" strokeWidth="7" />
+      <rect x="18" y="18" width="64" height="64" rx="10" fill="var(--a-mint)" />
+      <rect x="29" y="29" width="42" height="42" rx="6" fill="var(--a-ink)" />
+      <path d="M53 32L35 53H47L44 68 64 45H51Z" fill="var(--a-sun)" stroke="none" />
+    </>,
+    music: <>
+      <path d="M28 34L84 17V33L41 46V77L28 80Z" fill="var(--color-rose-400)" />
+      <path d="M72 38V68H84V30Z" fill="var(--color-rose-400)" />
+      <ellipse cx="25" cy="78" rx="17" ry="12" fill="white" />
+      <ellipse cx="68" cy="68" rx="17" ry="12" fill="white" />
+      <path d="M8 25H19M13 19V31M55 8V17M50 12H60" />
+    </>,
+    memes: <>
+      <path d="M11 45L12 12 37 26Q51 22 64 25L88 11 89 47C103 108 -4 105 11 45Z" fill="var(--a-sun)" />
+      <path d="M9 39H91L84 55H61L54 44H46L39 55H16Z" fill="var(--a-ink)" />
+      <path d="M23 44L27 49M69 44L73 49" stroke="white" />
+      <path d="M37 67Q46 73 50 62Q54 73 63 67M12 62L3 60M12 69L4 73M86 62L97 60M86 70L96 74" />
+    </>,
+    adult: <>
+      <path d="M20 20L76 9Q84 7 87 18L96 74 40 86Z" fill="var(--a-ink)" />
+      <rect x="12" y="10" width="64" height="80" rx="9" fill="white" />
+      <path d="M44 70C-4 35 33 18 44 38C56 18 93 35 44 70Z" fill="var(--color-rose-500)" />
+    </>,
+    food: <>
+      <path fill="var(--a-sun)" d="M7 25Q46 1 92 25L50 93Z" />
+      <path fill="var(--color-orange-400)" d="M10 36Q47 15 89 36L96 23Q50 -2 4 22Z" />
+      <g fill="var(--color-rose-500)">
+        <circle cx="40" cy="42" r="8" /><circle cx="68" cy="40" r="7" />
+        <circle cx="51" cy="65" r="6" />
+      </g>
+      <path stroke="white" d="M19 22L29 19M74 20L82 23" />
+    </>,
+    nature: <>
+      <path fill="var(--color-orange-400)" d="M21 51Q7 39 9 8Q28 9 42 27Q52 24 61 27Q74 9 94 8Q96 33 82 48L95 62Q80 82 50 91Q19 81 6 62Z" />
+      <path fill="white" d="M6 62Q31 54 50 80Q68 54 95 62Q81 83 50 91Q18 81 6 62Z" />
+      <path fill="var(--a-ink)" d="M43 76H57Q50 90 43 76Z" />
+      <path d="M27 50Q33 41 39 50M63 50Q69 41 75 50M20 22L28 30M80 22L73 30" />
+    </>,
+    sport: <>
+      <circle cx="49" cy="52" r="42" fill="white" />
+      <path fill="var(--a-ink)" d="M32 44L50 32 67 46 58 65 37 63Z M34 14Q49 6 66 14L51 20Z M9 42L19 52 13 71Q5 57 9 42Z M89 42L80 50 87 69Q94 55 89 42Z M27 86L31 78 46 92Z M72 87L67 80 54 93Z" />
+      <path d="M50 33V17M34 46L17 53M66 46L82 51M37 63L31 79M58 65L67 81" />
+    </>,
+    idioms: <>
+      <path fill="white" d="M8 16Q8 8 20 8H78Q91 8 91 19V62Q91 73 79 73H63L35 94 39 73H20Q8 73 8 62Z" />
+      <path fill="var(--color-indigo)" d="M20 27H43V46L30 59H20L30 45H20ZM56 27H79V46L66 59H56L66 45H56Z" />
+    </>,
     expert: <>
       <path fill="var(--a-sun)" d="M35 72Q33 60 23 50C-8 1 98 -16 83 44Q81 51 69 61L65 74Z" />
       <path d="M43 69L35 39 48 46 60 35 58 69" />

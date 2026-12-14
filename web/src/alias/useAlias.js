@@ -7,13 +7,21 @@ import { localAction, singlePhone } from './local'
 const endpoint = '/api/alias'
 
 function restore(key) {
-  try { return JSON.parse(sessionStorage.getItem(key)) } catch { return null }
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key))
+    return saved?.selected ? saved : null
+  } catch { return null }
+}
+
+function readHistory(key) {
+  try { return JSON.parse(localStorage.getItem(key)) || [] } catch { return [] }
 }
 
 export function useAlias() {
   const toast = useToast()
   const { userId, firstName } = useAuth()
   const key = 'alias:phone:' + userId
+  const historyKey = key + ':history'
   const [local, setLocal] = useState(() => restore(key))
   const [state, setState] = useState(null)
   const [packs, setPacks] = useState(null)
@@ -98,6 +106,12 @@ export function useAlias() {
   }, [key, local])
 
   useEffect(() => {
+    if (local?.recent?.length) {
+      try { localStorage.setItem(historyKey, JSON.stringify(local.recent)) } catch { /* Optional. */ }
+    }
+  }, [historyKey, local?.recent])
+
+  useEffect(() => {
     if (!playing) return
     const timer = setTimeout(() => {
       if (onPhone) setLocal(r => localAction(r, 'tick', {}, null, Date.now()))
@@ -108,7 +122,7 @@ export function useAlias() {
 
   const allPacks = { ...packs?.builtins, ...(local ? packs?.library : room?.offers) }
   async function act(action, extra = {}) {
-    if (action === 'phone') setLocal(singlePhone(extra.pack, firstName))
+    if (action === 'phone') setLocal(singlePhone(extra.selected, firstName, readHistory(historyKey)))
     else if (local) setLocal(r => localAction(r, action, extra, allPacks, Date.now()))
     else return request({ action, code: room?.code, stage: room?.stage, ...extra })
     return true

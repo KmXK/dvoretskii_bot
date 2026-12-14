@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { motion as Motion } from 'framer-motion'
-import { ArrowRight, Check, EyeOff, Play, RotateCcw, SkipForward, Trophy, Users } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, EyeOff, Play, RotateCcw, Trophy, Users } from 'lucide-react'
 import { Bubbles, Cover } from './Art'
-import { teams } from './teams'
+import { goalTitle, roomTeams } from './teams'
 
 function Clock({ deadline }) {
   const [now, setNow] = useState(Date.now)
@@ -19,20 +19,23 @@ function Clock({ deadline }) {
 
 function Summary({ room, act, host, busy }) {
   const { result, scores } = room
+  const teams = roomTeams(room)
   const winners = teams.filter((_, i) => scores[i] === Math.max(...scores))
   const end = room.phase === 'end'
-  const next = room.players.find(p => p.id === room.queue[room.turn + 1])
+  const next = room.players.find(p => p.id === room.queue[(room.turn + 1) % room.queue.length])
   return <div className="al-panel al-center">
     {end && <Trophy className="text-gold" size={54} />}
     <h1>{!end ? 'Итоги хода' : winners.length === 1 ? 'Победили «' + winners[0].title + '»!' : 'Ничья!'}</h1>
-    <p>Угадано за минуту · {result.hits} · Пропущено · {result.skips}</p>
+    <p>Угадано +{result.hits} · Пропущено {result.skips ? '−' + result.skips : 0}</p>
     <div className="al-result">
       <small>Последнее слово</small>
       <h2>{result.word}</h2>
       <b>{result.team === -1 ? 'Никто не угадал' : teams[result.team].title + ' +1'}</b>
     </div>
-    {end ? host ? <button className="al-main" disabled={busy} onClick={() => act('reset')}>
-      <RotateCcw />Ещё партия</button> : <p>Ждём решения ведущего</p>
+    {end ? host ? <>
+      <button className="al-main" disabled={busy} onClick={() => act('rematch')}><RotateCcw />Реванш</button>
+      <button className="al-alt" disabled={busy} onClick={() => act('reset')}>В лобби</button>
+    </> : <p>Ждём решения ведущего</p>
       : host || room.control ? <button className="al-main" disabled={busy} onClick={() => act('next')}>
         Дальше · {next.name} <ArrowRight /></button> : <p>Дальше объясняет {next.name}</p>}
   </div>
@@ -42,6 +45,7 @@ export default function Match(props) {
   const { room, act, busy, allPacks } = props
   const { phase, scores, queue, turn, control, result } = room
   const speaker = room.players.find(p => p.id === queue[turn])
+  const teams = roomTeams(room)
   const team = teams[speaker.team]
   const device = room.players.find(p => p.id === speaker.device)
   const last = phase === 'last'
@@ -58,10 +62,10 @@ export default function Match(props) {
         </div>
       })}
     </div>
-    <div className="al-row"><b>{team.title} · {speaker.name}</b><small>Ход {turn + 1} из {queue.length}</small></div>
+    <div className="al-row"><b>{team.title} · {speaker.name}</b><small>{room.goal ? goalTitle(room.goal) : `Ход ${turn + 1} из ${queue.length}`}</small></div>
     {phase === 'ready' && <div className="al-center al-panel">
       <Bubbles />
-      <small>{allPacks[room.pack]?.title} · 60 секунд</small>
+      <small>Партия {room.game} · 60 секунд</small>
       <h1>{control ? 'Телефон берёт ' : 'Объясняет '}{speaker.name}</h1>
       {control ? <>
         <p>Слово должны видеть только вы.</p>
@@ -74,8 +78,14 @@ export default function Match(props) {
       </div>}
       {control ? <>
         <Motion.div key={room.stage} className="al-word" initial={{ y: -7, rotate: -1 }} animate={{ y: 0, rotate: 0 }}
-          transition={{ duration: .14 }}>
-          <div className="al-row"><b>{allPacks[room.pack]?.title}</b><Cover id={room.pack} /></div>
+          transition={{ duration: .14 }}
+          drag={playing && !busy ? 'y' : false} dragConstraints={{ top: 0, bottom: 0 }}
+          dragElastic={0.55} dragMomentum={false}
+          onDragEnd={(_, { offset }) => {
+            if (!playing || busy || Math.abs(offset.y) < 52 || Math.abs(offset.x) > Math.abs(offset.y)) return
+            act(offset.y < 0 ? 'hit' : 'skip')
+          }}>
+          <div className="al-row"><b>{allPacks[room.source]?.title}</b><Cover id={room.source} /></div>
           <strong lang="ru" className={room.word.length > 18 ? 'long' : ''}>{room.word}</strong>
           <div className="al-row"><b>Угадано · {room.hits}</b><b>Пропущено · {room.skips}</b></div>
         </Motion.div>
@@ -87,8 +97,8 @@ export default function Match(props) {
           </div>
           <button className="al-alt" disabled={busy} onClick={() => act('award', { team: -1 })}>Никто</button>
         </> : <div className="al-buttons">
-          <button className="al-alt" disabled={busy} onClick={() => act('skip')}><SkipForward />Пропуск</button>
-          <button className="al-main" disabled={busy} onClick={() => act('hit')}><Check />Угадали</button>
+          <button className="al-alt" disabled={busy} onClick={() => act('skip')}><ArrowDown />Пропуск −1</button>
+          <button className="al-main" disabled={busy} onClick={() => act('hit')}><ArrowUp />Угадали +1</button>
         </div>}
       </> : <div className="al-center al-panel">
         <EyeOff size={40} />
