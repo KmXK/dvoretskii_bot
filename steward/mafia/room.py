@@ -3,7 +3,7 @@ import secrets
 from dataclasses import dataclass, field
 from itertools import permutations
 
-from .roles import ART, CIVILIAN, LIMIT, PRESETS, deck
+from .roles import ART, CIVILIAN, LIMIT, deck
 
 IDLE = 12 * 60 * 60
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -30,8 +30,7 @@ class Room:
     members: dict[int, str] = field(default_factory=dict)
     host: int | None = None
     version: int = 0
-    preset: str = "classic"
-    cards: list[dict] = field(default_factory=lambda: deck("classic"))
+    cards: list[dict] = field(default_factory=deck)
     auto: bool = True
     dealt: dict[int, dict] = field(default_factory=dict)
     notes: str = ""
@@ -60,10 +59,6 @@ class Room:
             owner = next((u for u, offer in self.offers.items() if offer["token"] == token), None)
             check(token is None or owner is not None, "Эта колода больше недоступна.")
             self.selected = owner
-        elif action == "preset":
-            key = body.get("preset")
-            check(isinstance(key, str) and key in PRESETS)
-            self.preset, self.cards, self.auto = key, deck(key), True
         elif action == "add":
             name = clean(body.get("name"), 32)
             text = clean(body.get("text", ""), 240)
@@ -145,8 +140,7 @@ class Room:
         self.changed()
 
     def view(self, uid):
-        data = dict(code=self.code, version=self.version, host=uid == self.host,
-                    preset=self.preset, dealt=bool(self.dealt))
+        data = dict(code=self.code, version=self.version, host=uid == self.host, dealt=bool(self.dealt))
         if not self.dealt:
             data["offered"] = uid in self.offers
             if uid == self.host:

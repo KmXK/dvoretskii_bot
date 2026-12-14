@@ -10,7 +10,7 @@ from PIL import Image
 
 from steward.api.auth import SESSION_COOKIE, auth_middleware, make_session_token
 from steward.mafia.http import COLLECTIONS, register_routes
-from steward.mafia.roles import CIVILIAN, MAFIA, PRESETS, SHERIFF
+from steward.mafia.roles import ART, CIVILIAN, MAFIA, PRESETS, SHERIFF, catalog
 from steward.mafia.room import IDLE, RoomError, Rooms
 
 
@@ -29,10 +29,11 @@ class Table:
 
 
 @pytest.mark.parametrize("key", PRESETS)
-def test_presets_consistent_private_deal_and_notes(key):
+def test_manual_private_deal_and_notes(key):
     preset = PRESETS[key]
     t = Table(preset["size"])
-    t.send("preset", preset=key)
+    for name, count in preset["counts"].items():
+        t.send("count", name=name, count=count)
     host = t.send("deal")
     assert len(host["players"]) == preset["size"] and "card" not in host
     for name, count in preset["counts"].items():
@@ -45,8 +46,6 @@ def test_presets_consistent_private_deal_and_notes(key):
         assert "count" not in view["card"]
         assert view["card"] == p["card"] and view["seat"] == p["seat"]
         assert not {"players", "notes", "members", "cards", "offers"} & view.keys()
-        if p["card"]["name"] == SHERIFF and key == "city":
-            assert "маньяк" in p["card"]["text"]
     for action, uid in [("deal", 1), ("resign", 1), ("host", 2), ("notes", 2), ("close", 2),
                         ("join", 42), ("preset", 1), ("leave", 1), ("offer", 1)]:
         with pytest.raises(RoomError):
@@ -57,11 +56,33 @@ def test_presets_consistent_private_deal_and_notes(key):
     assert not t.rooms.active and not t.rooms.rooms
 
 
+def test_all_roles_available_and_rules_do_not_change_counts():
+    t = Table(2)
+    initial = t.rooms.request(1, "", None, 1)
+    assert "preset" not in initial
+    assert {c["name"] for c in initial["cards"]} == set(ART)
+    assert {c["name"]: c["count"] for c in initial["cards"] if c["count"]} == {CIVILIAN: 2}
+    t.send("count", name=MAFIA, count=1)
+    t.send("add", name="Гость")
+    t.send("join", 4)
+    guide = catalog()
+    assert "маньяк" in next(c["text"] for c in guide["city"]["cards"] if c["name"] == SHERIFF)
+    with pytest.raises(RoomError):
+        t.send("preset", preset="sport")
+    host = t.rooms.request(1, "", None, 1)
+    assert {c["name"]: c["count"] for c in host["cards"] if c["count"]} == {
+        CIVILIAN: 1, MAFIA: 1, "Гость": 1,
+    }
+    t.send("leave", 4)
+    assert {p["card"]["name"] for p in t.send("deal")["players"]} == {MAFIA, "Гость"}
+
+
 def test_host_staleness_and_count_validation():
     t = Table(2)
     for action in ["deal", "close", "host", "count", "add", "preset", "select"]:
         with pytest.raises(RoomError):
             t.send(action, 2, name=MAFIA, count=2)
+    t.send("count", name=MAFIA, count=3)
     with pytest.raises(RoomError):
         t.send("deal")
     t.send("resign")
@@ -90,6 +111,7 @@ def test_repeat_portraits_and_custom_cards():
         for name in [" ", MAFIA.lower(), "я" * 33]:
             with pytest.raises(RoomError):
                 t.send("add", name=name)
+        t.send("count", name=MAFIA, count=3)
         t.send("add", name="Незнакомец", text="Только ночью")
         cards = [p["card"] for p in t.send("deal")["players"]]
         assert len({c["variant"] for c in cards if c["name"] == CIVILIAN}) == 3
@@ -105,9 +127,6 @@ def test_every_civilian_gets_a_new_portrait_on_repeat():
     last = {}
     for _ in range(5):
         t = Table(3, rooms)
-        for card in t.rooms.rooms[t.code].cards:
-            if card["name"] != CIVILIAN:
-                t.send("count", name=card["name"], count=0)
         dealt = t.send("deal")["players"]
         assert {p["card"]["variant"] for p in dealt} == {0, 1, 2}
         for player in dealt:
@@ -172,6 +191,7 @@ async def test_http_private_decks_and_invitation(monkeypatch, tmp_path):
         await send(2, dict(action="join", code=code))
         await act(2, "offer")
         await act(1, "select", token=(await send(1))["room"]["offers"][0]["token"])
+        await act(1, "count", name=MAFIA, count=1)
         await act(1, "add", name="Гость", image=photo("blue"))
         host = await act(1, "deal")
         await send(2, {"image": None, "name": MAFIA}, path="/deck")

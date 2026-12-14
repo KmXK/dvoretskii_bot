@@ -60,7 +60,7 @@ export default function MafiaPage() {
   const section = dealt ? (room.host ? 'Ведущий' : 'Моя карта') : 'Комната'
   return (
     <div className="mafia mf-page">
-      {room ? <header className="mf-compact"><h1>Мафия</h1><span>◆</span>{rules[room.preset].title}</header> : <Poster />}
+      {room ? <header className="mf-compact"><h1>Мафия</h1></header> : <Poster />}
       {offline && <div role="alert" className="mt-4 text-center text-red-400">Нет связи. Переподключаемся…</div>}
       {!rules ? <Loader scale={0.55} /> : <>
         <nav className="mf-tabs">
@@ -73,7 +73,7 @@ export default function MafiaPage() {
               : room.host ? <Host {...props} /> : tab === 'room' && <SecretCard room={room} />}
             {room && <RoomActions {...props} />}
           </div>
-          {tab === 'rules' && <Rules rules={rules} preset={room?.preset} />}
+          {tab === 'rules' && <Rules rules={rules} />}
         </Motion.div>
       </>}
     </div>

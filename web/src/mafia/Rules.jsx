@@ -2,25 +2,19 @@ import { useState } from 'react'
 import { Moon, Sun, Trophy } from 'lucide-react'
 import { Portrait, RoleInfo } from './Cards'
 
-export function Presets({ rules, selected, onSelect, busy }) {
-  return (
-    <div className="mf-presets">
-      {Object.entries(rules).map(([key, info]) => (
-        <button key={key} type="button" disabled={busy} aria-pressed={key === selected} onClick={() => onSelect(key)}>
-          {info.title}<span>{info.size} игроков</span>
-        </button>
-      ))}
-    </div>
-  )
-}
-
-export default function Rules({ rules, preset }) {
-  const [key, setKey] = useState(preset || 'classic')
+export default function Rules({ rules }) {
+  const [key, setKey] = useState('classic')
   const info = rules[key]
   const specials = info.cards.reduce((sum, c) => sum + c.count, 0)
   return (
     <div className="space-y-5">
-      <Presets rules={rules} selected={key} onSelect={setKey} />
+      <div className="mf-presets">
+        {Object.entries(rules).map(([id, variant]) => (
+          <button key={id} type="button" aria-pressed={id === key} onClick={() => setKey(id)}>
+            {variant.title}<span>{variant.size} игроков</span>
+          </button>
+        ))}
+      </div>
       <section className="mf-box space-y-3">
         <h2>{info.summary}</h2>
         <p className="mf-line"><Moon />{info.order}</p>

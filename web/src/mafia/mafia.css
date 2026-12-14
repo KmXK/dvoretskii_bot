@@ -50,7 +50,6 @@ p.mf-line { font-size: 14px; align-items: flex-start; }
 @keyframes mf-fan { from { opacity: 0; transform: translateY(28%) rotate(-7deg); } }
 .mf-compact { padding: 14px 22px; display: flex; gap: 13px; align-items: center; font-size: 14px; }
 .mf-compact h1 { font-size: 28px; letter-spacing: .05em; }
-.mf-compact span { color: var(--color-gold); font-size: 10px; }
 .mf-tabs { display: flex; gap: 26px; border-bottom: 1px solid var(--mf-line); margin: 8px 0 22px; }
 .mf-tabs button {
   display: flex; align-items: center; justify-content: center; gap: 8px; padding: 15px 4px;

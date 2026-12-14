@@ -4,7 +4,6 @@ import { ArrowRight, Check, Copy, Crown, Layers, Link, Minus, Plus, Trash2, User
 import { useToast } from '../context/useToast'
 import { Portrait, RoleInfo } from './Cards'
 import Deck, { Upload } from './Deck'
-import { Presets } from './Rules'
 
 export function Start({ rules, act, busy }) {
   const [params, setParams] = useSearchParams()
@@ -128,16 +127,9 @@ function Counter({ card, act, room, busy }) {
   )
 }
 
-function Setup({ room, rules, act, busy }) {
+function Setup({ room, act, busy }) {
   const count = room.cards.reduce((sum, c) => sum + c.count, 0)
   const players = room.members.length - 1
-  const [expanded, setExpanded] = useState(false)
-  const other = room.cards.filter(c => !c.count && c.art != null && c.art !== 1)
-  function preset(key) {
-    if (window.confirm('Заменить текущую колоду набором «' + rules[key].title + '»? Свои роли будут удалены.')) {
-      act('preset', { preset: key })
-    }
-  }
   return (
     <section className="mf-box">
       <label className="block mf-label mb-4">Портреты
@@ -148,15 +140,9 @@ function Setup({ room, rules, act, busy }) {
         </select>
       </label>
       <h2 className="mb-3">Состав колоды</h2>
-      <div className="mb-3">
-        <Presets rules={rules} selected={room.preset} onSelect={preset} busy={busy} />
-      </div>
-      {room.cards.filter(c => expanded || !other.includes(c)).map(card => (
+      {room.cards.map(card => (
         <Counter key={card.name} {...{ card, room, act, busy }} />
       ))}
-      {!!other.length && <button className="mf-gold text-sm font-bold mt-3" onClick={() => setExpanded(!expanded)}>
-        {expanded ? 'Скрыть невыбранные' : 'Ещё роли · ' + other.length}
-      </button>}
       <CustomRole act={act} busy={busy} />
       <div className="mf-deal">
         <span className="mf-line">Карт {count} · Игроков {players}{count === players && count > 0 && <Check size={18} />}</span>

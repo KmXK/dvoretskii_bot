@@ -1,4 +1,4 @@
-"""Role descriptions belong to the chosen house rules, including on the dealt card."""
+"""Rooms start with an empty deck. Example lineups are for the rules guide only."""
 
 LIMIT = 24
 CIVILIAN = "Мирный житель"
@@ -57,14 +57,16 @@ PRESETS = {
 }
 
 
-def role(name, preset):
-    return {"name": name, "art": ART[name], "text": PRESETS[preset]["rules"].get(name, RULES[name])}
-
-
-def deck(preset):
-    counts = PRESETS[preset]["counts"]
-    return [{**role(name, preset), "count": counts.get(name, 0)} for name in RULES]
+def deck():
+    return [dict(name=name, art=ART[name], count=0) for name in RULES]
 
 
 def catalog():
-    return {key: {**info, "cards": deck(key)} for key, info in PRESETS.items()}
+    return {
+        key: {**info, "cards": [
+            dict(name=name, art=ART[name], text=info["rules"].get(name, text),
+                 count=info["counts"].get(name, 0))
+            for name, text in RULES.items()
+        ]}
+        for key, info in PRESETS.items()
+    }
