@@ -124,6 +124,7 @@ class WebGame:
 
 
 WEB_GAMES = {
+    "alias_game": WebGame("steward.alias_game.http", "alias/AliasPage.jsx", "Алиас — объяснение слов по командам"),
     "spy": WebGame("steward.spy.http", "spy/SpyPage.jsx", "Шпион — комнаты по коду, тайные роли и голосование"),
     "poker": WebGame("steward.poker.http", "pages/PokerPage.jsx", "Покерные столы, приглашения и статистика игроков"),
     "boardgames": WebGame("steward.boardgames.http", "pages/BoardGamesPage.jsx", "Комнаты шахмат и шашек и приглашения в чат"),
