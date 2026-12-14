@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react'
 import { motion as Motion } from 'framer-motion'
 import {
-  Check, Eye, EyeOff, Fingerprint, MapPin, RotateCcw, ScanFace, Trophy, Vote,
+  Check, Eye, MapPin, RotateCcw, Trophy, Vote,
 } from 'lucide-react'
 import confetti from 'canvas-confetti'
 import Poster from './Poster'
+import RoleCard from './RoleCard'
 
 export function Rules() {
   return <div className="spy-stack">
@@ -14,41 +15,6 @@ export function Rules() {
     <p><b>Голосуйте против одного игрока.</b> Выбывает тот, у кого больше голосов. При равенстве голосуем повторно. При второй ничьей или если все выбывшие ушли до финального голосования, решает жребий.</p>
     <p><b>Если шпионов не осталось,</b> мирные за столом победили. Иначе игра продолжается. Последние двое сами завершают защиту, а выбывшие решают, кто уйдёт. Шпион побеждает, только если остаётся за столом один.</p>
   </div>
-}
-
-function Card({ room, act, busy, me }) {
-  const [shown, setShown] = useState(false)
-  const [seen, setSeen] = useState(false)
-  const deal = room.phase === 'deal'
-  useEffect(() => {
-    function hide() { setShown(false) }
-    document.addEventListener('visibilitychange', hide)
-    return () => document.removeEventListener('visibilitychange', hide)
-  }, [])
-  return <>
-    <Motion.button initial={deal ? { rotate: -8, scale: .8, opacity: 0 } : false}
-      animate={{ rotate: 0, scale: 1, opacity: 1 }} transition={{ type: 'spring', stiffness: 280, damping: 20 }}
-      className={'spy-card' + (deal ? '' : ' short')} aria-pressed={shown}
-      aria-label={shown ? 'Скрыть роль' : 'Открыть роль'} onClick={() => { setSeen(true); setShown(!shown) }}>
-      <span className="spy-flip">
-        <span className="spy-back" aria-hidden={shown}>
-          <Fingerprint size={deal ? 65 : 28} strokeWidth={1.3} />
-          <span>{deal ? 'Коснитесь карты' : 'Посмотреть свою роль'}</span>
-          {deal && <small>Досье №{String(room.me).padStart(2, '0')} · Только для вас</small>}
-        </span>
-        <span className="spy-front" aria-hidden={!shown}>
-          {room.spy ? <ScanFace size={30} /> : <MapPin size={30} />}
-          <span>{room.spy ? 'Вы шпион' : room.location}</span>
-          <small>{room.spy ? 'Узнайте место по ответам мирных' : 'Вы мирный · Не называйте место'}</small>
-          {deal && <small className="flex items-center gap-1"><EyeOff size={14} /> Нажмите, чтобы скрыть</small>}
-        </span>
-      </span>
-    </Motion.button>
-    {deal && <button className="spy-main" disabled={busy || me.ready || !seen} onClick={() => {
-      setShown(false)
-      act('ready')
-    }}><Check size={18} /> {me.ready ? 'Ждём остальных' : 'Я запомнил роль'}</button>}
-  </>
 }
 
 function Ballot({ room, act, busy, final }) {
@@ -128,7 +94,7 @@ export function Match({ data, me, act, busy }) {
           : 'Задавайте друг другу вопросы. Не называйте место вслух.'}</p>
         <p className="spy-hint">Шпионов в начале · {room.count || 'неизвестно'}</p>
       </>}
-      {me.active ? <Card room={room} act={act} busy={busy} me={me} /> : <p>Вы выбыли. Оставайтесь до финала, чтобы проголосовать.</p>}
+      {me.active ? <RoleCard room={room} act={act} busy={busy} me={me} /> : <p>Вы выбыли. Оставайтесь до финала, чтобы проголосовать.</p>}
       {!deal && me.active && <>
         <button className={me.ready ? 'spy-alt' : 'spy-main'} disabled={busy}
           onClick={() => act(me.ready ? 'unready' : 'ready')}>

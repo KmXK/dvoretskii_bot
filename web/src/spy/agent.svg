@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 268">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#240f23"/><stop offset=".48" stop-color="#bf273b"/><stop offset="1" stop-color="#ff7439"/>
+    </linearGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#ffe2a1"/><stop offset=".5" stop-color="#ff813e"/><stop offset="1" stop-color="#d11e32"/>
+    </linearGradient>
+    <linearGradient id="felt" x2=".95" y2=".35">
+      <stop stop-color="#c33537"/><stop offset=".38" stop-color="#491127"/><stop offset="1" stop-color="#0d0e1c"/>
+    </linearGradient>
+    <pattern id="windows" width="9" height="13" patternUnits="userSpaceOnUse">
+      <path d="M1 1h2v5H1zm4 0h1v5H5z" fill="#ffb26d" opacity=".65"/>
+    </pattern>
+    <pattern id="rain" width="62" height="90" patternUnits="userSpaceOnUse">
+      <path d="M19 11 5 39M55 0 45 20m1 27L27 85M18 53l-4 8" stroke="#ffeca5" opacity=".36" stroke-width=".7"/>
+    </pattern>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h320v268H0z"/>
+  <circle cx="160" cy="145" r="104" fill="url(#sun)"/>
+  <g stroke="#ffb56a" fill="none">
+    <circle cx="160" cy="145" r="110" opacity=".55"/>
+    <circle cx="160" cy="145" r="116" stroke-dasharray=".8 5" stroke-width="4" opacity=".5"/>
+  </g>
+  <g fill="#7d1530">
+    <path d="m0 85 115-8L0 95zm320-18-90 16 90-7zM0 131l110-8L0 145zm320-24-128 22 128-10z" opacity=".6"/>
+    <path d="M0 161h48v-27h22v-12h6v-8h8v8h6v57h10v-35h21v88h94v-60h19v-35h15v-16h6v-11h4v11h7v54h22v-42h32v135H0z"/>
+  </g>
+  <path fill="#3a1227" d="M0 115h17V78h3v37h9v61h10v-59h6V99h6V73h2v26h6v18h6v86h6v-39h17v79h152v-85h14v37h11v-59h26v59h29v73H0z"/>
+  <path fill="url(#windows)" d="M0 122h23v79H0zm43 0h19v82H43zm10-17h2v12h-2zm21 65h12v17H74zm195-31h20v71h-20z"/>
+  <path fill="#140f20" d="M0 175h14v-23h19v-8h4v65h15v-18h24v60h181v-73h22V98h12V76h4V57h2v19h6v22h17v170H0z"/>
+  <path fill="url(#windows)" d="M285 107h27v87h-27zM20 155h9v43h-9z"/>
+  <path fill="url(#rain)" d="M0 0h320v268H0z"/>
+  <!-- Upturned collar and the silhouette of the face in profile. -->
+  <path fill="#0b0c16" d="m109 113 8 21-14 17 13 3 2 9 6 3 1 11 10 5 24-1-8 22-57-40 5 29-37 27-21 49h253l-24-57-47-26 21-47-44 12 12-55z"/>
+  <path fill="#ff984b" d="m111 118 6 16-14 17 13 3 2 9 6 3 1 11 10 5 10-1-15-6-2-12 9-5-16 1-3-7-10-3 15-10-2-11z"/>
+  <path fill="#8e1e32" d="m118 154 12-4-10-2 6-12-5-6 28-4 21-15 5 19-25 16 7-11-18 4-9 13z"/>
+  <path fill="#ffe5aa" d="m123 128 21 1-13 4-5-1z"/>
+  <path fill="url(#felt)" d="m95 164 62 44 14 60H55l13-42 44-28z"/>
+  <path fill="#0b0c16" d="m88 210 26-11 38 55-43-32 10-6zM131 189l38 20 12 59-22-20z"/>
+  <path fill="#eb4234" d="m94 163 66 44-6 1-41-22 8 11zm63 28 79-47-26 38-42 30z"/>
+  <path fill="url(#felt)" d="m236 147-18 44 46 21 26 56H161l-4-72z"/>
+  <path fill="#0b0c16" d="m227 165-51 43-12 60h107l-28-55-39-10 6-13-21 9z"/>
+  <path fill="#ff8350" d="m161 196 80-58-8 11zM99 193l-31 33 11-16zm123-5 48 23-5 1z"/>
+  <path stroke="#b42338" stroke-width="1.5" d="m248 218-48 18 34 8-27 21" fill="none"/>
+  <!-- Fedora, hatband and brim. -->
+  <path fill="#0a0c17" d="M99 111q8-46 17-52 10-6 35 1l34-12q10-2 14 8l24 42 39 5q-17 13-65 19l-66 3-73 16q-10-7 41-30z"/>
+  <path fill="url(#felt)" d="M101 110q9-42 17-48l34 4 35-14-18 18-21 6 16 7-31-5z"/>
+  <path fill="#ff9553" d="M100 108q9-45 16-49 10-6 35 1l34-12-34 16q-27-6-34-1z"/>
+  <path fill="#711b2c" d="m104 102 53-13 54-7 6 12-52 2-65 17z"/>
+  <path fill="#d44435" d="m59 138 43-28 57-12 60-8 38 12-46-5-88 15z"/>
+  <path fill="#ffbb65" d="m57 137 44-28 64-14-57 16z"/>
+  <path fill="#0b0c16" d="M61 139q88-20 177-29l-13 7-99 11z"/>
+</svg>
