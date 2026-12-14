@@ -33,7 +33,7 @@ function Setup({ config, change, start, onOnline }) {
           <input key={i} value={name} placeholder={'Игрок ' + (i + 1)} aria-label={'Игрок ' + (i + 1)}
             autoComplete="off" maxLength={28} onChange={e => change({ names: names.map((n, j) => i === j ? e.target.value : n) })} />
         )}</div>
-        <p className="spy-hint">Имена можно пропустить. Передавайте телефон по порядку номеров.</p>
+        <p className="spy-hint">Имена необязательны.</p>
         <Settings value={config} limit={names.length} change={change} />
       </section>
       <section className="spy-panel">
@@ -50,9 +50,9 @@ function Setup({ config, change, start, onOnline }) {
           <button aria-pressed={secret} onClick={() => change({ secret: true })}><LockKeyhole size={15} /> Тайное</button>
           <button aria-pressed={!secret} onClick={() => change({ secret: false })}><Users size={15} /> Открытое</button>
         </div>
-        <p className="spy-hint">{secret ? 'Каждый голосует на телефоне. Следующий игрок не увидит выбор предыдущего.' : 'Голосуйте вслух и отметьте на телефоне, кто выбыл.'}</p>
+        {!secret && <p className="spy-hint">Голосование вслух. В игре отмечается только выбывший.</p>}
         <button className="spy-main" onClick={start}>Раздать роли <ArrowRight size={17} /></button>
-        <p className="spy-hint">Можно играть без сети. Не закрывайте страницу до конца партии.</p>
+        <p className="spy-hint">Игра работает без сети. При закрытии или обновлении страницы партия сбросится.</p>
       </section>
     </div>
   </>

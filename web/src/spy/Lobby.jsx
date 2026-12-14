@@ -38,7 +38,7 @@ export function Lobby({ data, busy, act }) {
           <h2><Globe2 /> Открытые комнаты <span className="spy-tag">{data.rooms.length}</span></h2>
           {!data.rooms.length && <div className="spy-empty">
             <span className="spy-radar"><Radio size={22} /></span>
-            <p>Пока тихо в эфире<br /><small>Новые комнаты появятся здесь</small></p>
+            <p>Открытых комнат пока нет</p>
           </div>}
           {data.rooms.map(r =>
             <button className="spy-join" key={r.code} disabled={busy} onClick={() => act('join', { code: r.code })}>
@@ -60,7 +60,6 @@ function Guests({ room, act, busy }) {
   }
   return <form className="spy-panel" onSubmit={add}>
     <h2><UserPlus /> Гости на этом телефоне</h2>
-    <p className="spy-hint">У каждого своя карта и голос. Передавайте телефон по очереди.</p>
     {room.seats.slice(1).map(seat => {
       const guest = room.roster.find(p => p.seat === seat)
       return <div key={seat} className="spy-row">
@@ -108,7 +107,7 @@ export function Waiting({ data, busy, act }) {
         </button>
       </> : <>
         <p>{room.count ? 'Шпионов · ' + room.count : 'Число шпионов скрыто'}</p>
-        <p className="spy-hint">Ведущий начнёт партию, когда все соберутся.</p>
+        <p className="spy-hint">Ждём ведущего</p>
       </>}
     </section>
     <Guests room={room} busy={busy} act={act} />

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { motion as Motion } from 'framer-motion'
-import { Check, EyeOff, MapPin, MapPinOff } from 'lucide-react'
+import { Check, MapPin, MapPinOff } from 'lucide-react'
 import agent from './agent.svg'
 import local from './local.svg'
 
@@ -28,7 +28,6 @@ export default function RoleCard({ room, act, busy, me, pass = false }) {
   const deal = room.phase === 'deal'
   const role = room.spy ? 'Шпион' : 'Мирный'
   const place = room.spy ? 'Место неизвестно' : room.location
-  const hint = room.spy ? 'Узнайте место по ответам' : 'Не называйте место вслух'
   const number = String(room.me).padStart(2, '0')
   useEffect(() => {
     function hide() { setShown(false) }
@@ -44,7 +43,7 @@ export default function RoleCard({ room, act, busy, me, pass = false }) {
     <Motion.button type="button" initial={deal ? { rotate: -8, scale: .8, opacity: 0 } : false}
       animate={{ rotate: 0, scale: 1, opacity: 1 }} transition={{ type: 'spring', stiffness: 280, damping: 20 }}
       className={'spy-card' + (deal ? '' : ' short')} aria-pressed={shown}
-      aria-label={shown ? `${role}. ${place}. ${hint}. Скрыть роль` : 'Открыть роль'}
+      aria-label={shown ? `${role}. ${place}. Скрыть роль` : 'Открыть роль'}
       disabled={busy} onClick={() => {
         if (pass && !shown) navigator.vibrate?.(18)
         setSeen(true)
@@ -54,8 +53,7 @@ export default function RoleCard({ room, act, busy, me, pass = false }) {
         <span className="spy-back" aria-hidden={shown}>
           {deal && <span className="dossier-id">Досье №{number}</span>}
           <Seal />
-          <span className="dossier-open">{pass ? 'Это я · Открыть' : deal ? 'Открыть досье' : 'Посмотреть свою роль'}</span>
-          {deal && <small>Только для вас</small>}
+          <span className="dossier-open">{deal ? 'Открыть досье' : 'Посмотреть свою роль'}</span>
         </span>
         <span className={'spy-front ' + (room.spy ? 'agent' : 'local')} aria-hidden={!shown}>
           <img className="dossier-art" src={room.spy ? agent : local} alt="" draggable="false" />
@@ -66,9 +64,7 @@ export default function RoleCard({ room, act, busy, me, pass = false }) {
               {room.spy ? <MapPinOff size={16} /> : <MapPin size={16} />}
               {place}
             </span>
-            {deal && <small>{hint}</small>}
           </span>
-          {deal && <span className="dossier-hide"><EyeOff size={13} /> Нажмите, чтобы скрыть</span>}
         </span>
       </span>
     </Motion.button>

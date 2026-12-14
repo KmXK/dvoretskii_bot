@@ -29,7 +29,6 @@ function Chat({ room, act, busy }) {
   return <section className="spy-panel">
     <h2><MessagesSquare /> Чат комнаты</h2>
     <div ref={log} className="spy-log" role="log">
-      {!latest && <p className="spy-hint">Можно общаться здесь или вслух.</p>}
       {room.messages.map((m, i) => <p key={i}>
         <b className={room.seats.includes(m.seat) ? 'spy-accent' : ''}>№{m.seat} {m.name}</b> {m.text}
       </p>)}

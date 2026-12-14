@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { motion as Motion } from 'framer-motion'
 import {
-  Check, Eye, LockKeyhole, MapPin, RotateCcw, Smartphone, Trophy, Vote,
+  Check, Eye, LockKeyhole, MapPin, RotateCcw, Trophy, Vote,
 } from 'lucide-react'
 import confetti from 'canvas-confetti'
 import Poster from './Poster'
@@ -10,9 +10,9 @@ import RoleCard from './RoleCard'
 export function Rules() {
   return <div className="spy-stack">
     <p><b>Соберите 3–12 человек.</b> Ведущий выбирает число шпионов или режим «Случайно». В нём шпионов от одного до всех, число скрыто даже от ведущего.</p>
-    <p><b>Один телефон.</b> Передавайте устройство по очереди. Нажмите «Скрыть и передать» после просмотра. К предыдущим картам вернуться нельзя. В сетевой комнате добавляйте гостей до старта.</p>
-    <p><b>Посмотрите свою карту.</b> Мирные видят одно и то же место. Шпионы не знают ни места, ни друг друга. Отвечайте так, чтобы вас приняли за своего.</p>
-    <p><b>По очереди задавайте вопросы</b> в чате или вслух. Например, «Что ты взял с собой?» Не называйте место прямо. Обсуждайте сколько хотите. В сети к голосованию переходят по решению большинства. На одном телефоне нажмите «Начать голосование», когда договоритесь.</p>
+    <p><b>Один телефон.</b> После подтверждения карта больше недоступна. В сетевой комнате гости получают свои карты и голоса. Гостей можно добавить до старта.</p>
+    <p><b>Роли.</b> Мирные видят одно и то же место. Шпионы не знают ни места, ни друг друга. Отвечайте так, чтобы вас приняли за своего.</p>
+    <p><b>По очереди задавайте вопросы</b> в чате или вслух. Например, «Что ты взял с собой?» Не называйте место прямо. Обсуждайте сколько хотите. В сети к голосованию переходят по решению большинства. На одном телефоне голосование открывает ведущий.</p>
     <p><b>Голосуйте против одного игрока.</b> Выбывает тот, у кого больше голосов. В открытом режиме отметьте итог устного голосования. При равенстве голосуем повторно. При второй ничьей или если все выбывшие ушли до финального голосования, решает жребий.</p>
     <p><b>Если шпионов не осталось,</b> мирные за столом победили. Иначе игра продолжается. Последние двое сами завершают защиту, а выбывшие решают, кто уйдёт. Шпион побеждает, только если остаётся за столом один.</p>
   </div>
@@ -25,8 +25,8 @@ function Ballot({ room, act, busy, final, open = false }) {
   const done = room.roster.filter(p => p.ready).length
   return <>
     <h2><Vote /> {room.runoff.length ? 'Переголосование' : final ? 'Решение выбывших' : 'Кто шпион?'}</h2>
-    <p>{open ? 'Проголосуйте вслух и отметьте, кто выбыл. При ничьей проведите ещё один тур.' : !canVote ? (final ? 'Выбывшие решают, кто покинет игру.' : 'Сейчас голосуют игроки за столом.')
-      : room.vote ? 'Ваш голос принят. Ждём остальных.' : 'Выберите, кто покинет игру. Голос изменить нельзя.'}</p>
+    <p>{open ? 'При ничьей проведите ещё один тур.' : !canVote ? (final ? 'Выбывшие решают, кто покинет игру.' : 'Сейчас голосуют игроки за столом.')
+      : room.vote ? 'Ваш голос принят. Ждём остальных.' : 'Голос изменить нельзя.'}</p>
     <div className="spy-stack">
       {options.map(p => <button key={p.seat} className="spy-choice"
         aria-pressed={p.seat === (room.vote || target)}
@@ -104,16 +104,13 @@ function Handoff({ room, act, busy, final }) {
     <div className="spy-progress" aria-hidden="true">
       {queue.map((seat, i) => <span className={i <= index ? 'filled' : ''} key={seat} />)}
     </div>
-    <div className="spy-recipient">
-      <small><Smartphone size={15} /> {unlocked ? 'Голосует' : 'Передайте телефон'}</small>
-      <h2><span className="spy-badge">{player.seat}</span>{player.name}</h2>
-    </div>
+    <h2 className="spy-recipient"><span className="spy-badge">{player.seat}</span>{player.name}</h2>
     {deal ? <RoleCard room={personal} me={player} act={act} busy={busy} pass />
       : unlocked ? <Ballot room={personal} act={(action, extra) => {
         setUnlocked(false)
         act(action, extra)
       }} busy={busy} final={final} />
-      : <button className="spy-main" disabled={busy} onClick={() => setUnlocked(true)}><LockKeyhole size={16} /> Это я · Голосовать</button>}
+      : <button className="spy-main" disabled={busy} onClick={() => setUnlocked(true)}><LockKeyhole size={16} /> Голосовать</button>}
   </Motion.section>
 }
 
@@ -127,7 +124,7 @@ function SharedTalk({ room, act, busy, active, final }) {
       <small>{final ? 'Первым защищается' : 'Первый вопрос задаёт'}</small>
       <b>№{speaker.seat} · {speaker.name}</b>
     </div>}
-    <p>{final ? 'Дайте обоим финалистам высказаться. Решение примут выбывшие.' : 'Задавайте друг другу вопросы. Не называйте место вслух.'}</p>
+    {final && <p>Голосуют выбывшие игроки.</p>}
     <p className="spy-hint">Шпионов в начале · {room.count || 'неизвестно'}</p>
     {room.local ? <button className="spy-main" onClick={() => act('begin')}><Vote size={18} /> Начать голосование</button>
       : owned.length ? <>
@@ -163,8 +160,7 @@ export function Match({ data, me, act, busy }) {
       : shared ? <SharedTalk room={room} act={act} busy={busy} active={active} final={final} /> : <>
       {!deal && <>
         <h2><Eye /> {final ? 'Последнее слово' : 'Обсуждение'}</h2>
-        <p>{final ? 'Когда оба финалиста закончат защиту, выбывшие решат, кто покинет игру.'
-          : 'Задавайте друг другу вопросы. Не называйте место вслух.'}</p>
+        {final && <p>Голосуют выбывшие игроки.</p>}
         <p className="spy-hint">Шпионов в начале · {room.count || 'неизвестно'}</p>
       </>}
       {me.active ? <RoleCard room={room} act={act} busy={busy} me={me} /> : <p>Вы выбыли. Оставайтесь до финала, чтобы проголосовать.</p>}
