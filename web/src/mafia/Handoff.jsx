@@ -68,8 +68,8 @@ export function Handoff({ room, act, busy, offline }) {
               <Dialog.Title className="text-2xl font-bold">Телефон ведущему</Dialog.Title>
               <PinForm busy={busy} label="Открыть все карты" submit={pin => act('unlock', { pin })} />
               <button className="mf-muted mt-8" disabled={busy} onClick={() => {
-                if (window.confirm('Завершить партию без PIN? Карты и записи исчезнут у всех.')) act('close')
-              }}>Забыли PIN? Закрыть партию</button>
+                if (window.confirm('Завершить партию без PIN? Карты и заметки исчезнут у всех. Участники останутся в комнате.')) act('finish')
+              }}>Забыли PIN? Завершить партию</button>
             </>}
           </div>
         </Dialog.Content>

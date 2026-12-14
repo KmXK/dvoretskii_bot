@@ -1,4 +1,4 @@
-"""One private deal per room. All mutations run synchronously in the aiohttp event loop."""
+"""Private deals in reusable rooms. All mutations run synchronously in the aiohttp event loop."""
 import re
 import secrets
 from dataclasses import dataclass, field
@@ -58,6 +58,7 @@ class Room:
     guests: list[str] = field(default_factory=list)
     host: int | None = None
     version: int = 0
+    round: int = 1
     cards: list[dict] = field(default_factory=deck)
     auto: bool = True
     dealt: dict[int | str, dict] = field(default_factory=dict)
@@ -166,11 +167,16 @@ class Room:
         previous[self.host] = host_art
         if self.guests:
             self.passing = Handoff([self.dealt[g] for g in self.guests], pin)
-        self.offers.clear()
-        self.selected = None
 
     def after_deal(self, action, body, now):
-        if self.passing:
+        if action == "finish":
+            # A forgotten PIN can end the deal only after the last card is hidden.
+            check(not self.passing or self.passing.index == len(self.passing.queue))
+            self.dealt.clear()
+            self.passing = None
+            self.notes = ""
+            self.round += 1
+        elif self.passing:
             if action == "next":
                 check(self.passing.index < len(self.passing.queue))
                 self.passing.index += 1
@@ -211,7 +217,8 @@ class Room:
         self.changed()
 
     def view(self, uid):
-        data = dict(code=self.code, version=self.version, host=uid == self.host, dealt=bool(self.dealt))
+        data = dict(code=self.code, version=self.version, round=self.round,
+                    host=uid == self.host, dealt=bool(self.dealt))
         if not self.dealt:
             data["offered"] = uid in self.offers
             if uid == self.host:
@@ -274,8 +281,9 @@ class Rooms:
                     self.close(room)
                     return None
                 if action == "leave":
-                    check(not room.dealt or uid != room.host, "Сначала закройте партию.")
-                    check(bool(body.get("dealt")) == bool(room.dealt), "Состояние партии изменилось.")
+                    check(not room.dealt or uid != room.host, "Сначала завершите партию.")
+                    check(body.get("round", 1) == room.round and bool(body.get("dealt")) == bool(room.dealt),
+                          "Состояние партии изменилось.")
                     del self.active[uid], room.members[uid]
                     room.withdraw(uid)
                     if room.host == uid:

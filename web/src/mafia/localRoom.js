@@ -1,7 +1,7 @@
 // The single-phone table lives only in this page. Never send its players or PIN to the API.
 export function localRoom(roles) {
   return {
-    local: true, host: true, code: 'local', dealt: false, limit: 24, auto: true,
+    local: true, host: true, code: 'local', round: 1, dealt: false, limit: 24, auto: true,
     members: [{ name: 'Ведущий', me: true, host: true }],
     cards: roles.map(({ name, art }) => ({ name, art, count: 0 })),
     images: {}, notes: '',
@@ -52,7 +52,7 @@ export function localView(room) {
   if (room.passing) {
     const { index, queue } = room.passing
     return {
-      local: true, code: room.code, host: true, dealt: true,
+      local: true, code: room.code, round: room.round, host: true, dealt: true,
       passing: { index, total: queue.length, current: queue[index] },
     }
   }
@@ -65,6 +65,12 @@ export function localView(room) {
 export function updateLocal(room, action, fields = {}) {
   const { name, count, pin } = fields
   if (action === 'close') return null
+  if (action === 'finish' && room.dealt && (!room.passing || room.passing.index === room.passing.queue.length)) {
+    const next = { ...room, dealt: false, notes: '', round: room.round + 1 }
+    delete next.passing
+    delete next.players
+    return next
+  }
   if (room.passing) {
     const { passing } = room
     if (action === 'next' && passing.index < passing.queue.length) {
@@ -84,6 +90,17 @@ export function updateLocal(room, action, fields = {}) {
 
   const next = { ...room, cards: room.cards.map(c => ({ ...c })) }
   switch (action) {
+    case 'swap_host': {
+      const current = room.members[0]
+      const player = room.members.find(m => m.guest && m.name === name)
+      if (!player) throw new Error('Выберите нового ведущего.')
+      const former = current.named ? current.name : uniqueName(fields.former, room.members)
+      next.members = room.members.map(m => {
+        if (m === current) return { ...m, name, named: true }
+        return m === player ? { ...m, name: former } : m
+      })
+      break
+    }
     case 'guest':
       if (room.members.length > room.limit) throw new Error('Все места заняты.')
       next.members = [...room.members, { name: uniqueName(name, room.members), guest: true }]

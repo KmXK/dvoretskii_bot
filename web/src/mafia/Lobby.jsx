@@ -133,6 +133,43 @@ function Counter({ card, act, room, busy }) {
   )
 }
 
+function LocalHost({ host, players, act }) {
+  const [changing, setChanging] = useState(false)
+  function swap(e) {
+    e.preventDefault()
+    const fields = Object.fromEntries(new FormData(e.currentTarget))
+    if (act('swap_host', fields)) setChanging(false)
+  }
+  return (
+    <>
+      <div className="mf-line flex-wrap">
+        <Smartphone /><b>Один телефон</b>
+        {!!players.length && !changing && (
+          <button className="mf-muted underline" onClick={() => setChanging(true)}>Сменить ведущего</button>
+        )}
+      </div>
+      {host.named && <div className="mf-line mt-2"><Crown />Ведущий · {host.name}</div>}
+      {changing && !!players.length && (
+        <form className="space-y-3 mt-3" onSubmit={swap}>
+          <label className="block mf-label">Новый ведущий
+            <select className="mf-input mt-2" name="name" required>
+              {players.map(p => <option key={p.name}>{p.name}</option>)}
+            </select>
+          </label>
+          {!host.named && <label className="block mf-label">Имя прежнего ведущего
+            <input className="mf-input mt-2" name="former" maxLength={32} required />
+          </label>}
+          <div className="flex gap-2">
+            <button type="button" className="mf-btn" onClick={() => setChanging(false)}>Отмена</button>
+            <button className="mf-btn mf-primary flex-1">Поменяться</button>
+          </div>
+        </form>
+      )}
+      <p className="mf-muted mt-2">При выходе со страницы комната исчезнет.</p>
+    </>
+  )
+}
+
 function GuestEntry({ room, act, busy, list }) {
   const [name, setName] = useState('')
   if (room.members.length > room.limit) return null
@@ -201,10 +238,7 @@ export default function Lobby(props) {
       <section className="space-y-4">
         {!room.local && <Invitation {...props} />}
         <div className="mf-box">
-          {room.local ? <>
-            <div className="mf-line"><Smartphone /><b>Один телефон</b></div>
-            <p className="mf-muted mt-2">При выходе со страницы партия исчезнет.</p>
-          </> : host ? (
+          {room.local ? <LocalHost {...{ host, players, act }} /> : host ? (
             <div className="mf-line flex-wrap">
               <Crown /><b>Ведущий · {host.me ? 'Вы' : host.name}</b>
               {room.host && <button className="mf-muted underline" disabled={busy} onClick={() => act('resign')}>Уступить место</button>}

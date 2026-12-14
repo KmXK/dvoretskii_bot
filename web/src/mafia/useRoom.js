@@ -94,7 +94,7 @@ export function useRoom() {
         return false
       }
     }
-    return request({ action, code: room?.code, version: room?.version, dealt: room?.dealt, ...extra })
+    return request({ action, code: room?.code, version: room?.version, round: room?.round, dealt: room?.dealt, ...extra })
   }
 
   if (local) return { rules: data.rules, room: localView(local), act, busy: false, offline: false }

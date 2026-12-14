@@ -214,6 +214,15 @@ async def test_http_private_decks_and_invitation(monkeypatch, tmp_path):
         for uid in range(2, 6):
             player = (await send(uid))["room"]
             assert (saved[MAFIA] in json.dumps(player)) == (player["card"]["name"] == MAFIA)
+        lobby = await act(1, "finish")
+        assert lobby["selected"] and lobby["selected"] == lobby["offers"][0]["token"]
+        assert saved[MAFIA] in json.dumps(lobby)
+        assert saved[MAFIA] not in json.dumps(await send(3))
+        await act(1, "deal")
+        await act(2, "leave", dealt=True, round=2)
+        lobby = await act(1, "finish")
+        assert not lobby["selected"] and not lobby["offers"]
+        assert saved[MAFIA] not in json.dumps(lobby)
 
 
 def test_mixed_handoff_scoped_to_current_guest_and_host_pin():
@@ -285,3 +294,66 @@ def test_guests_count_toward_limit_and_pin_cooldown():
             t.send("unlock", pin=pin)
     result = t.rooms.request(1, "", dict(action="unlock", code=t.code, pin="0000", version=handoff["version"]), 32)
     assert len(result["players"]) == 24
+
+
+def test_finish_keeps_room_and_deck_and_allows_another_host():
+    t = Table(2)
+    t.send("guest", name="Ира")
+    t.send("add", name="Почтальон", text="Особая роль")
+    t.send("count", name=MAFIA, count=1)
+    t.send("count", name=CIVILIAN, count=1)
+    first = t.send("deal", pin="0123")
+    with pytest.raises(RoomError):
+        t.send("finish")
+    t.send("next")
+    t.send("unlock", pin="0123")
+    saved = t.send("notes", notes="Первая ночь")
+    with pytest.raises(RoomError):
+        t.send("finish", 2)
+    with pytest.raises(RoomError):
+        t.send("finish", version=first["version"])
+
+    lobby = t.send("finish")
+    assert lobby["round"] == 2 and lobby["host"] and not lobby["dealt"]
+    assert lobby["members"][-1] == dict(name="Ира", guest=True)
+    assert not lobby["auto"]
+    assert not {"players", "notes", "card", "passing"} & lobby.keys()
+    for uid in (1, 2, 3):
+        view = t.rooms.request(uid, "", None, 2)
+        assert view["code"] == t.code and not view["dealt"] and "card" not in view
+    with pytest.raises(RoomError):
+        t.send("finish")
+    t.send("resign")
+    assert t.send("host", 2)["cards"] == lobby["cards"]
+    with pytest.raises(RoomError):
+        t.send("deal", pin="3456")
+    second = t.send("deal", 2, pin="3456")
+    assert second["round"] == 2 and second["passing"]["index"] == 0
+    assert "card" in t.rooms.request(1, "", None, 3)
+    with pytest.raises(RoomError):
+        t.send("leave", 3, dealt=True, round=1)
+    with pytest.raises(RoomError):
+        t.send("finish", 2, version=saved["version"])
+    t.send("next", 2)
+    with pytest.raises(RoomError):
+        t.send("unlock", 2, pin="0123")
+    host = t.send("unlock", 2, pin="3456")
+    assert host["notes"] == ""
+    assert {p["name"] for p in host["players"]} == {"Лена", "3", "Ира"}
+    t.send("close", 2)
+    assert not t.rooms.active and not t.rooms.rooms
+
+
+def test_finish_recounts_seats_and_can_discard_a_locked_deal():
+    t = Table(2)
+    t.send("guest", name="Вера")
+    t.send("deal", pin="1111")
+    t.send("leave", 2, dealt=True, round=1)
+    t.send("next")
+    lobby = t.send("finish")
+    assert lobby["cards"][0]["count"] == 2 and "passing" not in lobby
+    t.send("remove_guest", name="Вера")
+    t.send("join", 4)
+    assert len(t.send("deal")["players"]) == 2
+    t.send("finish")
+    assert t.send("deal")["round"] == 3
