@@ -1,7 +1,7 @@
 import {
   Home, User, Dices, Spade, Club, Castle, Trophy, Receipt, ListChecks,
   TriangleAlert, Bell, Cake, Medal, Lightbulb, Sticker, Plus, ChartColumn,
-  Wrench, Settings, MapPin, Terminal, Fingerprint,
+  Wrench, Settings, MapPin, Terminal, Fingerprint, MessagesSquare,
 } from 'lucide-react'
 
 export const NAV_GROUPS = [
@@ -19,6 +19,7 @@ export const NAV_GROUPS = [
       { to: '/poker', label: 'Покер', Icon: Spade, home: { desc: 'Столы онлайн', tint: 'indigo' } },
       { to: '/blackjack', label: 'Блэкджек', Icon: Club, home: { desc: '21 очко', tint: 'rose' } },
       { to: '/spy', label: 'Шпион', Icon: Fingerprint, home: { desc: 'Тайные роли для 3–12 игроков', tint: 'indigo' } },
+      { to: '/alias', label: 'Алиас', Icon: MessagesSquare, home: { desc: 'Объясняйте слова на время', tint: 'gold' } },
       { to: '/boardgames', label: 'Настолки', Icon: Castle, home: { desc: 'Шахматы, шашки', tint: 'green' } },
       { to: '/belarus', label: 'Беларусь дня', Icon: MapPin, home: { desc: 'Угадай три места по панорамам', tint: 'gold' } },
       { to: '/tennis', label: 'Теннис', Icon: Trophy, home: { desc: 'Live-табло тенниса и сквоша', tint: 'gold' } },

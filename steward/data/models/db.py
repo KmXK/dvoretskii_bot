@@ -126,6 +126,7 @@ class Database:
     user_roles: list[UserRole] = field(default_factory=list)
     chat_settings: list[ChatSettings] = field(default_factory=list)
     command_aliases: list[CommandAlias] = field(default_factory=list)
+    alias_packs: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
     chat_tunnels: list[ChatTunnel] = field(default_factory=list)
     tunnel_open_chats: set[int] = field(default_factory=set)
     tunnel_messages: list[TunnelMessage] = field(default_factory=list)

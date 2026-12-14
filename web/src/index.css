@@ -18,6 +18,10 @@
   --color-gold-soft: rgba(242, 184, 90, 0.12);
   --color-indigo: #6E63FF;
   --color-indigo-soft: rgba(110, 99, 255, 0.12);
+  --color-alias-ink: #171333;
+  --color-alias-sun: #ffcc50;
+  --color-alias-mint: #69e2cd;
+  --color-alias-purple: #6045dd;
 
   --font-display: 'Manrope', system-ui, sans-serif;
 }
