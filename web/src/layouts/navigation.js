@@ -1,5 +1,5 @@
 import {
-  Home, User, Dices, Spade, Club, Castle, Trophy, Receipt, ListChecks,
+  Home, User, Dices, VenetianMask, Spade, Club, Castle, Trophy, Receipt, ListChecks,
   TriangleAlert, Bell, Cake, Medal, Lightbulb, Sticker, Plus, ChartColumn,
   Wrench, Settings, MapPin, Terminal, Fingerprint,
 } from 'lucide-react'
@@ -17,6 +17,7 @@ export const NAV_GROUPS = [
     items: [
       { to: '/casino', label: 'Казино', Icon: Dices, home: { desc: 'Слоты и рулетка', tint: 'gold' } },
       { to: '/poker', label: 'Покер', Icon: Spade, home: { desc: 'Столы онлайн', tint: 'indigo' } },
+      { to: '/mafia', label: 'Мафия', Icon: VenetianMask, home: { desc: 'Тайная раздача ролей', tint: 'rose' } },
       { to: '/blackjack', label: 'Блэкджек', Icon: Club, home: { desc: '21 очко', tint: 'rose' } },
       { to: '/spy', label: 'Шпион', Icon: Fingerprint, home: { desc: 'Тайные роли для 3–12 игроков', tint: 'indigo' } },
       { to: '/boardgames', label: 'Настолки', Icon: Castle, home: { desc: 'Шахматы, шашки', tint: 'green' } },
