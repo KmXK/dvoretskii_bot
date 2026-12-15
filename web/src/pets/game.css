@@ -591,3 +591,59 @@
     display: none;
   }
 }
+
+.paws .paw-wash footer {
+  bottom: max(5cqh, env(safe-area-inset-bottom));
+}
+.paw-wash .paw-controls {
+  position: absolute;
+  inset: 0;
+  align-items: center;
+  max-width: none;
+}
+.paw-wash .paw-controls button {
+  width: 41px;
+  padding: 0;
+}
+.paw-wash .paw-dock {
+  background: none;
+  padding: 0;
+  box-shadow: none;
+  gap: clamp(5px, 2cqw, 12px);
+  width: auto;
+  pointer-events: none;
+}
+.paw-wash .paw-dock button {
+  border-radius: 50%;
+  width: clamp(40px, 13cqw, 60px);
+  aspect-ratio: 1;
+  background: var(--cream);
+  box-shadow: 0 4px 11px #985c3436;
+  transition:
+    background 0.2s,
+    transform 0.2s;
+}
+.paw-wash .paw-dock svg {
+  width: 57%;
+}
+.paw-wash .paw-dock button[aria-pressed='true'] {
+  background: #f9a54f;
+  transform: scale(1.12);
+}
+.paw-wash .paw-progress {
+  pointer-events: none;
+  background: #fffaf0db;
+  padding: 6px 15px;
+  box-shadow: 0 3px 11px #985c3424;
+}
+.paw-wash .paw-track {
+  height: 5px;
+}
+.paw-wash .paw-tip {
+  top: max(17cqh, 118px);
+  font-size: 13px;
+}
+.paw-fx.sponge {
+  width: 6px;
+  height: 6px;
+}

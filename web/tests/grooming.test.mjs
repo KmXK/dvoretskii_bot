@@ -41,3 +41,24 @@ test('foam fades without bringing dirt back and the final rinse clears residue',
   for (let i = 0; i < 120; i++) mask.fade(1 / 60)
   assert.ok(!channel(0) && !channel(1))
 })
+
+test('brushing rewards new surface and preserves combed fur when switching tools', () => {
+  const mask = coat()
+  mask.stroke(front, 0.41, 'sponge')
+  assert.ok(mask.stroke(front, 0.28, 'brush') > 0)
+  assert.equal(mask.stroke(front, 0.28, 'brush'), 0)
+  assert.ok(mask.brushedSurface)
+  mask.stroke(front, 0.35, 'foam')
+  const data = mask.texture.image.data
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 2] >= 128) {
+      assert.equal(data[i + 1], 0)
+      assert.equal(data[i + 3], 0)
+    }
+  }
+  assert.equal(mask.stroke(back, 0.28, 'brush'), 0)
+  assert.equal(mask.brushedSurface, false)
+  mask.reset(true)
+  mask.stroke(front, 0.41, 'sponge')
+  assert.ok(mask.stroke(front, 0.28, 'brush') > 0)
+})

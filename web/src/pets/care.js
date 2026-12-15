@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { dispose } from './model'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 
 export function careTools(parent, camera) {
@@ -43,6 +44,7 @@ export function careTools(parent, camera) {
     roll = new T.Quaternion()
   const z = new T.Vector3(0, 0, 1)
   return {
+    dispose: () => dispose(root),
     hide() {
       root.visible = false
     },

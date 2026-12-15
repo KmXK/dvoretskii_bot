@@ -52,9 +52,9 @@ function Dock({ items, select, active }) {
   return (
     <div className="paw-dock">
       {items.map((id) => (
-        <button key={id} onClick={() => select(id)} aria-pressed={active === id}>
+        <button key={id} aria-label={labels[id]} onClick={() => select(id)} aria-pressed={active === id}>
           <Art name={id} size={38} />
-          {labels[id]}
+          {!active && labels[id]}
         </button>
       ))}
     </div>
@@ -426,7 +426,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
   const daily = home && home.paid !== home.day
   return (
     <div className="paws" style={{ '--image': 'url(' + backgrounds[room] + ')' }}>
-      <main>
+      <main className={care ? 'paw-wash' : ''}>
         <canvas ref={canvas} aria-label="Питомцы в 3D" />
         <div className="paw-sparks" ref={sparks} />
         {care && tool === 'hand' && (
@@ -539,19 +539,24 @@ export default function Game({ read, write, exit, telegram, invite }) {
                 </section>
                 <footer>
                   <div className="paw-controls">
-                    <button onClick={() => showTip('Погладь ' + hints[pet.kind])}>
+                    <button
+                      aria-label={progress.secret ? 'Любовь' : 'Секрет'}
+                      onClick={() => showTip('Погладь ' + hints[pet.kind])}
+                    >
                       <Heart size={20} fill={progress.secret ? '#ef7270' : 'none'} />
-                      {progress.secret ? 'Любовь' : 'Секрет'}
                     </button>
-                    <button onClick={() => stage.current.turn()}>
+                    <button aria-label="Повернуть" onClick={() => stage.current.turn()}>
                       <Rotate3D size={21} />
-                      Повернуть
                     </button>
                   </div>
                   <Dock
                     items={['sponge', 'foam', 'brush', 'hand']}
                     active={tool}
                     select={(id) => {
+                      if (progress.washed && (id === 'foam' || id === 'sponge')) {
+                        showTip('Шёрстка уже чистая')
+                        return
+                      }
                       setTool(id)
                       if (id === 'hand') showTip('Погладь ' + hints[pet.kind])
                     }}

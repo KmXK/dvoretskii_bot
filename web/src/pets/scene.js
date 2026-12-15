@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { careTools, leaves } from './care'
-import { createPet, dispose, rug, toy } from './model'
+import { createPet, dispose, rug, rugs, toy } from './model'
+import { washroom } from './washroom'
 import { garden, tilt } from './garden'
 import homeImage from './home.webp'
 import mint from './mint.webp'
@@ -53,7 +54,12 @@ function sound() {
 
 export function scene(canvas, callbacks) {
   const renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true })
-  const camera = new T.OrthographicCamera(-2, 2, 3, -3, 0.1, 80)
+  const still = new T.OrthographicCamera(-2, 2, 3, -3, 0.1, 80)
+  const orbit = new T.PerspectiveCamera(36, 1, 0.1, 40)
+  let camera = still,
+    pitch,
+    desiredPitch,
+    focus
   const world = new T.Scene()
   world.add(new T.HemisphereLight(0xfffaf1, 0xffd5bd, 1.95))
   const sun = new T.DirectionalLight(0xfff2dc, 2.1)
@@ -89,11 +95,20 @@ export function scene(canvas, callbacks) {
     tools,
     debris
   const now = () => performance.now() / 1000
+  let slowFrames = 0,
+    reduced = false,
+    pixelRatio = 1
+  function detail(full) {
+    const ratio = full ? pixelRatio : Math.min(pixelRatio * 0.86, 1)
+    if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio)
+    for (const pet of animals) pet.furDetail(full)
+  }
   function resize() {
     const w = canvas.clientWidth,
       h = canvas.clientHeight
     if (!w || !h) return
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.85, 1500 / Math.max(w, h)))
+    pixelRatio = Math.min(window.devicePixelRatio, 1.85, 1500 / Math.max(w, h))
+    detail(!reduced)
     renderer.setSize(w, h, false)
     const editor = config.mode === 'edit',
       studio = config.mode === 'studio',
@@ -104,6 +119,15 @@ export function scene(canvas, callbacks) {
       ((yard ? 7.6 : 3.14) * h) / w,
     )
     width = (height * w) / h
+    if (camera === orbit) {
+      focus = tall ? 1.49 : config.pet.kind === 0 ? 0.97 : 1.22
+      height = Math.max(tall ? 5.85 : config.pet.kind === 0 ? 4.12 : 5.16, (3.18 * h) / w)
+      width = (height * w) / h
+      orbit.aspect = w / h
+      orbit.fov = T.MathUtils.radToDeg(2 * Math.atan(height / 16))
+      orbit.updateProjectionMatrix()
+      return
+    }
     const floor = editor ? 0.464 : yard ? 0.634 : studio ? 0.611 : 0.665
     Object.assign(camera, {
       left: -width / 2,
@@ -119,12 +143,21 @@ export function scene(canvas, callbacks) {
   const observer = new ResizeObserver(resize)
   observer.observe(canvas)
   function setup(next) {
+    // Keep the camera and rug in place for the reward and the photo.
+    if (config.mode === 'care' && progress.finished && next.mode === 'album') {
+      config = next
+      for (const mesh of animals[0].parts) mesh.userData.mask.reset(false)
+      return
+    }
     config = next
+    tools?.dispose()
     if (group) dispose(group)
     yardMotion = null
     animals = []
     group = new T.Group()
     world.add(group)
+    camera = next.mode === 'care' ? orbit : still
+    pitch = desiredPitch = 0.328
     resize()
     const { mode, pets, pet, rugId, toyId } = config
     const evening = config.room === 2
@@ -132,13 +165,18 @@ export function scene(canvas, callbacks) {
     sun.position.x = evening ? -8 : -4
     const yard = mode === 'yard',
       dirty = mode === 'care' || mode === 'album' || mode === 'invitation'
-    if (!yard) rug(group, rugId)
-    item = toy(group, yard ? 1 : toyId)
+    world.background = mode === 'care' ? new T.Color([0xefbc9a, 0xb6d6c3, 0x85799c][config.room]) : null
+    if (mode === 'care') washroom(group, config.room, rugs[rugId])
+    else {
+      if (!yard) rug(group, rugId)
+      item = toy(group, yard ? 1 : toyId)
+    }
     animals = (yard ? pets : [pet]).map((p, i) => {
       const animal = createPet(group, p, dirty, yard)
       animal.slot = i
       return animal
     })
+    if (reduced) detail(false)
     if (yard) {
       yardMotion = garden(animals, item)
       yardMotion.resize(width, height)
@@ -148,9 +186,12 @@ export function scene(canvas, callbacks) {
         if (m.material?.uniforms?.dirt) m.material.uniforms.warm.value = 1
       })
     debris = dirty ? leaves(animals[0].parts) : null
-    tools = mode === 'care' ? careTools(group, camera) : null
+    tools = mode === 'care' ? careTools(world, camera) : null
+    const visibleCells = animals[0].parts.reduce((sum, m) => sum + m.userData.mask.total, 0)
     progress = {
-      total: animals[0].parts.reduce((sum, m) => sum + (m.userData.mask?.total ?? 0), 0),
+      // A portion of each mesh is inside the body or touching the rug.
+      washGoal: visibleCells * 0.76,
+      brushGoal: visibleCells * 0.68,
       cleaned: 0,
       washed: false,
       brushed: 0,
@@ -158,10 +199,12 @@ export function scene(canvas, callbacks) {
       finished: false,
       strokes: [0, 0, 0, 0],
     }
-    if (mode === 'album' || mode === 'invitation')
+    if (mode === 'album' || mode === 'invitation') {
+      debris.show(false)
       for (const m of animals[0].parts) m.userData.mask.reset(false)
+    }
     pointer = null
-    angle = target = -0.115
+    angle = target = tools ? 0.48 : -0.115
     love = jump = secret = 0
     hint = false
     if (mode === 'album') jump = now() + 0.625
@@ -174,8 +217,13 @@ export function scene(canvas, callbacks) {
     } else {
       angle += T.MathUtils.clamp((target - angle) * (1 - Math.exp(-dt * 12)), -dt * 5.2, dt * 5.2)
       const animal = animals[0]
-      if (tools) for (const m of animal.parts) m.userData.mask.fade(dt)
-      animal.root.rotation.y = angle
+      if (tools) {
+        for (const m of animal.parts) m.userData.mask.fade(dt)
+        pitch += (desiredPitch - pitch) * (1 - Math.exp(-dt * 12))
+        orbit.position.set(0, focus + 8 * Math.sin(pitch), 8 * Math.cos(pitch))
+        orbit.lookAt(0, focus, 0)
+        group.rotation.y = angle
+      } else animal.root.rotation.y = angle
       const side = Math.abs(Math.sin(angle))
       const footprint = [3.26, 3.21, 3.55][config.pet.kind]
       animal.root.scale.setScalar(Math.min(1, width / (2.78 + (footprint - 2.78) * side)))
@@ -193,7 +241,16 @@ export function scene(canvas, callbacks) {
   function loop(ms) {
     frame = requestAnimationFrame(loop)
     if (document.hidden) return
-    const dt = Math.min(0.06, (ms - lastFrame) / 1000)
+    const elapsed = ms - lastFrame
+    const dt = T.MathUtils.clamp(elapsed / 1000, 0, 0.06)
+    // Skip isolated hitches during shader compilation and after a hidden tab.
+    if (!reduced && animals.length && lastFrame && elapsed < 400) {
+      slowFrames = elapsed > 48 ? slowFrames + 1 : Math.max(0, slowFrames - 1)
+      if (slowFrames >= 12) {
+        reduced = true
+        detail(false)
+      }
+    }
     lastFrame = ms
     draw(ms / 1000, dt)
   }
@@ -210,15 +267,17 @@ export function scene(canvas, callbacks) {
     const p = progress
     if (p.finished) return
     const { part } = hit.object.userData
-    const radius = kind === 'foam' ? 0.416 : kind === 'brush' ? 0.291 : 0.314
+    const radius = kind === 'foam' ? 0.416 : kind === 'brush' ? 0.324 : 0.314
     const stroke = () => {
       debris.sweep(hit.point, radius)
       let polished = false
       for (const m of animals[0].parts) {
         const local = m.worldToLocal(hit.point.clone())
         const result = m.userData.mask.stroke(local, radius, kind)
-        if (kind === 'brush') polished ||= result > 0
-        else p.cleaned += result
+        if (kind === 'brush') {
+          p.brushed += result
+          polished ||= m.userData.mask.brushedSurface
+        } else p.cleaned += result
       }
       return polished
     }
@@ -232,16 +291,16 @@ export function scene(canvas, callbacks) {
     } else if (!p.washed && (kind === 'sponge' || kind === 'foam')) {
       p.strokes[kind === 'foam' ? 1 : 0]++
       stroke()
-      if (p.cleaned >= p.total * 0.79 && p.strokes[0] + p.strokes[1] >= 8) {
+      if (p.cleaned >= p.washGoal && p.strokes[0] + p.strokes[1] >= 8) {
         for (const m of animals[0].parts) m.userData.mask.rinse()
         debris.show(false)
         p.washed = true
         hint = false
         callbacks.tool('brush')
         callbacks.tip('Осталось расчесать шерстку')
-      } else if (!hint && p.cleaned / p.total > 0.39) {
+      } else if (!hint && p.cleaned / p.washGoal > 0.52) {
         hint = true
-        callbacks.tip('Проведи по коврику, чтобы повернуть')
+        callbacks.tip('Веди по коврику вбок или вверх-вниз')
       }
     } else if (kind === 'brush') {
       if (!stroke()) {
@@ -252,18 +311,21 @@ export function scene(canvas, callbacks) {
         return
       }
       p.strokes[2]++
-      p.brushed = Math.min(p.washed ? 56 : 42, p.brushed + 1)
-      if (p.washed && p.brushed === 56) {
+      if (p.washed && p.brushed >= p.brushGoal && p.strokes[2] >= 28) {
         p.finished = true
         tools.hide()
-        celebrate()
-        target = Math.round(angle / (Math.PI * 2)) * Math.PI * 2 - 0.115
+        // Let the ears settle and face the camera without a jump cut.
+        love = t + 0.48
+        if (config.sound) music.play('happy')
+        desiredPitch = 0.185
+        target = Math.round(angle / (Math.PI * 2)) * Math.PI * 2 - 0.045
         callbacks.done(p.strokes)
       }
     }
+    const ratio = p.washed ? Math.min(p.brushed / p.brushGoal, p.strokes[2] / 28) : p.cleaned / p.washGoal
     callbacks.change({
       washed: p.washed,
-      percent: Math.min(100, Math.floor(100 * (p.washed ? p.brushed / 56 : p.cleaned / (0.79 * p.total)))),
+      percent: p.finished ? 100 : Math.min(99, Math.floor(100 * ratio)),
       secret: p.secret,
     })
     effect(kind, point, t)
@@ -276,9 +338,10 @@ export function scene(canvas, callbacks) {
     if (config.sound) navigator.vibrate?.(16)
   }
   function effect(kind, point, t) {
-    if (kind === 'hand' || kind === 'brush') love = t + 0.6
+    if (kind === 'hand' || kind === 'brush') love = Math.max(love, t + 0.92)
+    else if (kind === 'sponge' || kind === 'foam') love = Math.max(love, t + 0.17)
     if (config.sound) music.play(kind)
-    if (t - lastSpark > 0.077) {
+    if (t - lastSpark > (kind === 'brush' ? 0.111 : 0.077)) {
       if (kind === 'brush')
         for (let i = 0; i < 2; i++) {
           callbacks.spark(kind, {
@@ -316,10 +379,24 @@ export function scene(canvas, callbacks) {
         }
       }
     } else if (config.rotating) {
-      if (last) target += (point.x - last.x) * 0.014
+      if (last) {
+        target += (point.x - last.x) * 0.014
+        if (tools) desiredPitch = T.MathUtils.clamp(desiredPitch + (point.y - last.y) * 0.005, -0.056, 0.89)
+      }
     } else if (h) {
-      if (config.mode === 'care') clean(h, config.tool, point, t)
-      else {
+      if (config.mode === 'care') {
+        // Sample long swipes between pointer events even on a slow device.
+        if (last && config.tool !== 'hand') {
+          const samples = Math.min(7, Math.ceil(Math.hypot(point.x - last.x, point.y - last.y) / 14))
+          for (let i = 1; i < samples; i++) {
+            const u = T.MathUtils.lerp(last.x, point.x, i / samples)
+            const v = T.MathUtils.lerp(last.y, point.y, i / samples)
+            const contact = hit(u / rect.width, v / rect.height)
+            if (contact) clean(contact, config.tool, { x: u, y: v }, t)
+          }
+        }
+        clean(h, config.tool, point, t)
+      } else {
         effect('hand', point, t)
         if (h.object.userData.part === ['ear', 'body', 'head'][config.pet.kind]) secret = t + 1.3
       }
@@ -353,35 +430,40 @@ export function scene(canvas, callbacks) {
     if (original !== group) throw Error('Сцена изменилась')
     const out = document.createElement('canvas'),
       ctx = out.getContext('2d')
-    const w = Math.min(pair ? 640 : 960, Math.floor((1420 * canvas.width) / canvas.height))
-    const h = Math.round((w * canvas.height) / canvas.width)
-    out.width = w * (pair ? 2 : 1)
-    out.height = h
-    const scale = Math.max(w / img.width, h / img.height)
-    for (let i = 0; i < (pair ? 2 : 1); i++) {
-      ctx.save()
-      ctx.translate(i * w, 0)
-      ctx.beginPath()
-      ctx.rect(0, 0, w, h)
-      ctx.clip()
-      ctx.drawImage(img, (w - img.width * scale) * 0.5, 0, img.width * scale, img.height * scale)
-      if (pair) debris?.show(!i)
-      if (pair) for (const m of animals[0].parts) m.userData.mask.reset(!i)
-      draw(now())
-      ctx.drawImage(canvas, 0, 0, w, h)
-      if (pair) {
-        ctx.fillStyle = '#fffaee'
+    if (reduced) detail(true)
+    try {
+      const w = Math.min(pair ? 640 : 960, Math.floor((1420 * canvas.width) / canvas.height))
+      const h = Math.round((w * canvas.height) / canvas.width)
+      out.width = w * (pair ? 2 : 1)
+      out.height = h
+      const scale = Math.max(w / img.width, h / img.height)
+      for (let i = 0; i < (pair ? 2 : 1); i++) {
+        ctx.save()
+        ctx.translate(i * w, 0)
         ctx.beginPath()
-        ctx.roundRect(24, 28, 190, 72, 36)
-        ctx.fill()
-        ctx.fillStyle = '#704130'
-        ctx.font = '900 38px "Nunito Variable", sans-serif'
-        ctx.textAlign = 'center'
-        ctx.fillText(i ? 'После' : 'До', 119, 77)
+        ctx.rect(0, 0, w, h)
+        ctx.clip()
+        ctx.drawImage(img, (w - img.width * scale) * 0.5, 0, img.width * scale, img.height * scale)
+        if (pair) debris?.show(!i)
+        if (pair) for (const m of animals[0].parts) m.userData.mask.reset(!i)
+        draw(now())
+        ctx.drawImage(canvas, 0, 0, w, h)
+        if (pair) {
+          ctx.fillStyle = '#fffaee'
+          ctx.beginPath()
+          ctx.roundRect(24, 28, 190, 72, 36)
+          ctx.fill()
+          ctx.fillStyle = '#704130'
+          ctx.font = '900 38px "Nunito Variable", sans-serif'
+          ctx.textAlign = 'center'
+          ctx.fillText(i ? 'После' : 'До', 119, 77)
+        }
+        ctx.restore()
       }
-      ctx.restore()
+      return out.toDataURL('image/jpeg', 0.91)
+    } finally {
+      if (reduced) detail(false)
     }
-    return out.toDataURL('image/jpeg', 0.91)
   }
   return {
     setup,
@@ -394,6 +476,7 @@ export function scene(canvas, callbacks) {
       cancelAnimationFrame(frame)
       observer.disconnect()
       music.dispose()
+      tools?.dispose()
       if (group) dispose(group)
       renderer.dispose()
       canvas.onpointerdown =

@@ -105,11 +105,11 @@ function eye(head, face, s, kind, small) {
   const contact = cast.intersectObject(face, false)[0]
   const socket = group(head, x, y, contact.point.z)
   socket.rotation.order = 'YXZ'
-  socket.rotation.y = s * (rabbit ? 1.21 : 0.493)
-  socket.rotation.z = s * (rabbit ? 0.05 : 0.12)
+  socket.rotation.y = s * (rabbit ? 1.425 : 0.493)
+  socket.rotation.z = s * (rabbit ? 0.031 : 0.12)
   const open = group(socket, 0, 0, rabbit ? -0.019 : 0)
   const w = rabbit ? 0.089 : dog ? 0.124 : 0.14,
-    h = rabbit ? 0.076 : dog ? 0.125 : 0.133
+    h = rabbit ? 0.078 : dog ? 0.125 : 0.133
   oval(open, '#321f1b', 0, 0, -0.013, w * 1.1, h * 1.08, 0.048)
   oval(open, rabbit ? '#1c1010' : dog ? '#774328' : '#9a934c', 0, 0, 0.001, w, h, 0.051, 0.035)
   if (!rabbit) oval(open, '#170f11', 0, 0.016, 0.018, dog ? 0.1 : 0.096, 0.108, 0.046, 0.048)
@@ -249,7 +249,8 @@ export function createPet(parent, pet, dirty = false, small = false) {
     tall = !!pet.ears
   const root = group(parent),
     pose = group(root)
-  const parts = [],
+  const hairs = [],
+    parts = [],
     ears = [],
     eyes = []
   function fur(g, part, profile, x = 0, y = 0, z = 0, style = '') {
@@ -261,7 +262,7 @@ export function createPet(parent, pet, dirty = false, small = false) {
     const m = mesh(g, skin, furMaterial(pet, part, mask), x, y, z)
     if (!small) {
       const hair = geometry(key + '.hair', () => fibres(skin, part))
-      mesh(m, hair, furMaterial(pet, part, mask, 1), 0, 0, 0)
+      hairs.push(mesh(m, hair, furMaterial(pet, part, mask, 1), 0, 0, 0))
     }
     m.userData = { mask, part }
     parts.push(m)
@@ -269,9 +270,9 @@ export function createPet(parent, pet, dirty = false, small = false) {
   }
   shadow(root, 0, -0.13, rabbit ? 3 : 2.55, 3.98)
   const body = fur(pose, 'body')
-  const baseHeight = [1.312, 1.827, 1.846][kind]
-  const head = group(pose, 0, baseHeight, [0.698, 0.511, 0.729][kind])
-  if (rabbit) head.scale.set(1.041, 1.017, 1.001)
+  const baseHeight = [1.216, 1.827, 1.846][kind]
+  const head = group(pose, 0, baseHeight, [0.748, 0.511, 0.729][kind])
+  if (rabbit) head.scale.set(0.938, 0.963, 0.929)
   if (dog) head.scale.set(0.938, 0.973, 0.892)
   if (cat) head.scale.set(0.792, 0.863, 0.771)
   const face = fur(head, 'head', heads[kind])
@@ -286,6 +287,10 @@ export function createPet(parent, pet, dirty = false, small = false) {
     )
     const ear = fur(attach, 'ear', earShape(kind, tall), 0, 0, 0, pet.ears)
     ear.scale.x = s
+    if (rabbit && !tall) {
+      ear.scale.y = 1.016
+      ear.scale.z = 1.182
+    }
     ears.push(attach)
     if (!small) {
       shadow(root, s * [0.314, 0.344, 0.284][kind], [0.862, 0.584, 0.532][kind], 0.82, 0.94)
@@ -304,16 +309,19 @@ export function createPet(parent, pet, dirty = false, small = false) {
         [-0.189, 0, 0, 0],
       ],
       0,
-      0.49,
-      -1.2,
+      0.43,
+      -1.165,
     )
     puff.rotation.x = -0.45
   }
   bowOn(head, pet)
   const coatLayers = [body, ...body.children]
-  let affection = 0
+  let affection = 0,
+    relaxed = 0
   function animate(t, love = 0, secret = 0, step = 0, jump = 0, dt = 0.033, lift = 0, turning = 0) {
     affection += (love - affection) * (1 - Math.exp(-dt * 12))
+    // The tips of the ears follow the head with a short delay.
+    relaxed += (affection - relaxed) * (1 - Math.exp(-dt * 7))
     const blinkPhase = t * 1.32 + 0.41 * Math.sin(t * 0.92)
     const blink = Math.max(affection, Math.pow(Math.max(0, Math.sin(blinkPhase)), 199))
     const breathing = Math.sin(t * 2.7)
@@ -321,9 +329,11 @@ export function createPet(parent, pet, dirty = false, small = false) {
     body.scale.y = 1 + 0.009 * breathing + (rabbit ? 0 : 0.021 * step ** 2)
     head.rotation.z = 0.022 * Math.sin(t * 1.76) + affection * 0.054 - 0.025 * turning
     head.rotation.x =
-      (rabbit ? 0.078 : -0.023) + 0.021 * Math.sin(t * 2.72) + affection * (rabbit ? 0.221 : 0.133)
-    head.rotation.y = 0.059 * Math.sin(t * 1.24) + 0.118 * secret + 0.084 * turning
-    head.position.y = baseHeight + 0.015 * breathing - 0.061 * affection + 0.029 * step ** 2
+      (rabbit ? 0.019 : -0.023) + 0.021 * Math.sin(t * 2.72) + affection * (rabbit ? 0.244 : 0.133)
+    head.rotation.y = (rabbit ? 0.092 : 0.059) * Math.sin(t * 1.24) + 0.118 * secret + 0.084 * turning
+    if (rabbit) head.position.z = 0.748 + 0.051 * affection
+    head.position.y =
+      baseHeight - (rabbit ? 0.106 : 0.061) * affection + 0.015 * breathing + 0.029 * step ** 2
     sniff(t, affection > 0.3 || jump > 0.1 || Math.sin(1.7 * t) > 0.485, dt)
     for (const m of coatLayers) {
       const u = m.material.uniforms
@@ -335,25 +345,36 @@ export function createPet(parent, pet, dirty = false, small = false) {
     }
     for (const [i, s] of [-1, 1].entries()) {
       eyes[i](blink)
-      const swing = rabbit && !tall ? 0.066 : 0.025
+      const lop = rabbit && !tall
+      const swing = lop ? 0.049 : 0.025
+      const flick = lop ? Math.max(0, Math.sin(t * 0.91 + i * 3.1)) ** 38 : 0
       ears[i].rotation.z =
         s *
           (swing * Math.sin(t * 2.5 + i * 2.75) +
-            affection * (tall ? -0.21 : rabbit ? 0.397 : 0.239) +
+            (lop ? 0.072 + 0.19 * flick + relaxed * 0.255 : affection * (tall ? -0.21 : 0.239)) +
             jump * 0.286 +
             step * (rabbit ? 0.122 : 0.053)) -
         turning * 0.024
-      ears[i].rotation.x = 0.045 * Math.sin(t * 3.1 + i) + 0.14 * secret - 0.065 * lift
+      ears[i].rotation.x =
+        0.045 * Math.sin(t * 3.1 + i) +
+        0.14 * secret -
+        0.065 * lift -
+        (lop ? 0.146 * relaxed + 0.079 * flick : 0)
     }
   }
   animate(0)
-  return { root, parts, animate, head }
+  function furDetail(full) {
+    // The base shader keeps the grain, markings and every wash mask.
+    for (const layer of hairs) layer.visible = full
+  }
+  return { root, parts, animate, head, furDetail }
 }
 
 export function dispose(root) {
   root.traverse((m) => {
     if (!m.geometry?.userData.template) m.geometry?.dispose()
     m.material?.uniforms?.dirt?.value.dispose()
+    m.material?.map?.dispose()
     m.material?.dispose()
   })
   root.removeFromParent()

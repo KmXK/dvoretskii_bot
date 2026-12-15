@@ -64,6 +64,7 @@ export function dirt(part, dirty, skin) {
   }
   const initial = data.slice()
   texture.needsUpdate = true
+  let brushed = false
   let bubbles = false,
     rinsing = false
   return {
@@ -72,7 +73,7 @@ export function dirt(part, dirty, skin) {
     extent,
     total: cells.size,
     reset(full) {
-      rinsing = bubbles = false
+      brushed = rinsing = bubbles = false
       if (full) data.set(initial)
       else data.fill(0)
       texture.needsUpdate = true
@@ -102,7 +103,11 @@ export function dirt(part, dirty, skin) {
         }
       texture.needsUpdate = true
     },
+    get brushedSurface() {
+      return brushed
+    },
     stroke(point, radius, tool) {
+      brushed = false
       const center = point.clone().sub(origin).divide(extent)
       const reach = new T.Vector3(radius, radius, radius).divide(extent)
       const lo = center.clone().sub(reach),
@@ -124,13 +129,15 @@ export function dirt(part, dirty, skin) {
             const strength = Math.min(1, (1 - d) * 2.65)
             if (brush) {
               if (data[i] > 72) continue
-              count++
+              brushed ||= cells.has(i)
+              if (cells.has(i) && data[i + 2] < 128 && strength * 255 >= 128) count++
               data[i + 1] = 0
               data[i + 3] = 0
               data[i + 2] = Math.max(data[i + 2], 255 * strength)
             } else {
               if (data[i] > 72 && 255 * (1 - strength) < 73 && cells.has(i)) count++
-              data[i + 3] = Math.max(data[i + 3], strength * 255)
+              if (data[i + 2] >= 128) continue
+              data[i + 3] = Math.max(data[i + 3], (1 - d) ** 0.72 * 255)
               data[i] = Math.min(data[i], 255 * (1 - strength))
               data[i + 1] = foam ? Math.max(data[i + 1], 255 * strength) : 0
               bubbles ||= foam
@@ -236,19 +243,19 @@ const fragmentShader = `
       float eyeX=kind==0?.399:kind==1?.322:.303;
       float eyeY=y-(kind==0?.077:.008)-(x-eyeX)*(kind==0?.55:.18);
       float socket=spot(vec2((x-eyeX)*7.,eyeY*8.))*smoothstep(.15,.295,z);
-      occlusion-=.28*socket+.12*smoothstep(.437,.62,x);
+      occlusion-=.205*socket+.12*smoothstep(.437,.62,x);
       occlusion-=.17*spot(vec2(p.x*19.,(y+.406)*11.))*smoothstep(.46,.79,z);
       if(kind==0){
         occlusion-=.09*spot(vec2((x-.517)*9.,(z-.105)*4.));
         occlusion-=.092*spot(vec2((x-.408)*8.,(y-.099)*14.))*smoothstep(.2,.3,z);
         float face=smoothstep(.495,.63,z);
-        float philtrum=spot(vec2(x*68.,(y+.365)*15.));
+        float philtrum=spot(vec2(x*68.,(y+.343)*23.));
         float wing=(y+.302-x*.475);
         float nostril=spot(vec2((x-.057)*12.,wing*77.));
         float nose=spot(vec2(x*10.,(y+.294)*19.));
         c=mix(c,vec3(.385,.182,.123),face*clamp(nostril*.72+philtrum*.63+.29*nose,0.,1.));
         occlusion-=.13*face*spot(vec2((x-.046)*14.,wing*24.));
-        c+=face*.079*spot(vec2((x-.171)*6.8,(y+.337)*7.));
+        c+=face*.144*spot(vec2((x-.171)*6.8,(y+.337)*7.));
       }
     }
     if(part==2){
@@ -281,20 +288,21 @@ const fragmentShader = `
     }
     vec4 mask=texture(dirt,(p-origin)/extent);
     float soil=smoothstep(.18,.79,mask.r+.48*(noise(strand*32.)-.5)+.2*(noise(strand*73.)-.5));
-    float clods=noise(strand*26.)*.094+noise(strand*64.)*.038;
-    c=mix(c,vec3(.29,.194,.134)+clods,soil);
+    vec2 crumb=vec2(p.x+p.z*.67,p.y-.33*p.z);
+    float clods=noise(crumb*18.)*.072+noise(crumb*43.)*.044;
+    c=mix(c,vec3(.308,.206,.141)+clods,soil);
     c=mix(c,vec3(.953,.99,1.),mask.g*(.68+.32*noise(strand*29.)));
     float wet=mask.a*(1.-soil)*(1.-mask.g);
-    c*=1.-wet*(.116+.09*noise(strand*vec2(57.,9.)));
+    c*=1.-wet*(.154+.071*noise(strand*vec2(57.,9.)));
     float silk=mask.b*(1.-soil)*(1.-wet);
-    c+=silk*(vec3(.055,.041,.021)+.056*noise(strand*vec2(119.,11.)));
+    c+=silk*(vec3(.038,.024,.009)+.044*noise(strand*vec2(119.,11.)));
     vec3 lit=c*(.858+.197*L)+vec3(.068,.056,.037)*smoothstep(.33,1.,L);
     lit+=vec3(.107,.067,.039)*max(0.,-N.y)+vec3(.068,.051,.035)*rim;
-    lit*=occlusion;
+    lit*=mix(occlusion,1.,soil*.52);
     if(part==1&&kind==0)lit+=vec3(.045,.018,.009)*spot(vec2(p.x*3.,(y-.33)*3.));
     // Warm back-scatter on the silhouette and variation along the coat.
     float soft=noise(strand*vec2(34.,12.))-.5;
-    lit+=nap+grain+fluff*.022+.036*soft;
+    lit+=(nap+grain+fluff*.018+.029*soft)*(1.-.7*soil);
     lit+=vec3(.11,.076,.045)*rim*smoothstep(-.4,.74,N.y);
     if(part==1&&kind!=0)lit+=vec3(.026,.013,.005)*spot(vec2((x-.3)*4.,(y+.19)*6.));
     lit=mix(lit,lit*vec3(1.,.875,.865)+vec3(.061,.039,.08)*rim,warm);

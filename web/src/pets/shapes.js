@@ -13,8 +13,8 @@ export const heads = [
     [-0.064, 0.599, -0.602, 0.696],
     [-0.204, 0.632, -0.551, 0.72],
     [-0.35, 0.614, -0.429, 0.68],
-    [-0.46, 0.532, -0.288, 0.612],
-    [-0.548, 0.351, -0.127, 0.485],
+    [-0.46, 0.532, -0.288, 0.641],
+    [-0.537, 0.351, -0.127, 0.548],
     [-0.58, 0.15, 0.018, 0.349],
     [-0.589, 0, 0.175, 0.175],
   ],
@@ -157,13 +157,16 @@ export function surface(profile, part, kind, small, high = false) {
       const height = y - (rabbit ? 0.077 : 0.008) - (X - eyeX) * (rabbit ? 0.55 : 0.18)
       const socket = bell((X - eyeX) / 0.139) * bell(height / 0.126)
       const brow = bell((X - eyeX) / 0.18) * bell((height - 0.151) / 0.085)
-      const pad = bell((X - 0.182) / 0.174) * bell((y + 0.33) / 0.157)
+      const pad = bell((X - 0.182) / 0.19) * bell((y + 0.304) / 0.167)
       const philtrum = bell(X / 0.052) * bell((y + 0.409) / 0.114)
-      z += s * (0.038 * brow - 0.057 * socket + (rabbit ? 0.076 : 0.067) * pad - 0.042 * philtrum)
-      if (!rabbit)
+      z += s * (0.038 * brow - 0.057 * socket + (rabbit ? 0.099 : 0.067) * pad - 0.042 * philtrum)
+      if (rabbit) {
+        z -= s * bell((y + 0.19) / 0.29) * (1 - bell(X / 0.32)) * 0.105
+        x *= 1 - 0.101 * bell((y + 0.036) / 0.17)
+      } else
         z -= Math.min(1, s * 4) * bell((y + 0.34) / 0.214) * (dog ? 0.221 : 0.106) * (1 - bell(X / 0.299))
       x *= 1 - 0.057 * socket
-      dy -= (rabbit ? 0.075 : 0.043) * pad * s
+      dy -= (rabbit ? 0.038 : 0.043) * pad * s
     }
     if (part === 'ear') {
       if ((kind === 0 && high) || (kind === 2 && !high) || (kind === 1 && high)) {
