@@ -1,5 +1,8 @@
 import * as T from 'three'
-import { createPet, dispose, rug, toy } from './model'
+import { direction } from './fur'
+import { createPet, dispose, rug, toy, outfit } from './model'
+import { garden, tilt } from './garden'
+import { loadWalkers, walker } from './walkers'
 import homeImage from './home.webp'
 import mint from './mint.webp'
 import moon from './moon.webp'
@@ -83,8 +86,9 @@ export function scene(canvas, callbacks) {
     jump = 0,
     progress,
     hint,
-    food
-  const project = (p) => new T.Vector3((p.x - 0.5) * width, 0, (p.y - 0.61) * height * 2.7)
+    yardMotion,
+    library,
+    stopped = false
   const now = () => performance.now() / 1000
   function resize() {
     const w = canvas.clientWidth,
@@ -97,26 +101,29 @@ export function scene(canvas, callbacks) {
       yard = config.mode === 'yard'
     const tall = config.pet?.kind === 0 && config.pet.ears === 1
     height = Math.max(
-      editor ? (tall ? 10.3 : 8.2) : yard ? 6.6 : tall ? 7.34 : 5.86,
-      ((yard ? 5.6 : 3.52) * h) / w,
+      editor ? (tall ? 10.3 : 8.2) : yard ? 9.2 : tall ? 7.34 : 5.86,
+      ((yard ? 7.6 : 3.14) * h) / w,
     )
     width = (height * w) / h
-    const floor = editor ? 0.464 : yard ? 0.61 : studio ? 0.611 : 0.665
+    const floor = editor ? 0.464 : yard ? 0.634 : studio ? 0.611 : 0.665
     Object.assign(camera, {
       left: -width / 2,
       right: width / 2,
       top: height * floor,
       bottom: -height * (1 - floor),
     })
-    camera.position.set(0, yard ? 7.3 : 5.5, 16)
+    camera.position.set(0, yard ? (16 * tilt) / Math.sqrt(1 - tilt * tilt) : 3.4, 16)
     camera.lookAt(0, 0, 0)
     camera.updateProjectionMatrix()
+    if (yardMotion) yardMotion.resize(width, height)
   }
   const observer = new ResizeObserver(resize)
   observer.observe(canvas)
   function setup(next) {
     config = next
     if (group) dispose(group)
+    yardMotion = null
+    animals = []
     group = new T.Group()
     world.add(group)
     resize()
@@ -128,23 +135,38 @@ export function scene(canvas, callbacks) {
       dirty = mode === 'care' || mode === 'album' || mode === 'invitation'
     if (!yard) rug(group, rugId)
     item = toy(group, yard ? 1 : toyId)
-    if (yard) item.position.set(1.37, 0.22, 0.86)
-    food = null
+    if (yard && !library) {
+      renderer.clear()
+      pointer = null
+      loadWalkers()
+        .then((models) => {
+          library = models
+        })
+        .catch(() => {
+          library = []
+        })
+        .finally(() => {
+          if (!stopped && config.mode === 'yard') setup(config)
+        })
+      return
+    }
     animals = (yard ? pets : [pet]).map((p, i) => {
-      const animal = createPet(group, p, dirty, yard)
+      const source = yard && library[p.kind]
+      const animal = source && !p.ears ? walker(group, source, p) : createPet(group, p, dirty, yard)
+      if (source && !p.ears) outfit(animal.root, p)
       animal.slot = i
-      if (yard) {
-        animal.root.scale.setScalar(Math.min(0.845, 1.22 / Math.sqrt(pets.length)))
-        animal.phase = (i * 2 * Math.PI) / pets.length
-      }
       return animal
     })
+    if (yard) {
+      yardMotion = garden(animals, item)
+      yardMotion.resize(width, height)
+    }
     if (evening)
       group.traverse((m) => {
         if (m.material?.uniforms?.dirt) m.material.uniforms.warm.value = 1
       })
     progress = {
-      total: animals[0].parts.reduce((sum, m) => sum + m.userData.mask.cells.length, 0),
+      total: animals[0].parts.reduce((sum, m) => sum + (m.userData.mask?.cells.length ?? 0), 0),
       cleaned: 0,
       washed: false,
       brushed: 0,
@@ -155,55 +177,41 @@ export function scene(canvas, callbacks) {
     if (mode === 'album' || mode === 'invitation')
       for (const m of animals[0].parts) m.userData.mask.reset(false)
     pointer = null
-    angle = target = -0.19
+    angle = target = -0.115
     love = jump = secret = 0
     hint = false
     if (mode === 'album') jump = now() + 0.625
     draw(now())
   }
-  function draw(t) {
+  function draw(t, dt = 0) {
     if (!animals.length) return
-    const yard = config.mode === 'yard'
-    angle += (target - angle) * 0.18
-    animals.forEach(({ root, animate, phase }, i) => {
-      const walking = t * 1.1 + i * 3
-      if (yard) {
-        const a = phase + t * 0.38
-        const reach = food ? Math.max(0, Math.min(1, (t - food.t) * 1.6, (5 - t + food.t) * 0.56)) : 0
-        const x = width * 0.286 * Math.cos(a),
-          z = height * 0.315 * Math.sin(a)
-        const destX = food ? food.x + Math.cos(phase) * Math.min(1.34, 0.62 + animals.length * 0.13) : 0
-        const destZ = food ? food.z + Math.sin(phase) * Math.min(1.9, 0.65 + animals.length * 0.19) : 0
-        root.position.x = T.MathUtils.lerp(x, destX, reach)
-        root.position.z = T.MathUtils.lerp(z, destZ, reach)
-        const facing =
-          reach > 0.35
-            ? Math.atan2(food.x - root.position.x, food.z - root.position.z)
-            : -0.97 * Math.sin(a) + 0.21 * Math.sin(walking)
-        const delta = facing - root.rotation.y
-        root.rotation.y += 0.21 * Math.atan2(Math.sin(delta), Math.cos(delta))
-      } else root.rotation.y = angle
-      animate(
-        t + i * 29,
-        Math.min(1, Math.max(0, (love - t) * 3)),
-        Math.min(1, Math.max(0, (secret - t) * 2)),
-        yard ? Math.sin(9 * t + i) : 0,
+    if (yardMotion) {
+      yardMotion.update(dt)
+    } else {
+      angle += (target - angle) * (1 - Math.exp(-dt * 11))
+      const animal = animals[0]
+      animal.root.rotation.y = angle
+      if (config.pet.kind === 0) {
+        const footprint = Math.abs(Math.sin(angle))
+        animal.root.scale.setScalar(Math.min(1, width / (2.91 + 0.79 * footprint)))
+      }
+      animal.animate(
+        t,
+        T.MathUtils.clamp((love - t) * 3, 0, 1),
+        T.MathUtils.clamp((secret - t) * 2, 0, 1),
+        0,
         Math.sin(Math.PI * T.MathUtils.clamp((jump - t) * 1.6, 0, 1)),
+        dt,
       )
-    })
-    if (yard && food) {
-      const k = Math.min(1, (t - food.t) * 2)
-      item.position.lerpVectors(food.from, food, k)
-      item.position.y = 0.24 + 0.69 * Math.sin(k * Math.PI)
-      item.children[2].rotation.z = 8 * k
     }
     renderer.render(world, camera)
   }
   function loop(ms) {
     frame = requestAnimationFrame(loop)
-    if (ms - lastFrame < 30 || document.hidden) return
+    if (ms - lastFrame < (yardMotion ? 12 : 30) || document.hidden) return
+    const dt = Math.min(0.06, (ms - lastFrame) / 1000)
     lastFrame = ms
-    draw(ms / 1000)
+    draw(ms / 1000, dt)
   }
   loop(0)
   function hit(x, y) {
@@ -218,7 +226,7 @@ export function scene(canvas, callbacks) {
     const p = progress
     if (p.finished) return
     const { part, mask } = hit.object.userData
-    const normal = hit.object.worldToLocal(hit.point.clone()).normalize()
+    const normal = direction(hit.uv)
     const isSweet = part === ['ear', 'body', 'head'][config.pet.kind]
     if (kind === 'hand') {
       if (isSweet && ++p.strokes[3] >= 4 && !p.secret) {
@@ -235,7 +243,7 @@ export function scene(canvas, callbacks) {
         hint = false
         callbacks.tool('brush')
         callbacks.tip('Осталось расчесать шерстку')
-        target = Math.round(angle / (Math.PI * 2)) * Math.PI * 2 - 0.19
+        target = Math.round(angle / (Math.PI * 2)) * Math.PI * 2 - 0.115
       } else if (!hint && p.cleaned / p.total > 0.39) {
         hint = true
         callbacks.tip('Проведи по коврику, чтобы повернуть')
@@ -247,7 +255,7 @@ export function scene(canvas, callbacks) {
         if (p.brushed === 1) {
           p.finished = true
           celebrate()
-          target = Math.round(angle / (Math.PI * 2)) * Math.PI * 2 - 0.19
+          target = Math.round(angle / (Math.PI * 2)) * Math.PI * 2 - 0.115
           callbacks.done(p.strokes)
         }
       } else if (!hint) {
@@ -295,9 +303,7 @@ export function scene(canvas, callbacks) {
           const animal = animals.find((a) => a.parts.includes(h.object))
           callbacks.choose(animal.slot)
         } else {
-          food = project({ x: T.MathUtils.clamp(x, 0.33, 0.67), y: T.MathUtils.clamp(y, 0.5, 0.7) })
-          food.from = item.position.clone()
-          food.t = t
+          yardMotion.toss(x, y)
           if (config.sound) music.play('foam')
         }
       }
@@ -374,6 +380,7 @@ export function scene(canvas, callbacks) {
     },
     update: (changes) => Object.assign(config, changes),
     destroy() {
+      stopped = true
       cancelAnimationFrame(frame)
       observer.disconnect()
       music.dispose()

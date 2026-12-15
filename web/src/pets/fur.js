@@ -84,73 +84,133 @@ export function dirt(part, dirty) {
   }
 }
 
+export function direction(uv) {
+  const phi = 2 * Math.PI * uv.x,
+    theta = Math.PI * (1 - uv.y)
+  return new T.Vector3(-Math.cos(phi) * Math.sin(theta), Math.cos(theta), Math.sin(phi) * Math.sin(theta))
+}
+
 const vertexShader = `
-  varying vec3 p, n;
   varying vec2 coord;
-  void main() {
-    coord = uv;
-    p = normal;
-    n = normalize(normalMatrix * normal);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
-  }`
-const fragmentShader = `
-  varying vec3 p,n;
-  varying vec2 coord;
-  uniform vec3 base, accent;
-  uniform int part, pattern;
-  uniform sampler2D dirt;
-  uniform float fluff, warm;
-  float noise(vec2 v) { return fract(52.982 * fract(dot(v,vec2(.06711,.005837)))); }
+  varying vec3 n,p;
   void main(){
+    p=position;
+    coord=uv;
+    n=normalize(normalMatrix*normal);
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+  }`
+
+const fragmentShader = `
+  varying vec3 n,p;
+  varying vec2 coord;
+  uniform vec3 base,accent;
+  uniform int part,pattern,kind;
+  uniform float warm,fluff;
+  uniform bool pointed;
+  uniform sampler2D dirt;
+  float hash(vec2 p){
+    vec3 p3=fract(p.xyx*.1031);
+    p3+=dot(p3,p3.yzx+33.33);
+    return fract((p3.x+p3.y)*p3.z);
+  }
+  float noise(vec2 p){
+    vec2 i=floor(p),f=fract(p);
+    f=f*f*(3.-2.*f);
+    return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+1.),f.x),f.y);
+  }
+  float spot(vec2 v){return exp(-dot(v,v));}
+  void main(){
+    float x=abs(p.x), y=p.y,z=p.z;
     vec3 N=normalize(n);
-    float grain = noise(gl_FragCoord.xy)-.5;
-    float wave = .018*sin(p.y*24.+p.x*8.) + .009*cos(p.z*38.) + grain*.025;
-    vec3 milk = vec3(1.,.959,.876);
+    float L=dot(N,normalize(vec3(-.51,.827,.372)));
+    float rim=pow(clamp(1.-abs(N.z),0.,1.),2.5);
+    float a=coord.x*6.283185;
+    float u=cos(a)*(.65+.35*sin(coord.y*3.14159));
+    vec2 strand=vec2(u+.034*sin(9.*coord.y+4.*u),coord.y);
+    if(part==2)strand=vec2(y*.92+.27*p.x+.071*sin(z*5.+y*4.),z*.51);
+    float nap=(noise(strand*vec2(136.,49.))-.5)*.045+(noise(strand*vec2(263.,97.))-.5)*.034;
+    float grain=(hash(gl_FragCoord.xy)-.5)*.027;
+    float wave=.02*sin(18.*y+6.*z)+.015*cos(27.*x-4.*y)+nap;
+    vec3 cream=vec3(1.,.876,.716);
     vec3 c=base;
-    float x=abs(p.x), y=p.y;
-    if(part==1 || part==2){
-      float a=-1.;
-      if(pattern==2) a=max(.44-length(p-vec3(.51,.42,.71)),.56-length(p-vec3(-.72,.1,.69)));
-      if(pattern==3) a=.38-length(vec3(x,y,p.z)-vec3(.47,.02,.88));
-      if(pattern==4) a=min(y-.24-x*.32, .105-abs(mod(p.x+.15+.04*sin(y*8.),.30)-.15));
-      if(pattern==5) a=y+.12-p.z*.7;
-      if(part==2 && pattern!=0) a=max(a, -.52-p.z+.12*sin(7.*p.x));
-      c=mix(c,accent,smoothstep(.01,.06,a+wave));
-      float white=part==1 ? min(p.z-.12, -.18-y-x*x*.42) : p.z-.62;
-      if((pattern==1||pattern==4) && part==1) white=max(white,min(.104+.123*pow(max(0.,.35-y),2.)-x,.768-y));
-      c=mix(c,milk,smoothstep(-.03,.024,white+.39*wave));
-      if(part==1 && p.z>.42){
-        float pink=1.-smoothstep(.02,.157,length(vec2(x-.635,(y+.16)*1.75)));
-        c=mix(c,vec3(1.,.54,.56),pink*.65);
+    float occlusion=1.;
+    if(part==1){
+      float cheek=spot(vec2((x-.386)*3.76,(y+.241)*5.7))*smoothstep(.1,.35,z);
+      float muzzle=smoothstep(.22,.71,z)*smoothstep(.09,.49,-y);
+      float bridge=spot(vec2(7.*p.x,(y+.162)*7.))*smoothstep(.42,.64,z);
+      if(pattern==1||pattern==4){
+        float bib=max(-y-.282-.524*x,.115-x-.074*y);
+        c=mix(c,cream,smoothstep(-.04,.04,bib+wave)*smoothstep(.19,.42,z));
+      }
+      if(pattern==2)c=mix(c,accent,1.-smoothstep(.26,.39,length(p-vec3(-.417,.12,.366))+wave));
+      if(pattern==3)c=mix(c,accent,1.-smoothstep(.16,.33,length(vec3(x,y,z)-vec3(.397,.032,.475))+wave));
+      if(pattern==4){
+        float stripes=sin((x+.056*sin(8.*y))*41.)+wave;
+        c=mix(c,accent,smoothstep(.25,.76,stripes)*smoothstep(.13,.41,y+x*.084));
+      }
+      if(pattern==5)c=mix(c,accent,smoothstep(.18,.31,y+wave-.19*z));
+      c=mix(c,cream,(kind==0?.58:1.)*clamp(.27*cheek+.31*muzzle+.1*bridge,0.,.86));
+      float eyeX=kind==0?.399:kind==1?.322:.303;
+      float eyeY=y-(kind==0?.077:.008)-(x-eyeX)*(kind==0?.55:.18);
+      float socket=spot(vec2((x-eyeX)*7.,eyeY*8.))*smoothstep(.15,.295,z);
+      occlusion-=.28*socket+.12*smoothstep(.437,.62,x);
+      occlusion-=.17*spot(vec2(p.x*19.,(y+.406)*11.))*smoothstep(.46,.79,z);
+      if(kind==0){
+        occlusion-=.09*spot(vec2((x-.517)*9.,(z-.105)*4.));
+        occlusion-=.092*spot(vec2((x-.408)*8.,(y-.099)*14.))*smoothstep(.2,.3,z);
+        float face=smoothstep(.57,.694,z);
+        float philtrum=spot(vec2(x*68.,(y+.365)*15.));
+        float wing=(y+.302-x*.475);
+        float nostril=spot(vec2((x-.057)*12.,wing*77.));
+        float nose=spot(vec2(x*10.,(y+.294)*19.));
+        c=mix(c,vec3(.385,.182,.123),face*clamp(nostril*.72+philtrum*.63+.29*nose,0.,1.));
+        occlusion-=.13*face*spot(vec2((x-.046)*14.,wing*24.));
+        c+=face*.079*spot(vec2((x-.171)*6.8,(y+.337)*7.));
       }
     }
-    if(part==3){
-      c=mix(c,accent,pattern==0 ? .12 : .74);
-      c=mix(c, vec3(1.,.655,.61), smoothstep(.806,.897,p.z+wave)*.92);
+    if(part==2){
+      if(pattern==2||pattern==5)c=mix(c,accent,smoothstep(.04,.2,-z-.074+wave+.31*y));
+      if(pattern==4)c=mix(c,accent,smoothstep(.26,.8,sin(21.*z+5.*y))*smoothstep(.44,1.19,y));
+      float chest=smoothstep(.45,1.04,z)*(1.-smoothstep(.63,1.48,y));
+      c=mix(c,cream,chest*(pattern==1||pattern==4?.91:.335));
+      c=mix(c,cream,.19*(1.-smoothstep(.11,.76,y)));
+      occlusion-=.29*smoothstep(.19,.9,z)*smoothstep(.61,1.123,y);
+      occlusion-=.21*(1.-smoothstep(.054,.42,y));
+      occlusion-=.16*spot(vec2((z-.53)*3.3,(y-.843)*2.65));
     }
-    if(part==4) c=mix(c,milk,smoothstep(.1,.24,p.z+wave));
+    if(part==3){
+      c=mix(c,accent,pattern==0?.48:.67);
+      if(pointed)c=mix(c,vec3(.93,.622,.527),.81*smoothstep(.851,.958,sin(a)+wave)*smoothstep(-.105,.18,y));
+      occlusion-=.13*smoothstep(.38,1.23,-y);
+    }
+    if(part==4){
+      c=mix(c,cream,(pattern==1||pattern==4?.91:.41)*(1.-smoothstep(.088,.421,y)));
+      if(kind==0)c=mix(c,cream,.28*smoothstep(.19,.39,y));
+      occlusion-=.086*smoothstep(.09,.38,y)+.15*(1.-smoothstep(.022,.089,y));
+      occlusion-=.16*spot(vec2((x-.077)*42.,(y-.113)*12.))*smoothstep(.17,.33,z);
+    }
     vec2 mask=texture2D(dirt,coord).rg;
-    c=mix(c, vec3(.425,.273,.197)+grain*.083, mask.r);
-    c=mix(c, vec3(.98,.995,1.), mask.g);
-    float L=dot(N,normalize(vec3(-.53,.81,.62)));
-    float rim=pow(max(0.,1.-abs(N.z)),2.);
-    vec3 lit=c*(.824+.232*L)+vec3(.10,.065,.044)*smoothstep(.17,.95,L);
-    lit+=vec3(.18,.122,.066)*rim + vec3(.096,.048,.019)*max(0.,-N.y);
-    if(part==2) lit*=1.-.24*smoothstep(-.1,.72,y+p.z*.48);
-    if(part==4) lit*=1.-.18*smoothstep(.05,.94,y);
-    if(part==4) lit*=.76+.24*smoothstep(-1.,-.24,y);
-    lit+=grain*.034+fluff*.042;
-    lit=mix(lit,lit*vec3(1.,.844,.825)+vec3(.074,.042,.095)*rim,warm);
+    c=mix(c,vec3(.365,.254,.178)+noise(strand*19.)*.052,mask.r);
+    c=mix(c,vec3(.98,.995,1.),mask.g);
+    vec3 lit=c*(.858+.197*L)+vec3(.068,.056,.037)*smoothstep(.33,1.,L);
+    lit+=vec3(.107,.067,.039)*max(0.,-N.y)+vec3(.068,.051,.035)*rim;
+    lit*=occlusion;
+    if(part==1&&kind==0)lit+=vec3(.045,.018,.009)*spot(vec2(p.x*3.,(y-.33)*3.));
+    lit+=nap+grain+fluff*.022;
+    lit=mix(lit,lit*vec3(1.,.875,.865)+vec3(.061,.039,.08)*rim,warm);
     gl_FragColor=vec4(lit,1.);
   }`
 
 const color = (hex) => new T.Color(hex).convertLinearToSRGB()
-export function furMaterial(coat, part, mask, fluff = 0) {
-  const [, base, accent, pattern] = coats[coat]
+export function furMaterial(pet, part, mask, fluff = 0) {
+  const caramel = pet.kind === 0 && pet.coat === 0
+  const [, base, accent, pattern] = coats[pet.coat]
   const uniforms = {
-    base: color(base),
-    accent: color(accent),
-    pattern,
+    base: color(caramel ? '#ca8044' : base),
+    accent: color(caramel ? '#964521' : accent),
+    pattern: caramel ? 0 : pattern,
+    kind: pet.kind,
+    pointed: pet.kind === 2 ? !pet.ears : !!pet.ears,
     dirt: mask.texture,
     fluff,
     warm: 0,
@@ -164,30 +224,64 @@ export function furMaterial(coat, part, mask, fluff = 0) {
   })
 }
 
-// Short tapered fibres follow the surface and catch the rim light.
-export function fibres(count) {
+// Grow a tapered tuft at a random barycentric point of each surface triangle.
+// The tip follows the coat instead of sticking straight out from the skin.
+export function fibres(geo, part) {
+  const { position, normal, uv } = geo.attributes,
+    idx = geo.index
   const vertices = [],
-    uv = [],
+    tex = [],
     ns = []
-  for (let i = 0; i < count; i++) {
-    const j = Math.floor(Math.random() * normals.length),
-      n = normals[j]
-    const t = new T.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5)
-      .cross(n)
-      .normalize()
-    const length = 0.012 + Math.random() * 0.034
-    for (const side of [-1, 1, 0]) {
-      const v = n.clone().multiplyScalar(side ? 0.996 : 1 + length)
-      v.addScaledVector(t, side ? side * 0.008 : length * 0.44)
-      if (!side) v.y -= 0.012
-      vertices.push(...v.toArray())
-      ns.push(...n.toArray())
-      uv.push(((j % W) + 0.5) / W, (Math.floor(j / W) + 0.5) / H)
+  const a = new T.Vector3(),
+    b = a.clone(),
+    c = a.clone(),
+    n = a.clone(),
+    p = a.clone(),
+    tangent = a.clone(),
+    side = a.clone()
+  const direction = part === 'body' ? new T.Vector3(0, -0.55, -1) : new T.Vector3(0, -1, -0.38)
+  let seed = 2137
+  function random() {
+    seed = Math.imul(seed, 16807) >>> 0
+    return seed / 4294967296
+  }
+  for (let i = 0; i < idx.count; i += 3) {
+    const j = idx.getX(i),
+      k = idx.getX(i + 1),
+      l = idx.getX(i + 2)
+    a.fromBufferAttribute(position, j)
+    b.fromBufferAttribute(position, k).sub(a)
+    c.fromBufferAttribute(position, l).sub(a)
+    const area = side.crossVectors(b, c).length() * 0.5
+    const count = Math.floor(area * 2750 + random())
+    for (let q = 0; q < count; q++) {
+      const r = Math.sqrt(random()),
+        s = r * random(),
+        t = r - s
+      p.copy(a).addScaledVector(b, s).addScaledVector(c, t)
+      n.fromBufferAttribute(normal, j).multiplyScalar(1 - r)
+      n.addScaledVector(side.fromBufferAttribute(normal, k), s)
+      n.addScaledVector(side.fromBufferAttribute(normal, l), t).normalize()
+      tangent.copy(direction).addScaledVector(n, -direction.dot(n)).normalize()
+      side.crossVectors(n, tangent)
+      const u = uv.getX(j) * (1 - r) + uv.getX(k) * s + uv.getX(l) * t
+      const v = uv.getY(j) * (1 - r) + uv.getY(k) * s + uv.getY(l) * t
+      const length =
+        (0.012 + 0.022 * random()) * (part === 'foot' ? 0.46 : part === 'head' && p.z > 0.27 ? 0.55 : 1)
+      const sway = length * (random() - 0.5)
+      for (const sign of [-1, 1, 0]) {
+        const point = new T.Vector3().copy(p).addScaledVector(n, sign ? -0.001 : length * 0.54)
+        point.addScaledVector(side, sign ? sign * 0.004 : sway)
+        if (!sign) point.addScaledVector(tangent, length)
+        vertices.push(point.x, point.y, point.z)
+        ns.push(n.x, n.y, n.z)
+        tex.push(u, v)
+      }
     }
   }
-  const geo = new T.BufferGeometry()
-  geo.setAttribute('position', new T.Float32BufferAttribute(vertices, 3))
-  geo.setAttribute('normal', new T.Float32BufferAttribute(ns, 3))
-  geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
-  return geo
+  const hairs = new T.BufferGeometry()
+  hairs.setAttribute('position', new T.Float32BufferAttribute(vertices, 3))
+  hairs.setAttribute('normal', new T.Float32BufferAttribute(ns, 3))
+  hairs.setAttribute('uv', new T.Float32BufferAttribute(tex, 2))
+  return hairs
 }

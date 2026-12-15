@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { dirt, fibres, furMaterial } from './fur'
+import { heads, bodies, earShape, pawShape, surface } from './shapes'
 
 const TAU = Math.PI * 2
 export const rugs = ['#eaa17f', '#96beaf', '#e3b1c1', '#bba8da', '#8fbede', '#efbe70']
@@ -82,180 +83,275 @@ function shadow(parent, x = 0, z = 0, w = 3.1, d = 3.8) {
     fragmentShader: `varying vec2 v;void main(){float r=length(v-.5)*2.;
     gl_FragColor=vec4(.31,.14,.066,.46*(1.-smoothstep(.2,.94,r)));}`,
   })
-  const m = mesh(parent, geo, mat, x, 0.068, z)
+  const m = mesh(parent, geo, mat, x, 0.018, z)
   m.rotation.x = -Math.PI / 2
   return m
 }
 
+function eye(head, face, s, kind, small) {
+  const rabbit = kind === 0,
+    dog = kind === 1
+  const x = s * [0.39, 0.323, 0.307][kind],
+    y = rabbit ? 0.079 : 0.008
+  const cast = new T.Raycaster(new T.Vector3(x, y, 2), new T.Vector3(0, 0, -1))
+  const contact = cast.intersectObject(face, false)[0]
+  const socket = group(head, x, y, contact.point.z)
+  socket.rotation.order = 'YXZ'
+  socket.rotation.y = s * (rabbit ? 1.21 : 0.493)
+  socket.rotation.z = s * (rabbit ? 0.05 : 0.12)
+  const open = group(socket, 0, 0, rabbit ? -0.019 : 0)
+  const w = rabbit ? 0.08 : 0.124,
+    h = rabbit ? 0.071 : dog ? 0.125 : 0.133
+  oval(open, '#321f1b', 0, 0, -0.013, w * 1.1, h * 1.08, 0.048)
+  oval(open, rabbit ? '#1c1010' : dog ? '#774328' : '#9a934c', 0, 0, 0.001, w, h, 0.051, 0.035)
+  if (!rabbit) oval(open, '#170f11', 0, 0.016, 0.018, dog ? 0.1 : 0.082, 0.108, 0.046, 0.048)
+  if (!small) {
+    oval(
+      open,
+      rabbit ? '#96867a' : '#fff4de',
+      -0.032,
+      0.033,
+      0.062,
+      rabbit ? 0.01 : 0.022,
+      rabbit ? 0.007 : 0.02,
+      0.004,
+      -1,
+    )
+    if (!rabbit) oval(open, '#e5bf96', 0.038, -0.05, 0.053, 0.009, 0.009, 0.005, -1)
+  }
+  const closed = line(
+    socket,
+    '#492d22',
+    [
+      [-w, 0.002, -0.004],
+      [0, -0.021, 0.025],
+      [w, 0.005, 0],
+    ],
+    rabbit ? 0.005 : 0.009,
+  )
+  return (blink) => {
+    open.scale.y = Math.max(0.015, 1 - blink)
+    open.visible = blink < 0.89
+    closed.visible = !open.visible
+  }
+}
+
+function muzzle(head, face, kind) {
+  const rabbit = kind === 0,
+    dog = kind === 1
+  const y = [-0.274, -0.247, -0.22][kind]
+  const ray = new T.Raycaster(new T.Vector3(0, y, 2), new T.Vector3(0, 0, -1))
+  const z = ray.intersectObject(face, false)[0].point.z
+  const nose = group(head, 0, y, z)
+  if (!rabbit) {
+    const snout = oval(
+      nose,
+      dog ? '#302221' : '#ae6460',
+      0,
+      0,
+      0.02,
+      dog ? 0.135 : 0.073,
+      dog ? 0.091 : 0.048,
+      dog ? 0.089 : 0.046,
+      0.057,
+    )
+    const v = snout.geometry.attributes.position
+    for (let i = 0; i < v.count; i++) v.setX(i, v.getX(i) * (1 + 0.4 * v.getY(i)))
+    if (dog) for (const s of [-1, 1]) oval(nose, '#170e0e', s * 0.076, 0.012, 0.09, 0.028, 0.017, 0.016)
+  }
+  for (const s of [-1, 1]) {
+    if (!rabbit)
+      line(
+        nose,
+        '#643831',
+        [
+          [0, -0.11, 0.041],
+          [s * 0.088, -0.134, 0.043],
+          [s * 0.165, -0.112, 0.021],
+        ],
+        0.009,
+      )
+    if (kind === 2)
+      for (let j = 0; j < 3; j++)
+        line(
+          head,
+          '#e7d5be',
+          [
+            [s * 0.21, -0.265 - j * 0.043, 0.716],
+            [s * 0.51, -0.246 - j * 0.063, 0.69],
+            [s * 0.863, -0.235 - j * 0.104, 0.561],
+          ],
+          0.0033,
+        )
+  }
+  if (!rabbit)
+    line(
+      nose,
+      '#583333',
+      [
+        [0, -0.015, 0.026],
+        [0, -0.061, 0.042],
+        [0, -0.127, 0.035],
+      ],
+      0.008,
+    )
+  const tongue = dog ? oval(nose, '#ed8988', 0, -0.184, 0.024, 0.094, 0.123, 0.039) : null
+  return (t, happy) => {
+    nose.position.y = y + 0.006 * Math.sin(t * 13) * (0.5 + 0.5 * Math.sin(t * 3))
+    if (tongue) tongue.visible = happy
+  }
+}
+
+// Reuse the sculpt in the editor and between care sessions. Fur and skin
+// share the UV map, so both react to the same wipe even on curved ears.
+const templates = new Map()
+function geometry(id, build) {
+  if (!templates.has(id)) {
+    const geo = build()
+    geo.userData.template = true
+    templates.set(id, geo)
+  }
+  return templates.get(id)
+}
+
+export function outfit(root, pet) {
+  shadow(root, 0, -0.045, 2.822, 3.98)
+  if (pet.bow) {
+    const mount = group(root, -0.06, [1.539, 1.744, 1.454][pet.kind], 0.56)
+    bowOn(mount, pet)
+  }
+}
+function bowOn(head, pet) {
+  if (pet.bow) {
+    const bow = group(head, 0.392, 0.412, 0.342)
+    bow.rotation.z = -0.42
+    for (const s of [-1, 1])
+      oval(bow, bows[pet.bow], s * 0.108, 0, 0, 0.103, 0.119, 0.074).rotation.z = s * 0.4
+    oval(bow, '#ffe7ac', 0, 0, 0.055, 0.073, 0.073, 0.066)
+  }
+}
+
 export function createPet(parent, pet, dirty = false, small = false) {
+  const kind = pet.kind,
+    rabbit = kind === 0,
+    dog = kind === 1,
+    cat = kind === 2,
+    tall = !!pet.ears
   const root = group(parent),
-    pose = group(root),
-    head = group(pose, 0, 1.47, 0.36)
-  const dog = pet.kind === 1,
-    cat = pet.kind === 2,
-    tall = pet.ears === 1
+    pose = group(root)
   const parts = [],
     ears = [],
     eyes = [],
     feet = []
-  shadow(root)
-  function fur(g, part, x, y, z, w, h, d, point = false) {
-    const mask = dirt(part, dirty),
-      geo = new T.SphereGeometry(1, small ? 24 : 48, small ? 16 : 32)
-    if (point) {
-      const pos = geo.attributes.position
-      for (let j = 0; j < pos.count; j++) pos.setX(j, pos.getX(j) * (1 - 0.62 * pos.getY(j)))
+  function fur(g, part, profile, x = 0, y = 0, z = 0, style = '') {
+    const mask = dirt(part, dirty)
+    const key = [kind, part, style, small].join('.')
+    const skin = geometry(key, () => surface(profile, part, kind, small, tall))
+    const m = mesh(g, skin, furMaterial(pet, part, mask), x, y, z)
+    if (!small) {
+      const hair = geometry(key + '.hair', () => fibres(skin, part))
+      mesh(m, hair, furMaterial(pet, part, mask, 1), 0, 0, 0)
     }
-    const ball = mesh(g, geo, furMaterial(pet.coat, part, mask), x, y, z)
-    ball.scale.set(w, h, d)
-    if (!small && !point) {
-      const count = part === 'head' ? 12500 : part === 'body' ? 7000 : 1800
-      mesh(ball, fibres(count), furMaterial(pet.coat, part, mask, 1), 0, 0, 0)
-    }
-    ball.userData = { mask, part }
-    parts.push(ball)
-    return ball
+    m.userData = { mask, part }
+    parts.push(m)
+    return m
   }
-  fur(pose, 'body', 0, 0.79, -0.29, 0.82, 0.77, 0.94)
-  const tail = group(pose, 0, 0.71, -1.03)
-  if (cat || dog) {
-    const len = cat ? 7 : 4
-    for (let i = 0; i < len; i++) {
-      const a = (i / len) * 1.72
-      fur(
-        tail,
-        'tail',
-        0.1 + 0.82 * Math.sin(a),
-        0.84 * (1 - Math.cos(a)),
-        -0.12 - i * 0.032,
-        0.17,
-        0.184,
-        0.17,
-      )
-    }
-  } else fur(tail, 'tail', 0, 0, -0.17, 0.31, 0.32, 0.32)
-  fur(head, 'head', 0, 0, 0, 0.956, 0.817, 0.811)
+  shadow(root, 0, -0.13, rabbit ? 3 : 2.55, 3.98)
+  const body = fur(pose, 'body', bodies[kind])
+  const baseHeight = [1.552, 1.789, 1.709][kind]
+  const head = group(pose, 0, baseHeight, [0.782, 0.676, 0.611][kind])
+  const face = fur(head, 'head', heads[kind])
+  const sniff = muzzle(head, face, kind)
   for (const s of [-1, 1]) {
-    shadow(root, s * 0.36, 0.51, 0.85, 1.1)
-    shadow(root, s * 0.61, -0.364, 0.97, 1.32)
-    fur(pose, 'foot', s * 0.59, 0.256, -0.364, 0.33, 0.31, 0.457)
-    const foot = fur(pose, 'foot', s * 0.358, 0.227, 0.478, 0.253, 0.227, 0.397)
-    feet.push(foot)
-    for (const offset of [-0.26, 0.26]) {
-      line(
-        foot,
-        '#d7b398',
-        [
-          [offset, -0.13, 0.955],
-          [offset, 0.015, 0.969],
-          [offset, 0.13, 0.952],
-        ],
-        0.021,
-      )
-    }
-    const ear = group(
+    eyes.push(eye(head, face, s, kind, small))
+    const attach = group(
       head,
-      s * (cat ? 0.575 : tall ? 0.427 : 0.737),
-      cat ? 0.48 : tall ? 0.61 : 0.393,
-      -0.052,
+      s * (rabbit ? 0.419 : dog && !tall ? 0.501 : 0.402),
+      rabbit && !tall ? 0.367 : dog && !tall ? 0.352 : 0.391,
+      0,
     )
-    ears.push(ear)
-    if (cat || (dog && tall)) {
-      fur(ear, 'ear', 0, 0.14, 0, 0.31, cat && tall ? 0.325 : 0.49, 0.2, true).rotation.x =
-        cat && tall ? 0.86 : 0.095
-    } else if (tall) {
-      fur(ear, 'ear', 0, 0.487, 0, 0.245, 0.663, 0.16)
-    } else {
-      fur(ear, 'ear', s * 0.2, dog ? -0.315 : -0.42, 0.09, dog ? 0.312 : 0.267, dog ? 0.618 : 0.815, 0.271)
+    const ear = fur(attach, 'ear', earShape(kind, tall), 0, 0, 0, pet.ears)
+    ear.scale.x = s
+    ears.push(attach)
+    for (const back of [false, true]) {
+      const x = s * (back ? (rabbit ? 0.617 : 0.539) : rabbit ? 0.315 : dog ? 0.311 : 0.24)
+      const z = back ? (rabbit ? -0.569 : -0.422) : rabbit ? 0.759 : 0.711
+      if (!small) shadow(root, x, z + 0.1, 0.82, 1.12)
+      const paw = fur(pose, 'foot', pawShape(kind, back), x, 0, z, back ? 'back' : 'front')
+      if (back) paw.scale.set(0.98, 0.88, 1.131)
+      if (cat) paw.scale.x *= 0.851
+      paw.rotation.y = s * (back ? 0.065 : 0.093)
+      feet.push({ paw, back, s, z })
     }
-    const eye = group(head, s * 0.421, 0.034, 0.725)
-    eye.rotation.y = s * 0.34
-    const open = group(eye)
-    oval(open, '#402735', 0, 0, 0, 0.133, 0.16, 0.077, 0.18)
-    oval(open, '#a56740', 0, -0.032, 0.021, 0.119, 0.122, 0.064)
-    oval(open, '#281d27', 0, 0.016, 0.034, 0.111, 0.123, 0.064)
-    oval(open, '#fffef1', -0.04, 0.075, 0.096, 0.043, 0.046, 0.017, -1)
-    oval(open, '#fff8dd', 0.047, -0.043, 0.093, 0.017, 0.017, 0.01, -1)
-    const closed = line(
-      eye,
-      '#492d34',
-      [
-        [-0.116, -0.02, 0.04],
-        [0, 0.027, 0.059],
-        [0.116, -0.02, 0.04],
-      ],
-      0.019,
-    )
-    eyes.push({ open, closed })
-    oval(head, '#fff1dd', s * 0.116, -0.146, 0.746, 0.188, 0.14, 0.123)
-    line(
-      head,
-      '#653934',
-      [
-        [0, -0.144, 0.88],
-        [s * 0.063, -0.193, 0.878],
-        [s * 0.127, -0.172, 0.871],
-      ],
-      0.0125,
-    )
-    if (cat)
-      for (let j = 0; j < 2; j++) {
-        line(
-          head,
-          '#805343',
-          [
-            [s * 0.55, -0.155 - j * 0.06, 0.652],
-            [s * 0.79, -0.144 - j * 0.081, 0.577],
-            [s * 0.99, -0.102 - j * 0.15, 0.42],
-          ],
-          0.007,
-        )
-      }
-    if (dog) oval(head, '#ffe0ba', s * 0.44, 0.296, 0.621, 0.113, 0.052, 0.062).rotation.z = s * 0.16
   }
-  oval(
-    head,
-    dog ? '#412936' : '#ba6362',
-    0,
-    -0.094,
-    0.865,
-    dog ? 0.128 : 0.084,
-    dog ? 0.086 : 0.056,
-    0.057,
-    0.25,
-  )
-  oval(head, '#ffded9', -0.02, -0.071, 0.914, 0.025, 0.01, 0.008)
-  const tongue = oval(head, '#ff8294', 0, -0.223, 0.856, 0.078, 0.099, 0.037)
-  if (pet.bow) {
-    const bow = group(head, 0.54, 0.548, 0.469)
-    bow.rotation.z = -0.42
-    for (const s of [-1, 1])
-      oval(bow, bows[pet.bow], s * 0.127, 0, 0, 0.126, 0.131, 0.079).rotation.z = s * 0.4
-    oval(bow, '#ffe7ac', 0, 0, 0.055, 0.086, 0.086, 0.076)
+  const tail = group(pose, 0, rabbit ? 0.543 : 0.574, rabbit ? -1.31 : -0.916)
+  if (rabbit) {
+    const puff = fur(tail, 'tail', [
+      [0.196, 0, 0, 0],
+      [0.13, 0.14, -0.132, 0.131],
+      [-0.021, 0.177, -0.191, 0.16],
+      [-0.152, 0.125, -0.126, 0.103],
+      [-0.189, 0, 0, 0],
+    ])
+    puff.rotation.x = -0.45
+  } else {
+    const path = new T.CatmullRomCurve3(
+      (dog
+        ? [
+            [0, 0, 0],
+            [0.168, 0.14, -0.41],
+            [0.26, 0.432, -0.569],
+            [0.203, 0.659, -0.48],
+          ]
+        : [
+            [0, 0, 0],
+            [0.46, -0.193, -0.299],
+            [0.782, -0.268, 0.065],
+            [0.866, -0.159, 0.563],
+            [0.948, 0.124, 0.846],
+            [1.101, 0.227, 0.931],
+          ]
+      ).map((v) => new T.Vector3(...v)),
+    )
+    const radius = cat ? 0.102 : 0.149
+    const tube = new T.TubeGeometry(path, 34, radius, 12, false)
+    const end = path.getPoint(1)
+    const material = furMaterial(pet, 'tail', dirt('tail', false))
+    mesh(tail, tube, material, 0, 0, 0)
+    mesh(tail, new T.SphereGeometry(radius, 12, 10), material, end.x, end.y, end.z)
   }
-  function animate(t, love = 0, secret = 0, step = 0, jump = 0) {
-    const sleep = love > 0.38 || Math.sin(t * 2.35) > 0.992
-    pose.position.y = jump * 0.34 + Math.abs(step) * 0.083
-    pose.scale.y = 1 + 0.014 * Math.sin(3 * t)
-    head.rotation.z = 0.051 * Math.sin(t * 1.6) + love * 0.136
-    head.rotation.x = -0.158 + 0.04 * Math.sin(t * 2.72) - love * 0.14
-    head.rotation.y = 0.076 * Math.sin(t * 1.29)
-    head.position.y = 1.47 + 0.028 * Math.sin(t * 2.5)
-    pose.rotation.z = cat ? secret * 0.22 : dog ? -0.1 * secret : secret * 0.36
-    tongue.visible = dog && (love > 0.1 || jump > 0.1 || Math.sin(2 * t) > 0.42)
-    tail.rotation.z = (dog ? 0.66 : 0.14) * Math.sin(t * (dog ? 12 : 3)) + (cat ? -0.21 : 0.29)
+  bowOn(head, pet)
+  let affection = 0
+  function animate(t, love = 0, secret = 0, step = 0, jump = 0, dt = 0.033) {
+    affection += (love - affection) * (1 - Math.exp(-dt * 12))
+    const blink = Math.max(affection, Math.pow(Math.max(0, Math.sin(t * 1.59)), 311))
+    const breathing = Math.sin(t * 2.7)
+    pose.position.y = jump * 0.282 + Math.abs(step) * (rabbit ? 0.127 : 0.041)
+    body.scale.y = 1 + 0.009 * breathing
+    head.rotation.z = 0.022 * Math.sin(t * 1.76) + affection * 0.054
+    head.rotation.x = (rabbit ? 0.019 : -0.045) + 0.021 * Math.sin(t * 2.72) + affection * 0.133
+    head.rotation.y = 0.059 * Math.sin(t * 1.24) + 0.118 * secret
+    head.position.y = baseHeight + 0.015 * breathing - 0.061 * affection + 0.025 * Math.abs(step)
+    sniff(t, affection > 0.3 || jump > 0.1 || Math.sin(1.7 * t) > 0.485)
+    tail.rotation.z = dog ? 0.591 * Math.sin(t * 10) : cat ? 0.141 * Math.sin(2 * t) : 0.032 * breathing
+    tail.rotation.y = dog ? 0.686 * Math.sin(t * 10) : cat ? 0.228 * Math.sin(t * 1.84) : 0
     for (const [i, s] of [-1, 1].entries()) {
-      const { open, closed } = eyes[i]
-      open.visible = !sleep
-      closed.visible = sleep
+      eyes[i](blink)
+      const swing = rabbit && !tall ? 0.082 : 0.034
       ears[i].rotation.z =
-        s * ((tall || cat ? -0.29 : 0.204) + 0.052 * Math.sin(3 * t + i) + love * 0.29 + jump * 0.35)
-      ears[i].rotation.x = 0.075 * Math.sin(t * 4 + i) + secret * 0.21
-      feet[i].position.y =
-        0.227 +
-        Math.max(0, step * s) * 0.14 +
-        (dog && i === 1 ? 0.49 : cat ? 0.09 * (1 + s * Math.sin(13 * t)) : 0) * secret
-      feet[i].position.z = 0.478 + 0.1 * s * step + 0.23 * secret
+        s *
+        (swing * Math.sin(t * 2.5 + i * 2.75) +
+          affection * (tall ? -0.21 : 0.239) +
+          jump * 0.286 +
+          step * 0.126)
+      ears[i].rotation.x = 0.045 * Math.sin(t * 3.1 + i) + 0.14 * secret
+    }
+    for (const { paw, back, s, z } of feet) {
+      const stride = step * (rabbit ? 1 : s) * (back ? -1 : 1)
+      paw.position.y =
+        Math.max(0, stride) * 0.115 +
+        (back ? 0 : dog && s === 1 ? 0.229 * secret : cat ? 0.059 * (1 + s * Math.sin(11 * t)) * secret : 0)
+      paw.position.z = z + stride * 0.136 + (back ? 0 : 0.092 * secret)
     }
   }
   animate(0)
@@ -264,9 +360,9 @@ export function createPet(parent, pet, dirty = false, small = false) {
 
 export function dispose(root) {
   root.traverse((m) => {
-    m.geometry?.dispose()
+    if (!m.geometry?.userData.template) m.geometry?.dispose()
+    m.material?.uniforms?.dirt?.value.dispose()
     m.material?.dispose()
-    m.userData.mask?.texture.dispose()
   })
   root.removeFromParent()
 }
