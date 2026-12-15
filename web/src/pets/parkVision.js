@@ -66,7 +66,7 @@ export function parkVision(renderer, input, inversePark, report, park) {
     if (data.ready) return report('looking')
     buffer = new Uint8Array(data.buffer)
     if (!data.points || performance.now() - captured > 350) return
-    mask.capture(data.points, target.width, target.height, captured)
+    mask.capture(data.points, target.width, target.height, captured, buffer)
     const finger = fingerRay(data.points, target.width / target.height, unproject, toPark)
     if (!finger) return
     report(input.fingers(finger))
@@ -83,14 +83,15 @@ export function parkVision(renderer, input, inversePark, report, park) {
   function update(view, time, occlude) {
     if (disposed) return
     const now = performance.now()
-    mask.show(occlude, now)
-    if (!view || !ready || time - last < 27) return
+
     const previous = renderer.getRenderTarget()
     const xr = renderer.xr
     const enabled = xr.enabled
     try {
-      const cam = view.camera
+      const cam = view?.camera
       const texture = cam && xr.getCameraTexture(cam)
+      const region = mask.show(occlude, now, texture)
+      if (!view || !ready || time - last < 27) return region
       if (!texture) return failed()
       const ratio = 384 / Math.max(cam.width, cam.height)
       const width = Math.round(cam.width * ratio),
@@ -109,6 +110,7 @@ export function parkVision(renderer, input, inversePark, report, park) {
       captured = now
       watchdog = setTimeout(failed, 4000)
       worker.postMessage({ buffer: buffer.buffer, width, height, time }, [buffer.buffer])
+      return region
     } catch {
       failed()
     } finally {

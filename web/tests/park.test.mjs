@@ -15,7 +15,7 @@ import { garden } from '../src/pets/garden.js'
 import { height, unit, width, depth, edgeX, edgeZ, placementMarker } from '../src/pets/parkModel.js'
 import { fingerRay, parkInput, obstaclesFromDepth } from '../src/pets/parkInput.js'
 import { parkXR, tablePose } from '../src/pets/parkXR.js'
-import { predictHand } from '../src/pets/parkHandMask.js'
+import { handColour, predictHand } from '../src/pets/parkHandMask.js'
 import { depthMask } from '../src/pets/parkDepth.js'
 import { parkCamera } from '../src/pets/parkCamera.js'
 
@@ -532,4 +532,35 @@ test('hand silhouette leads smooth motion without extrapolating jitter, jumps or
   assert.ok(moved[8].x > 0.52 && moved[8].x < 0.54)
   assert.equal(moved[8].y, 0.5)
   assert.equal(current[8].x, 0.5)
+})
+
+test('hand colour follows the current hand, rejecting a joint over the table and out-of-frame points', () => {
+  const rgba = new Uint8Array(4 * 5 * 3)
+  const points = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.95 }))
+  const joints = [1, 5, 9, 13, 17]
+  for (const [x, joint] of joints.entries()) {
+    points[joint] = { x: (x + 0.5) / 5, y: 0.05 }
+    rgba.set([80, 60, 53, 255], x * 4)
+    rgba.set([103, 97, 88, 255], (x + 5) * 4)
+  }
+  rgba.set([235, 230, 215, 255])
+  points[5].x = -0.02
+  assert.deepEqual(handColour(points, rgba, 5, 3, 0), [80, 60, 53].map((c) => c / 255))
+  assert.deepEqual(handColour(points, rgba, 5, 3, 0.52), [103, 97, 88].map((c) => c / 255))
+  points[9].x = points[13].x = 1.1
+  assert.equal(handColour(points, rgba, 5, 3, 0), null)
+})
+
+test('camera hand region wins over coarse depth and clears even on a missed depth frame', () => {
+  const { mask, depth, view } = depthFixture()
+  const region = {}
+  const uniforms = mask.mesh.material.uniforms
+  mask.update(view, depth, 'luminance-alpha', 0, region)
+  assert.equal(uniforms.handRegion.value, region)
+  assert.ok(uniforms.hasHand.value)
+  mask.update(view, null, 'luminance-alpha', 33)
+  assert.ok(mask.mesh.visible)
+  assert.equal(uniforms.handRegion.value, null)
+  assert.equal(uniforms.hasHand.value, false)
+  mask.dispose()
 })

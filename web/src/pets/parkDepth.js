@@ -91,6 +91,8 @@ function depthFilter(width, height) {
 export function depthMask(park, eye) {
   const uniforms = {
     image: { value: null },
+    handRegion: { value: null },
+    hasHand: { value: false },
     depthUV: { value: new Matrix4() },
     projection: { value: new Matrix4() },
   }
@@ -104,15 +106,20 @@ export function depthMask(park, eye) {
     vertexShader: `
       uniform mat4 depthUV;
       varying vec2 sampleUV;
+      varying vec2 viewportUV;
       void main() {
         gl_Position = vec4(position.xy, 0., 1.);
+        viewportUV = uv;
         vec2 screen = vec2(uv.x, 1. - uv.y);
         sampleUV = (depthUV * vec4(screen, 0., 1.)).xy;
       }`,
     fragmentShader: `
       uniform sampler2D image;
+      uniform sampler2D handRegion;
+      uniform bool hasHand;
       uniform mat4 projection;
       varying vec2 sampleUV;
+      varying vec2 viewportUV;
       void main() {
         if (any(lessThan(sampleUV, vec2(0.))) || any(greaterThan(sampleUV, vec2(1.)))) discard;
         // Interpolate depth and coverage separately. Missing samples have
@@ -123,6 +130,9 @@ export function depthMask(park, eye) {
                  + texture2D(image, sampleUV + vec2(stepUV.x, -stepUV.y)).rg
                  + texture2D(image, sampleUV + vec2(-stepUV.x, stepUV.y)).rg;
         float coverage = smoothstep(0.20, 0.80, 0.25 * sum.y);
+        // Near a hand the finer camera mask owns the silhouette. Otherwise
+        // the depth pass would already have erased grass outside the fingers.
+        if (hasHand) coverage *= 1. - texture2D(handRegion, viewportUV).a;
         if (coverage <= 0.) discard;
         float d = sum.x / sum.y;
         vec4 clip = projection * vec4(0., 0., -d, 1.);
@@ -146,7 +156,9 @@ export function depthMask(park, eye) {
       y = Math.floor(uv.y * height)
     return x >= 0 && x < width && y >= 0 && y < height ? filter.result[y * width + x] : 0
   }
-  function update(view, depth, format, time) {
+  function update(view, depth, format, time, handRegion = null) {
+    uniforms.handRegion.value = handRegion
+    uniforms.hasHand.value = !!handRegion
     const matrix = uniforms.depthUV.value
     if (!depth || depth.isValid === false) {
       mesh.visible = time - lastTime < 65

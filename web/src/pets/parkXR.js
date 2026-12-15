@@ -205,18 +205,19 @@ export function parkXR(renderer, overlay, park, marker, input, play, status, tap
       input.hand()
       handSource = closest?.controller
     }
+    let handRegion
     if (closest) {
       vision?.dispose()
       vision = null
       if (hands) report('native')
       input.hand(closest.thumb, closest.index)
-    } else if (vision && pose.views[0]) vision.update(pose.views[0], time, occlude)
+    } else if (vision && pose.views[0]) handRegion = vision.update(pose.views[0], time, occlude)
     if (!hasDepth()) return
     // Refresh occlusion every frame. Steering can use a slower, coarser sample.
     for (const [eye, view] of pose.views.entries()) {
       const depth = frame.getDepthInformation?.(view)
       const mask = (masks[eye] ??= depthMask(park, eye))
-      mask.update(view, depth, session.depthDataFormat, time)
+      mask.update(view, depth, session.depthDataFormat, time, eye === 0 ? handRegion : null)
       if (!eye && !mask.mesh.visible) play.obstacles = []
       else if (!eye && time - lastSample >= 110) {
         lastSample = time
