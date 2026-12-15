@@ -50,6 +50,7 @@
 .park-overlay button {
   pointer-events: auto;
 }
+.park-occlusion,
 .park-title,
 .park-tools,
 .park-note {
@@ -61,6 +62,14 @@
   gap: 8px;
   text-align: center;
   padding: 10px 18px;
+}
+.park-occlusion {
+  min-height: 44px;
+  padding: 6px 12px;
+  font-size: 14px;
+}
+.park-occlusion[aria-pressed='true'] svg {
+  color: #438242;
 }
 .park-title {
   margin: auto;

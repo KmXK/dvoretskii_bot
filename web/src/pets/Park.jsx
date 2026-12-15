@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Camera, Hand, LocateFixed, ScanLine, Trees, X } from 'lucide-react'
+import { ArrowLeft, Camera, Hand, Layers, LocateFixed, ScanLine, Trees, X } from 'lucide-react'
 import Art from './icons'
 import { createPark } from './park'
 import { parkCamera } from './parkCamera'
@@ -27,8 +27,10 @@ export default function Park({ pets, ball, close, openBrowser }) {
     park = useRef()
   const [mode, setMode] = useState('preview')
   const [tool, setTool] = useState('ball')
+  const [occlude, setOcclude] = useState(true)
   const scanning = mode === 'scan' || mode === 'ready'
-  const active = scanning || mode === 'placed'
+  const placed = mode === 'placed' || mode === 'placedDepth'
+  const active = scanning || placed
   const waiting = mode === 'starting' || mode === 'openingCamera'
   const usingCamera = mode === 'camera' || mode === 'openingCamera'
   const canStart = !active && !waiting && !usingCamera && mode !== 'failed'
@@ -64,6 +66,10 @@ export default function Park({ pets, ball, close, openBrowser }) {
     }
   }, [pets, ball])
 
+  useEffect(() => {
+    park.current?.ar.setOcclusion(occlude)
+  }, [occlude, pets, ball])
+
   const external = !supported && openBrowser
   const notice =
     notices[mode] ||
@@ -98,7 +104,18 @@ export default function Park({ pets, ball, close, openBrowser }) {
               Парк на столе
             </div>
           )}
-          {mode === 'placed' && (
+          {mode === 'placedDepth' && (
+            <button
+              className="park-occlusion"
+              aria-label="Перекрытие предметами"
+              aria-pressed={occlude}
+              onClick={() => setOcclude(!occlude)}
+            >
+              <Layers size={18} />
+              {occlude ? 'Предметы сверху' : 'Парк сверху'}
+            </button>
+          )}
+          {placed && (
             <button
               className="paw-round"
               aria-label="Переставить парк"

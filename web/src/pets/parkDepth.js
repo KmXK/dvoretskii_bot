@@ -1,15 +1,93 @@
-import { DataTexture, FloatType, Matrix4, Mesh, PlaneGeometry, RedFormat, ShaderMaterial } from 'three'
-import { unit } from './parkModel.js'
+import {
+  DataTexture,
+  FloatType,
+  Matrix4,
+  Mesh,
+  PlaneGeometry,
+  RedFormat,
+  ShaderMaterial,
+  Vector3,
+} from 'three'
 
-// Write the real scene into the depth buffer before drawing the lawn. A nearer
-// virtual object still wins the depth test, and covered pixels retain camera alpha.
+// Depth pixels can be rotated and cropped relative to the camera. Compute the
+// vertical component of a metre-long step along camera -Z at three pixel centres.
+// For a perspective view this varies linearly over the entire depth image.
+function heightSlopes(view, depthUV, width, height) {
+  const viewUV = depthUV.clone().invert()
+  const unproject = new Matrix4().fromArray(view.projectionMatrix).invert()
+  const m = view.transform.matrix
+  const p = new Vector3()
+  function slope(x, y) {
+    p.set(x / width, y / height, 0).applyMatrix4(viewUV)
+    p.set(p.x * 2 - 1, 1 - p.y * 2, 0).applyMatrix4(unproject)
+    return (m[1] * p.x + m[5] * p.y + m[9] * p.z) / -p.z
+  }
+  const start = slope(0.5, 0.5)
+  return {
+    start,
+    dx: (slope(width + 0.5, 0.5) - start) / width,
+    dy: (slope(0.5, height + 0.5) - start) / height,
+  }
+}
+
+function depthFilter(width, height) {
+  const size = width * height
+  const candidates = new Float32Array(size)
+  const previous = new Float32Array(size)
+  const result = new Float32Array(size)
+  const offsets = [-width - 1, -width, -width + 1, -1, 1, width - 1, width, width + 1]
+
+  function update(view, depthUV, samples, meters, lawnY) {
+    const { start, dx, dy } = heightSlopes(view, depthUV, width, height)
+    const cameraY = view.transform.matrix[13] - lawnY
+    // Keep a margin above the grass for errors in the table pose and depth.
+    // Once confirmed, tolerate smaller fluctuations around the cut-off.
+    for (let y = 0, i = 0; y < height; y++) {
+      let slope = start + y * dy
+      for (let x = 0; x < width; x++, i++, slope += dx) {
+        const d = samples[i] * meters
+        const margin = (result[i] ? 0.03 : 0.045) + 0.012 * d
+        candidates[i] = d > 0 && cameraY + slope * d > margin ? d : 0
+      }
+    }
+    for (let i = 0; i < size; i++) {
+      const d = candidates[i]
+      let next = 0
+      if (d && i >= width && i < size - width && i % width !== 0 && i % width !== width - 1) {
+        let count = 1,
+          sum = d
+        for (const offset of offsets) {
+          const other = candidates[i + offset]
+          if (other && Math.abs(other - d) < 0.04) {
+            sum += other
+            count++
+          }
+        }
+        if (count >= 5) next = sum / count
+      }
+      // A one-frame spike never punches a hole. Keep confirmed surfaces for
+      // one missed sample, then release them without a long trail behind a hand.
+      const last = previous[i]
+      if (next && last && Math.abs(next - last) < 0.06) {
+        result[i] = Math.abs(result[i] - next) < 0.02 ? (result[i] + next) / 2 : next
+      } else if (!last || next) result[i] = 0
+      previous[i] = next
+    }
+  }
+  function reset() {
+    previous.fill(0)
+    result.fill(0)
+  }
+  return { result, update, reset }
+}
+
+// Write only confirmed real foreground into the depth buffer before the lawn.
+// A nearer virtual object still wins the depth test.
 export function depthMask(park, eye) {
   const uniforms = {
     image: { value: null },
-    meters: { value: 1 },
     depthUV: { value: new Matrix4() },
     projection: { value: new Matrix4() },
-    groundTolerance: { value: 0.01 / unit },
   }
   const material = new ShaderMaterial({
     uniforms,
@@ -17,31 +95,20 @@ export function depthMask(park, eye) {
     vertexShader: `
       uniform mat4 depthUV;
       varying vec2 sampleUV;
-      varying vec3 ray;
-      varying vec2 elevation;
       void main() {
         gl_Position = vec4(position.xy, 0., 1.);
         vec2 screen = vec2(uv.x, 1. - uv.y);
         sampleUV = (depthUV * vec4(screen, 0., 1.)).xy;
-        vec4 p = inverse(projectionMatrix) * gl_Position;
-        ray = p.xyz / -p.z;
-        mat4 toPark = inverse(modelViewMatrix);
-        elevation = vec2(toPark[3].y, (toPark * vec4(ray, 0.)).y);
       }`,
     fragmentShader: `
       uniform sampler2D image;
-      uniform float meters;
-      uniform float groundTolerance;
       uniform mat4 projection;
       varying vec2 sampleUV;
-      varying vec3 ray;
-      varying vec2 elevation;
       void main() {
         if (any(lessThan(sampleUV, vec2(0.))) || any(greaterThan(sampleUV, vec2(1.)))) discard;
-        float d = texture2D(image, sampleUV).r * meters;
-        // Reject unknown distances and noisy returns from the tabletop.
-        if (!(d > 0.) || elevation.x + d * elevation.y < groundTolerance) discard;
-        vec4 clip = projection * vec4(ray * d, 1.);
+        float d = texture2D(image, sampleUV).r;
+        if (!(d > 0.)) discard;
+        vec4 clip = projection * vec4(0., 0., -d, 1.);
         gl_FragDepth = 0.5 * (clip.z / clip.w + 1.);
         gl_FragColor = vec4(0.);
       }`,
@@ -53,19 +120,35 @@ export function depthMask(park, eye) {
   mesh.renderOrder = -1
   mesh.visible = false
   park.add(mesh)
-  function update(view, depth, format) {
+  let filter, lastTime
+  const uv = new Vector3()
+  function getDepthInMeters(u, v) {
+    uv.set(u, v, 0).applyMatrix4(uniforms.depthUV.value)
+    const { width, height, data } = uniforms.image.value.image
+    const x = Math.floor(uv.x * width),
+      y = Math.floor(uv.y * height)
+    return x >= 0 && x < width && y >= 0 && y < height ? data[y * width + x] : 0
+  }
+  function update(view, depth, format, time) {
+    const matrix = uniforms.depthUV.value
+    if (!depth || depth.isValid === false) {
+      mesh.visible = time - lastTime < 65
+      if (!mesh.visible) lastTime = undefined
+      return
+    }
     const { width, height, data } = depth
     let texture = uniforms.image.value
-    if (!texture || texture.image.width !== width || texture.image.height !== height) {
+    if (!filter || texture.image.width !== width || texture.image.height !== height) {
       texture?.dispose()
-      texture = new DataTexture(new Float32Array(width * height), width, height, RedFormat, FloatType)
+      filter = depthFilter(width, height)
+      texture = new DataTexture(filter.result, width, height, RedFormat, FloatType)
       uniforms.image.value = texture
-    }
-    // Copy while the XRFrame is active. Luminance-alpha packs a native 16-bit value.
-    texture.image.data.set(format === 'float32' ? new Float32Array(data) : new Uint16Array(data))
+    } else if (lastTime === undefined || time - lastTime > 200) filter.reset()
+    lastTime = time
+    matrix.fromArray(depth.normDepthBufferFromNormView.matrix)
+    const samples = format === 'float32' ? new Float32Array(data) : new Uint16Array(data)
+    filter.update(view, matrix, samples, depth.rawValueToMeters, park.position.y)
     texture.needsUpdate = true
-    uniforms.meters.value = depth.rawValueToMeters
-    uniforms.depthUV.value.fromArray(depth.normDepthBufferFromNormView.matrix)
     uniforms.projection.value.fromArray(view.projectionMatrix)
     mesh.visible = true
   }
@@ -75,5 +158,5 @@ export function depthMask(park, eye) {
     mesh.geometry.dispose()
     material.dispose()
   }
-  return { mesh, update, dispose }
+  return { mesh, update, getDepthInMeters, dispose }
 }

@@ -237,40 +237,115 @@ test('twelve pets fit at full size in three rows and stay on the lawn through a 
   }
 })
 
-test('occlusion uses each eye’s own depth buffer and releases it on exit', () => {
+function depthFixture() {
   const park = new Group()
-  const left = depthMask(park, 0)
-  const right = depthMask(park, 1)
-  const view = { projectionMatrix: new PerspectiveCamera().projectionMatrix.elements }
-  const depth = {
-    width: 2,
-    height: 1,
-    data: new Uint16Array([0, 847]).buffer,
-    rawValueToMeters: 0.001,
-    normDepthBufferFromNormView: { matrix: new Matrix4().makeScale(-1, 1, 1).elements },
+  const camera = new PerspectiveCamera(50, 1, 0.02, 10)
+  camera.position.y = 0.65
+  camera.rotation.x = -Math.PI / 2
+  camera.updateMatrixWorld()
+  const view = {
+    projectionMatrix: camera.projectionMatrix.elements,
+    transform: { matrix: camera.matrixWorld.elements },
   }
-  left.update(view, depth, 'luminance-alpha')
+  const pixels = new Uint16Array(9 * 9).fill(650)
+  const depth = {
+    width: 9,
+    height: 9,
+    data: pixels.buffer,
+    rawValueToMeters: 0.001,
+    normDepthBufferFromNormView: { matrix: new Matrix4().elements },
+  }
+  const mask = depthMask(park, 0)
+  return { park, view, pixels, depth, mask }
+}
+
+test('noisy table, isolated pixels and brief spikes leave the grass intact', () => {
+  const { view, pixels, depth, mask } = depthFixture()
+  const data = () => mask.mesh.material.uniforms.image.value.image.data
+  for (let frame = 0; frame < 10; frame++) {
+    for (let i = 0; i < pixels.length; i++) pixels[i] = 605 + ((i + frame) % 46)
+    pixels[40] = 410
+    if (frame === 5) pixels.fill(500)
+    mask.update(view, depth, 'luminance-alpha', frame * 33)
+    assert.ok(data().every((value) => value === 0))
+  }
+})
+
+test('steady foreground covers the lawn, survives a dropout and clears when removed', () => {
+  const { view, pixels, depth, mask } = depthFixture()
+  const read = () => mask.getDepthInMeters(0.5, 0.5)
+  const update = (t) => mask.update(view, depth, 'luminance-alpha', t)
+  pixels.fill(550)
+  update(0)
+  assert.equal(read(), 0)
+  update(33)
+  assert.ok(Math.abs(read() - 0.55) < 1e-6)
+  mask.update(view, null, 'luminance-alpha', 66)
+  assert.ok(mask.mesh.visible)
+  pixels.fill(0)
+  update(99)
+  assert.ok(read() > 0)
+  update(132)
+  assert.equal(read(), 0)
+  pixels.fill(550)
+  update(165)
+  update(198)
+  mask.update(view, { isValid: false }, 'luminance-alpha', 290)
+  assert.ok(!mask.mesh.visible)
+  update(323)
+  assert.equal(read(), 0)
+})
+
+test('rotated, sloped tabletop is excluded, while a raised patch steers pets and masks grass', () => {
+  const { park, view, depth, mask } = depthFixture()
+  const camera = new PerspectiveCamera(50, 1, 0.02, 10)
+  camera.position.set(0, 0.65, 0.65)
+  camera.rotation.x = -Math.PI / 4
+  camera.updateMatrixWorld()
+  view.transform.matrix = camera.matrixWorld.elements
+  const rotate = new Matrix4().makeRotationZ(Math.PI / 2).setPosition(1, 0, 0)
+  depth.normDepthBufferFromNormView.matrix = rotate.elements
+  const n = 64
+  depth.width = depth.height = n
+  const pixels = new Float32Array(n * n)
+  depth.data = pixels.buffer
+  depth.rawValueToMeters = 1
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const lifted = x >= 23 && x < 30 && y >= 33 && y < 41
+      const slope = (1 - (2 * (x + 0.5) / n - 1) / view.projectionMatrix[5]) * Math.SQRT1_2
+      pixels[y * n + x] = (lifted ? 0.54 : 0.65) / slope
+    }
+  }
+  for (const t of [0, 33]) mask.update(view, depth, 'float32', t)
+  assert.equal(mask.getDepthInMeters(0.6, 0.4), 0)
+  assert.ok(mask.getDepthInMeters(0.6, 0.6) > 0)
+  assert.equal(mask.getDepthInMeters(0.4, 0.6), 0)
+  const data = mask.mesh.material.uniforms.image.value.image.data
+  assert.equal(data.filter(Boolean).length, 7 * 8 - 4)
+  const inverse = new Matrix4().makeScale(unit, unit, unit).invert()
+  assert.ok(obstaclesFromDepth(view, mask, inverse).length > 0)
+  mask.dispose()
+  assert.equal(park.children.length, 0)
+})
+
+test('occlusion uses each eye’s own depth buffer and releases it on resize or exit', () => {
+  const { park, view, depth, mask: left } = depthFixture()
+  const right = depthMask(park, 1)
+  left.update(view, depth, 'luminance-alpha', 0)
   const { material } = left.mesh
   assert.ok(left.mesh.visible && !right.mesh.visible)
   assert.ok(!left.mesh.layers.test(right.mesh.layers))
   assert.ok(material.depthWrite && !material.colorWrite && left.mesh.renderOrder < 0)
-  const { image, meters, depthUV } = material.uniforms
-  assert.deepEqual([...image.value.image.data], [0, 847])
-  assert.equal(meters.value, 0.001)
-  assert.equal(depthUV.value.elements[0], -1)
+  const { image } = material.uniforms
   const texture = image.value
   let freed = false
   texture.addEventListener('dispose', () => {
     freed = true
   })
-  left.update(
-    view,
-    { ...depth, width: 1, data: new Float32Array([0.75]).buffer, rawValueToMeters: 1 },
-    'float32',
-  )
+  left.update(view, { ...depth, width: 3, height: 3 }, 'luminance-alpha', 33)
   assert.ok(freed)
-  assert.equal(image.value.image.data[0], 0.75)
-  assert.equal(meters.value, 1)
+  assert.equal(image.value.image.data.length, 9)
   left.dispose()
   right.dispose()
   assert.equal(park.children.length, 0)

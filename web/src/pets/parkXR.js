@@ -17,6 +17,7 @@ export function parkXR(renderer, overlay, park, marker, input, play, status, tap
   xr.setReferenceSpaceType('local')
   xr.setFramebufferScaleFactor(0.85)
   let session, source, disposed, pending, placed, lastSample, handSource
+  let occlude = true
   const inverse = new Matrix4()
   const masks = []
   function clearMasks() {
@@ -32,6 +33,9 @@ export function parkXR(renderer, overlay, park, marker, input, play, status, tap
     placed = park.visible = marker.visible = false
     status('scan')
   }
+  function hasDepth() {
+    return session.enabledFeatures?.includes('depth-sensing') && session.depthUsage === 'cpu-optimized'
+  }
   function place() {
     if (!marker.visible) return
     park.position.copy(marker.position)
@@ -42,7 +46,7 @@ export function parkXR(renderer, overlay, park, marker, input, play, status, tap
     inverse.copy(park.matrixWorld).invert()
     marker.visible = false
     placed = park.visible = true
-    status('placed')
+    status(hasDepth() ? 'placedDepth' : 'placed')
   }
   function select(event) {
     if (session.domOverlayState) return
@@ -177,20 +181,18 @@ export function parkXR(renderer, overlay, park, marker, input, play, status, tap
       handSource = closest?.controller
     }
     if (closest) input.hand(closest.thumb, closest.index)
-    if (!session.enabledFeatures?.includes('depth-sensing') || session.depthUsage !== 'cpu-optimized') return
+    if (!hasDepth()) return
     // Refresh occlusion every frame. Steering can use a slower, coarser sample.
     for (const [eye, view] of pose.views.entries()) {
       const depth = frame.getDepthInformation?.(view)
-      if (!depth || depth.isValid === false) {
-        if (!eye) play.obstacles = []
-        continue
-      }
       const mask = (masks[eye] ??= depthMask(park, eye))
-      mask.update(view, depth, session.depthDataFormat)
-      if (!eye && time - lastSample >= 110) {
+      mask.update(view, depth, session.depthDataFormat, time)
+      if (!eye && !mask.mesh.visible) play.obstacles = []
+      else if (!eye && time - lastSample >= 110) {
         lastSample = time
-        play.obstacles = obstaclesFromDepth(view, depth, inverse)
+        play.obstacles = obstaclesFromDepth(view, mask, inverse)
       }
+      if (!occlude) mask.mesh.visible = false
     }
   }
 
@@ -199,6 +201,9 @@ export function parkXR(renderer, overlay, park, marker, input, play, status, tap
     update,
     scan,
     place,
+    setOcclusion(enabled) {
+      occlude = enabled
+    },
     get active() {
       return !!session
     },
