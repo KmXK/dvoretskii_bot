@@ -6,7 +6,7 @@ import {
   OneMinusSrcAlphaFactor,
   PlaneGeometry,
   ShaderMaterial,
-  Vector3,
+  Vector2,
   ZeroFactor,
 } from 'three'
 
@@ -45,20 +45,71 @@ export function handColour(points, rgba, width, height, towardsWrist) {
   return values.map((channel) => channel.sort((a, b) => a - b)[Math.floor(channel.length / 2)] / 255)
 }
 
+// The alpha channel reserves space around the hand against depth noise.
+// Green bounds the search and blue marks the interior of the palm.
+// Keep only connected foreground, with a binary interior and a soft edge.
+export function refineHand(region, rgba, width, height, palm, queue) {
+  const r = palm[0] * 255,
+    g = palm[1] * 255,
+    b = palm[2] * 255
+  const limit = Math.max(30, Math.min(56, (r + 2 * g + b) * 0.075))
+  let end = 0
+  for (let i = 0; i < region.length; i += 4) {
+    region[i] = 0
+    if (region[i + 1] < 128) continue
+    const dr = rgba[i] - r,
+      dg = rgba[i + 1] - g,
+      db = rgba[i + 2] - b
+    const delta = Math.abs(dr + 2 * dg + db) / 4
+    if (delta > limit || Math.abs(dr - dg) > 32 || Math.abs(dg - db) > 30) continue
+    if (region[i + 2] > 127 && delta < limit * 0.78) {
+      queue[end++] = i
+      region[i] = 255
+    } else region[i] = 1
+  }
+  const stride = 4 * width
+  function visit(i, j) {
+    if (region[j] !== 1) return
+    const jump =
+      Math.abs(rgba[i] - rgba[j]) + Math.abs(rgba[i + 1] - rgba[j + 1]) + Math.abs(rgba[i + 2] - rgba[j + 2])
+    if (jump > 54) return
+    region[j] = 255
+    queue[end++] = j
+  }
+  for (let next = 0; next < end; next++) {
+    const i = queue[next]
+    if (i % stride) visit(i, i - 4)
+    if (i % stride !== stride - 4) visit(i, i + 4)
+    if (i >= stride) visit(i, i - stride)
+    if (i < (height - 1) * stride) visit(i, i + stride)
+  }
+  // Suppress single-pixel speckles and fill pinholes without blurring pets
+  // outside the silhouette. Use a separate channel until all votes are in.
+  const offsets = [-stride - 4, -stride, -stride + 4, -4, 0, 4, stride - 4, stride, stride + 4]
+  for (let i = 0; i < region.length; i += 4) {
+    if (!region[i + 3]) continue
+    let votes = 0
+    if (i < stride || i >= (height - 1) * stride || !(i % stride) || i % stride === stride - 4) {
+      votes = region[i] === 255 ? 9 : 0
+    } else {
+      for (const offset of offsets) if (region[i + offset] === 255) votes++
+    }
+    region[i + 1] = votes >= 5 ? 255 : 0
+  }
+}
+
 // In camera mode the player holds one hand over the board. Fill the gaps
 // left by coarse depth, including when a fingertip nearly touches the table.
 export function handMask(park) {
   const canvas = document.createElement('canvas')
-  const ctx = canvas.getContext('2d')
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
   const texture = new CanvasTexture(canvas)
   texture.minFilter = LinearFilter
   texture.generateMipmaps = false
   const material = new ShaderMaterial({
     uniforms: {
       silhouette: { value: texture },
-      frame: { value: null },
-      palm: { value: new Vector3() },
-      knuckles: { value: new Vector3() },
+      motion: { value: new Vector2() },
     },
     transparent: true,
     depthWrite: false,
@@ -74,23 +125,13 @@ export function handMask(park) {
       }`,
     fragmentShader: `
       uniform sampler2D silhouette;
-      uniform sampler2D frame;
-      uniform vec3 palm;
-      uniform vec3 knuckles;
+      uniform vec2 motion;
       varying vec2 screen;
-      vec3 tone(vec3 rgb) {
-        return vec3(rgb.r - rgb.g, rgb.g - rgb.b, 0.38 * dot(rgb, vec3(0.30, 0.55, 0.15)));
-      }
       void main() {
-        vec4 region = texture2D(silhouette, screen);
-        if (region.a <= 0.) discard;
-        // Test the live camera image, even between landmark updates. Give
-        // shadows inside the predicted fingers more tolerance than the rim.
-        vec3 sampleTone = tone(texture2D(frame, screen).rgb);
-        float error = min(distance(sampleTone, tone(palm)), distance(sampleTone, tone(knuckles)));
-        float tolerance = 0.085 + 0.038 * region.g;
-        float a = 1. - smoothstep(tolerance, tolerance + 0.053, error);
-        gl_FragColor = vec4(0., 0., 0., region.a * max(a, region.b));
+        vec2 uvHand = screen - motion;
+        if (any(lessThan(uvHand, vec2(0.))) || any(greaterThan(uvHand, vec2(1.)))) discard;
+        float coverage = texture2D(silhouette, uvHand).g;
+        gl_FragColor = vec4(0., 0., 0., coverage);
       }`,
   })
   const mesh = new Mesh(new PlaneGeometry(2, 2), material)
@@ -98,21 +139,23 @@ export function handMask(park) {
   mesh.visible = false
   mesh.renderOrder = 101
   park.add(mesh)
-  let sample, previous
+  let sample, previous, queue
 
   function capture(points, width, height, time, rgba) {
     const palm = handColour(points, rgba, width, height, 0.52)
-    const knuckles = handColour(points, rgba, width, height, 0)
-    if (!palm || !knuckles) return
-    material.uniforms.palm.value.fromArray(palm)
-    material.uniforms.knuckles.value.fromArray(knuckles)
+    if (!palm || !draw(points, width, height)) return
+    const region = ctx.getImageData(0, 0, width, height)
+    refineHand(region.data, rgba, width, height, palm, queue)
+    ctx.putImageData(region, 0, 0)
+    texture.needsUpdate = true
     previous = sample?.width === width && sample.height === height ? sample : null
     sample = { points, width, height, time }
   }
   function draw(points, width, height) {
-    if (canvas.width !== width || canvas.height !== height) {
+    if (!queue || canvas.width !== width || canvas.height !== height) {
       canvas.width = width
       canvas.height = height
+      queue = new Uint32Array(width * height)
     }
     const p = points.map(({ x, y }) => [x * width, y * height])
     const span = (a, b) => Math.hypot(p[a][0] - p[b][0], p[a][1] - p[b][1])
@@ -131,8 +174,7 @@ export function handMask(park) {
       ctx.lineWidth = size * diameter
       ctx.stroke()
     }
-    // Red marks the search area, yellow the estimated fingers and white
-    // the interior of the palm. Never extend the solid core to the fingertips.
+    // The outer guard never erases any pixels on its own.
     function outline(padding, colour) {
       ctx.fillStyle = ctx.strokeStyle = colour
       line(p[0], [x + 0.65 * dx, y + 0.65 * dy], 0.65 + padding)
@@ -151,17 +193,15 @@ export function handMask(park) {
           line(p[base + j], p[base + j + 1], (0.27 - j * 0.032) * thickness + padding)
       }
     }
-    outline(0.31, '#f00')
-    outline(0, '#ff0')
+    outline(0.38, '#f00')
+    outline(0.16, '#ff0')
     ctx.strokeStyle = '#fff'
     line(p[0], [x - 0.74 * dx, y - 0.74 * dy], 0.4)
-    texture.needsUpdate = true
     return true
   }
-  function show(enabled, time, frame) {
-    material.uniforms.frame.value = frame
+  function show(enabled, time) {
     mesh.visible = false
-    if (!enabled || !frame || !sample || time - sample.time > 135) return
+    if (!enabled || !sample || time - sample.time > 135) return
     const { points, width, height } = sample
     const predicted = predictHand(
       points,
@@ -170,8 +210,9 @@ export function handMask(park) {
       sample.time - previous?.time,
       time - sample.time,
     )
-    mesh.visible = draw(predicted, width, height)
-    if (mesh.visible) return texture
+    material.uniforms.motion.value.set(predicted[9].x - points[9].x, points[9].y - predicted[9].y)
+    mesh.visible = true
+    return texture
   }
   function dispose() {
     mesh.removeFromParent()

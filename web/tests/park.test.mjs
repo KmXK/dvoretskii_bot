@@ -15,7 +15,7 @@ import { garden } from '../src/pets/garden.js'
 import { height, unit, width, depth, edgeX, edgeZ, placementMarker } from '../src/pets/parkModel.js'
 import { fingerRay, parkInput, obstaclesFromDepth } from '../src/pets/parkInput.js'
 import { parkXR, tablePose } from '../src/pets/parkXR.js'
-import { handColour, predictHand } from '../src/pets/parkHandMask.js'
+import { handColour, predictHand, refineHand } from '../src/pets/parkHandMask.js'
 import { depthMask } from '../src/pets/parkDepth.js'
 import { parkCamera } from '../src/pets/parkCamera.js'
 
@@ -545,8 +545,14 @@ test('hand colour follows the current hand, rejecting a joint over the table and
   }
   rgba.set([235, 230, 215, 255])
   points[5].x = -0.02
-  assert.deepEqual(handColour(points, rgba, 5, 3, 0), [80, 60, 53].map((c) => c / 255))
-  assert.deepEqual(handColour(points, rgba, 5, 3, 0.52), [103, 97, 88].map((c) => c / 255))
+  assert.deepEqual(
+    handColour(points, rgba, 5, 3, 0),
+    [80, 60, 53].map((c) => c / 255),
+  )
+  assert.deepEqual(
+    handColour(points, rgba, 5, 3, 0.52),
+    [103, 97, 88].map((c) => c / 255),
+  )
   points[9].x = points[13].x = 1.1
   assert.equal(handColour(points, rgba, 5, 3, 0), null)
 })
@@ -563,4 +569,48 @@ test('camera hand region wins over coarse depth and clears even on a missed dept
   assert.equal(uniforms.handRegion.value, null)
   assert.equal(uniforms.hasHand.value, false)
   mask.dispose()
+})
+
+test('hand edges exclude dark carpet and disconnected patches even when the colour matches', () => {
+  const width = 25,
+    height = 13
+  const area = new Uint8ClampedArray(width * height * 4)
+  const frame = new Uint8Array(area.length)
+  const palm = [226, 186, 168]
+  const index = (x, y) => 4 * (y * width + x)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = index(x, y)
+      const seed = x === 4 && y === 6
+      const finger = x > 1 && x < 11 && y >= 4 && y < 9
+      const patch = x > 13 && x < 19
+      area.set([255, x < 22 ? 255 : 0, seed ? 255 : 0, 255], i)
+      frame.set(finger || patch ? palm : [112, 90, 77], i)
+    }
+  }
+  frame.set([92, 76, 72], index(7, 6))
+  refineHand(
+    area,
+    frame,
+    width,
+    height,
+    palm.map((c) => c / 255),
+    new Uint32Array(width * height),
+  )
+  for (const [x, y] of [
+    [4, 6],
+    [9, 5],
+    [7, 6],
+  ])
+    assert.equal(area[index(x, y) + 1], 255)
+  for (const [x, y] of [
+    [4, 2],
+    [11, 7],
+    [15, 5],
+    [22, 4],
+  ]) {
+    assert.equal(area[index(x, y) + 1], 0)
+    assert.equal(area[index(x, y) + 3], 255)
+  }
+  assert.ok(area.every((value, i) => i % 4 !== 1 || value === 0 || value === 255))
 })

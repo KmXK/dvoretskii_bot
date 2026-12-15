@@ -83,6 +83,8 @@ export function parkVision(renderer, input, inversePark, report, park) {
   function update(view, time, occlude) {
     if (disposed) return
     const now = performance.now()
+    const region = mask.show(occlude, now)
+    if (!view || !ready || time - last < 27) return region
 
     const previous = renderer.getRenderTarget()
     const xr = renderer.xr
@@ -90,8 +92,6 @@ export function parkVision(renderer, input, inversePark, report, park) {
     try {
       const cam = view?.camera
       const texture = cam && xr.getCameraTexture(cam)
-      const region = mask.show(occlude, now, texture)
-      if (!view || !ready || time - last < 27) return region
       if (!texture) return failed()
       const ratio = 384 / Math.max(cam.width, cam.height)
       const width = Math.round(cam.width * ratio),
