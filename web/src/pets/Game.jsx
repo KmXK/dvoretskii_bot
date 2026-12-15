@@ -23,11 +23,12 @@ import {
   PawPrint,
 } from 'lucide-react'
 import '@fontsource-variable/nunito'
-import { backgrounds, scene, yardRoom } from './scene'
+import { backdrops, backgrounds, scene, yardRoom } from './scene'
 import { loadWalkers } from './walkers'
 import { coats, rarity } from './fur'
 import { bows, rugs } from './model'
 import Art from './icons'
+import Shop from './Shop'
 import ShareCard from './ShareCard'
 import { Album, Weather } from './Home'
 import './game.css'
@@ -35,9 +36,18 @@ import './home.css'
 
 const kinds = ['Кролик', 'Щенок', 'Котёнок']
 const rooms = ['Детская', 'Веранда', 'Мансарда', 'Оранжерея', 'Клубничная кухня', 'Библиотека']
-const toys = ['Без игрушки', 'Мяч', 'Морковь', 'Утёнок', 'Клубок', 'Мышка', 'Пирамидка']
+const toys = [
+  { name: 'Без игрушки', icon: 'noToy' },
+  { name: 'Мяч', icon: 'ball' },
+  { name: 'Морковь', icon: 'carrot' },
+  { name: 'Утёнок', icon: 'duck' },
+  { name: 'Клубок', icon: 'yarn' },
+  { name: 'Мышка', icon: 'mouse' },
+  { name: 'Пирамидка', icon: 'rings' },
+]
 const labels = {
   pets: 'Питомцы',
+  shop: 'Магазин',
   room: 'Интерьер',
   yard: 'Во двор',
   album: 'Альбом',
@@ -47,14 +57,35 @@ const labels = {
   hand: 'Гладить',
 }
 const hints = ['за ушком', 'по спинке', 'по лобику']
-const empty = { percent: 0, washed: false, secret: false }
+const empty = { percent: 0, stage: 'foam', secret: false }
 
-function Dock({ items, select, active }) {
+function PetCard({ pet, tiers }) {
+  return (
+    <div className="paw-card">
+      <strong>{pet.name}</strong>
+      <span>
+        {kinds[pet.kind]} · {coats[pet.coat][0]}
+      </span>
+      <small>
+        <Sparkles size={14} />
+        {rarity(tiers, pet.coat)}
+      </small>
+    </div>
+  )
+}
+
+function Dock({ items, select, active, stage, styles }) {
   return (
     <div className="paw-dock">
       {items.map((id) => (
-        <button key={id} aria-label={labels[id]} onClick={() => select(id)} aria-pressed={active === id}>
-          <Art name={id} size={38} />
+        <button
+          key={id}
+          disabled={stage && id !== stage && id !== 'hand'}
+          aria-label={labels[id]}
+          onClick={() => select(id)}
+          aria-pressed={active === id}
+        >
+          <Art name={id} variant={styles?.[id]} size={38} />
           {labels[id]}
         </button>
       ))}
@@ -137,19 +168,15 @@ function Studio({ home, slot, pick, setPick, busy, apply }) {
         {home.prices[category].map((_, i) => (
           <button
             key={i}
-            aria-label={category === 'room' ? rooms[i] : category === 'toy' ? toys[i] : String(i + 1)}
+            aria-label={category === 'room' ? rooms[i] : category === 'toy' ? toys[i].name : String(i + 1)}
             aria-pressed={i === item}
             style={{ background: category === 'rug' ? rugs[i] : category === 'bow' ? bows[i] : '' }}
             onClick={() => setPick({ category, item: i })}
           >
             {category === 'room' ? (
               <img src={backgrounds[i]} alt="" />
-            ) : category === 'toy' && i ? (
-              i > 3 ? (
-                ['🧶', '🐭', '🪀'][i - 4]
-              ) : (
-                <Art name={['', 'ball', 'carrot', 'duck'][i]} size={36} />
-              )
+            ) : category === 'toy' ? (
+              <Art name={toys[i].icon} size={36} />
             ) : !i && category !== 'rug' ? (
               '×'
             ) : null}
@@ -158,7 +185,7 @@ function Studio({ home, slot, pick, setPick, busy, apply }) {
       </div>
       <div className="paw-row">
         <b>
-          {category === 'room' ? rooms[item] : category === 'toy' ? toys[item] : ''} {home.balance} 🐵
+          {category === 'room' ? rooms[item] : category === 'toy' ? toys[item].name : ''} {home.balance} 🐵
         </b>
         <button
           className="paw-cta"
@@ -183,7 +210,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
   const [panel, setPanel] = useState(''),
     [draft, setDraft] = useState(null),
     [session, setSession] = useState(null)
-  const [tool, setTool] = useState('sponge'),
+  const [tool, setTool] = useState('foam'),
     [progress, setProgress] = useState(empty),
     [pick, setPick] = useState(null)
   const [sound, setSound] = useState(true),
@@ -349,7 +376,8 @@ export default function Game({ read, write, exit, telegram, invite }) {
       })
       setPanel('')
       setMode('care')
-      setTool('sponge')
+      setTool('foam')
+      setTip('')
       setProgress(empty)
     })
   }
@@ -406,14 +434,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
     setPanel('')
     setMode('edit')
   }
-  function met(data, p) {
-    return data.seen.some((v) => v.kind === p.kind && v.coat === p.coat)
-  }
   function open(id) {
-    if (id === 'daily' && !met(home, home.guest)) {
-      send('meet', {}, () => setPanel('daily'))
-      return
-    }
     if (id === 'yard') {
       setMode(id)
       showTip('Коснись земли, чтобы бросить мяч')
@@ -440,9 +461,6 @@ export default function Game({ read, write, exit, telegram, invite }) {
     let live = true
     Promise.all([read(), loadWalkers()])
       .then(async ([data]) => {
-        if (live && data.invitation && !met(data, data.invitation.pet)) {
-          data = await write({ action: 'meet', invite, day: data.day, revision: data.revision })
-        }
         if (live && data.seen.length === 54 && !data.completed) {
           const claim = await write({ action: 'claim', day: data.day, revision: data.revision })
           data = { ...claim, invitation: data.invitation }
@@ -492,6 +510,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
       mode: box ? (home.clean ? 'ready' : 'box') : mode,
       pet: kind == null ? null : { kind, coat, ears: earStyle, bow: option('bow', bow) },
       pets: home.pets,
+      styles: { foam: home.foam, sponge: home.sponge, brush: home.brush },
       rugId: option('rug', decor.rug),
       toyId: option('toy', decor.toy),
     })
@@ -500,7 +519,6 @@ export default function Game({ read, write, exit, telegram, invite }) {
     stage.current?.update({
       reading: panel === 'album',
       leaving,
-      name: pet?.name,
       sound,
       tool: care ? tool : 'hand',
     })
@@ -517,7 +535,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
   const minutes = Math.ceil(((home?.fed_until[slot] || 0) * 1000 - clock) / 60000)
   const daily = home && home.paid !== home.day
   return (
-    <div className="paws" style={{ '--image': 'url(' + backgrounds[room] + ')' }}>
+    <div className="paws" style={{ '--backdrop': backdrops[room] }}>
       <main
         style={freshResult ? { '--result-delay': session.resultDelay + 'ms' } : undefined}
         className={care ? 'paw-wash' : freshResult ? 'paw-finished' : ''}
@@ -578,7 +596,9 @@ export default function Game({ read, write, exit, telegram, invite }) {
                           ? 'Мой питомец'
                           : mode === 'studio'
                             ? 'Интерьер'
-                            : pet.name}
+                            : care && rescue
+                              ? 'Новый друг'
+                              : pet.name}
                 </b>
                 {mode === 'home' && <ChevronDown size={17} />}
               </button>
@@ -600,8 +620,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
             </header>
             {freshResult && (
               <div className="paw-praise" role="status" inert={!!photo}>
-                <Sparkles size={17} />{' '}
-                {['Шёрстка пахнет солнышком!', 'Лапки так и блестят!', 'Теперь можно мурчать!'][pet.kind]}
+                <PetCard pet={pet} tiers={home.tiers} />
               </div>
             )}
             {mode === 'home' && (
@@ -632,12 +651,11 @@ export default function Game({ read, write, exit, telegram, invite }) {
                   ) : (
                     !revealing && (
                       <>
-                        <div className="paw-tag">
-                          {pet.name} · {coats[pet.coat][0]}
-                          <small>
-                            {kinds[pet.kind]} · {rarity(home.tiers, pet.coat)}
-                          </small>
-                        </div>
+                        {home.clean && (
+                          <div className="paw-tag">
+                            <PetCard pet={pet} tiers={home.tiers} />
+                          </div>
+                        )}
                         {home.clean ? (
                           decision()
                         ) : (
@@ -652,7 +670,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
                   <>
                     <button className="paw-parcel-link" onClick={parcel}>
                       <Package size={18} />
-                      {delivery ? delivery.name + ' ждёт' : 'Новая коробка'}
+                      {delivery ? (home.clean ? delivery.name + ' ждёт' : 'К посылке') : 'Новая коробка'}
                     </button>
                     <div className="paw-row">
                       <button className="paw-cta" disabled={busy} onClick={() => begin(false)}>
@@ -675,7 +693,10 @@ export default function Game({ read, write, exit, telegram, invite }) {
                   </>
                 )}
                 {mode === 'home' && (
-                  <Dock items={box ? ['pets', 'album'] : ['pets', 'room', 'yard', 'album']} select={open} />
+                  <Dock
+                    items={box ? ['pets', 'shop', 'album'] : ['pets', 'room', 'shop', 'yard', 'album']}
+                    select={open}
+                  />
                 )}
               </footer>
             )}
@@ -703,7 +724,9 @@ export default function Game({ read, write, exit, telegram, invite }) {
               <section className="paw-sheet paw-guest">
                 <h2>{home.invitation.secret == null ? 'Приглашение в игру' : 'Лапки чистые!'}</h2>
                 <p>
-                  {pet.name} · {kinds[pet.kind]} · {coats[pet.coat][0]} {home.invitation.secret ? '♥' : ''}
+                  {pet.name} · {kinds[pet.kind]}
+                  {home.invitation.secret != null && ' · ' + coats[pet.coat][0]}{' '}
+                  {home.invitation.secret ? '♥' : ''}
                 </p>
                 <div className="paw-row">
                   {home.invitation.secret != null ? (
@@ -731,10 +754,16 @@ export default function Game({ read, write, exit, telegram, invite }) {
               <>
                 <section className="paw-progress">
                   <div className="paw-row">
-                    <b>{progress.washed ? 'Расчёсывание' : 'Чистота'}</b>
+                    <b>
+                      {
+                        { foam: '1/3 · Намылить', sponge: '2/3 · Смыть губкой', brush: '3/3 · Расчесать' }[
+                          progress.stage
+                        ]
+                      }
+                    </b>
                     <b>{progress.percent}%</b>
                   </div>
-                  <div className="paw-track">
+                  <div key={progress.stage} className="paw-track">
                     <div style={{ width: progress.percent + '%' }} />
                   </div>
                 </section>
@@ -750,13 +779,11 @@ export default function Game({ read, write, exit, telegram, invite }) {
                     </button>
                   </div>
                   <Dock
-                    items={['sponge', 'foam', 'brush', 'hand']}
+                    items={['foam', 'sponge', 'brush', 'hand']}
+                    stage={progress.stage}
+                    styles={home}
                     active={tool}
                     select={(id) => {
-                      if (progress.washed && (id === 'foam' || id === 'sponge')) {
-                        showTip('Шёрстка уже чистая')
-                        return
-                      }
                       setTool(id)
                       if (id === 'hand') showTip('Погладь ' + hints[pet.kind])
                     }}
@@ -806,16 +833,26 @@ export default function Game({ read, write, exit, telegram, invite }) {
                         {
                           {
                             pets: 'Мои питомцы',
+                            shop: 'Магазин',
                             history: 'История ухода',
                             daily: 'Гость дня',
                             result: pet?.name + ' · чистюля!',
                           }[panel]
                         }
                       </h2>
+                      {panel === 'shop' && <span className="paw-wallet">{home.balance} 🐵</span>}
                       <button aria-label="Закрыть" onClick={reset}>
                         <X />
                       </button>
                     </div>
+                  )}
+                  {panel === 'shop' && (
+                    <Shop
+                      home={home}
+                      labels={labels}
+                      busy={busy}
+                      apply={(fields) => send('decorate', fields)}
+                    />
                   )}
                   {panel === 'pets' && (
                     <>

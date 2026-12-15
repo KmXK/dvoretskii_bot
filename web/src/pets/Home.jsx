@@ -4,7 +4,7 @@ import { book } from './book'
 import { coats, grades } from './fur'
 
 export function Album({ home, stage, close, history }) {
-  const focus = home.delivery[0] ?? home.seen.at(-1)
+  const focus = home.clean ? home.delivery[0] : home.seen.at(-1)
   const first = focus ? focus.kind * 3 + Math.floor(focus.coat / 6) : 0
   const [page, setPage] = useState(first)
   const modal = useRef(),

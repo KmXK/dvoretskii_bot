@@ -27,7 +27,9 @@ function oval(parent, color, x, y, z, w, h, d, shine = 0) {
       : new T.MeshPhongMaterial({ color, shininess: 35, specular: new T.Color(shine, shine, shine) })
   const m = mesh(
     parent,
-    geometry('oval', () => new T.SphereGeometry(1, 16, 12)),
+    w > 2
+      ? geometry('rug', () => new T.SphereGeometry(1, 64, 16))
+      : geometry('oval', () => new T.SphereGeometry(1, 16, 12)),
     mat,
     x,
     y,
@@ -50,6 +52,7 @@ function line(parent, color, points, width) {
 
 export function rug(parent, id) {
   const mat = group(parent, 0, -0.045, 0)
+  shadow(mat, 0, 0.04, 5.86, 4.86, 0.68).position.y = -0.055
   oval(mat, rugs[id], 0, 0, 0, 2.4, 0.05, 1.98)
   oval(mat, '#fff2dc', 0, 0.01, 0, 2.23, 0.05, 1.81)
   for (const s of [-1, 1]) {
@@ -65,8 +68,8 @@ export function rug(parent, id) {
   return mat
 }
 export function toy(parent, id) {
-  const item = group(parent, 1.373, 0.234, -1.23)
-  if (id) shadow(item, 0, 0, 0.83, 0.83).position.y = -0.15
+  const item = group(parent)
+  const shade = id ? shadow(item, 0, 0, 0.83, 0.83) : null
   if (id === 1) {
     oval(item, '#f78078', 0, 0, 0, 0.265, 0.265, 0.265, 0.17)
     oval(item, '#fff3d4', 0, 0, 0, 0.272, 0.086, 0.272).rotation.z = 0.34
@@ -111,6 +114,14 @@ export function toy(parent, id) {
       oval(item, c, 0, i * 0.123 - 0.15, 0, radius, 0.091, radius)
     }
     oval(item, '#ffe9b8', 0, 0.46, 0, 0.077, 0.077, 0.077)
+  }
+  if (shade) {
+    // All models have different extents. Keep the shadow on the rug and the
+    // widest part (including the carrot leaves or mouse tail) inside the view.
+    const bounds = new T.Box3().setFromObject(item, true)
+    item.userData.margin = bounds.max.x + 0.04
+    item.position.set(1.373, 0.015 - bounds.min.y, -1.23)
+    shade.position.y = 0.019 - item.position.y
   }
   return item
 }

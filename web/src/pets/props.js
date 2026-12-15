@@ -26,15 +26,15 @@ export function paw(parent, color, x, y, z, size) {
   }
 }
 
-export function shadow(parent, x = 0, z = 0, w = 3.1, d = 3.8) {
+export function shadow(parent, x = 0, z = 0, w = 3.1, d = 3.8, inner = 0.2) {
   const geo = new T.PlaneGeometry(w, d)
   const mat = new T.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    uniforms: { contact: { value: 1 } },
+    uniforms: { contact: { value: 1 }, inner: { value: inner } },
     vertexShader: `varying vec2 v;void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader: `uniform float contact;varying vec2 v;void main(){float r=length(v-.5)*2.;
-    gl_FragColor=vec4(.31,.14,.066,.46*contact*(1.-smoothstep(.2,.94,r)));}`,
+    fragmentShader: `uniform float contact;uniform float inner;varying vec2 v;void main(){float r=length(v-.5)*2.;
+    gl_FragColor=vec4(.31,.14,.066,.46*contact*(1.-smoothstep(inner,.94,r)));}`,
   })
   const m = new T.Mesh(geo, mat)
   parent.add(m)

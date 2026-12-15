@@ -70,17 +70,21 @@ export function dirt(part, dirty, skin) {
   const initial = data.slice()
   texture.needsUpdate = true
   let brushed = false
-  let bubbles = false,
-    rinsing = false
+  let rinsing = false
   return {
     texture,
     origin,
     extent,
     total: cells.size,
     reset(full) {
-      brushed = rinsing = bubbles = false
+      brushed = rinsing = false
       if (full) data.set(initial)
       else data.fill(0)
+      texture.needsUpdate = true
+    },
+    lather() {
+      // Cover stray specks once every side has been soaped.
+      for (let i = 0; i < data.length; i += 4) if (data[i]) data[i + 1] = 255
       texture.needsUpdate = true
     },
     rinse() {
@@ -92,25 +96,15 @@ export function dirt(part, dirty, skin) {
       rinsing = true
     },
     fade(dt) {
-      if (!dt) return
-      if (rinsing) {
-        rinsing = false
-        const delta = Math.ceil(dt * 430)
-        for (let i = 0; i < data.length; i += 4)
-          if (data[i]) {
-            data[i] = Math.max(0, data[i] - delta)
-            rinsing ||= data[i] > 0
-          }
-        texture.needsUpdate = true
+      if (!dt || !rinsing) return
+      rinsing = false
+      const delta = Math.ceil(dt * 430)
+      for (let i = 0; i < data.length; i += 4) {
+        if (!data[i] && !data[i + 1]) continue
+        data[i] = Math.max(0, data[i] - delta)
+        data[i + 1] = Math.max(0, data[i + 1] - delta)
+        rinsing ||= data[i] > 0 || data[i + 1] > 0
       }
-      if (!bubbles) return
-      bubbles = false
-      const amount = Math.max(1, Math.round(dt * 195))
-      for (let i = 1; i < data.length; i += 4)
-        if (data[i]) {
-          data[i] = Math.max(0, data[i] - amount)
-          bubbles ||= data[i] > 0
-        }
       texture.needsUpdate = true
     },
     get brushedSurface() {
@@ -138,7 +132,7 @@ export function dirt(part, dirty, skin) {
             const i = at(x, y, z)
             const strength = brush ? 1 - d : Math.min(1, (1 - d) * 2.65)
             if (brush) {
-              if (data[i] > 72) continue
+              if (data[i] > 72 || data[i + 1] > 72) continue
               brushed ||= cells.has(i)
               if (cells.has(i) && data[i + 2] < 128 && strength * 255 >= 128) count++
               // Feather the fringe without progressively erasing a stationary mark.
@@ -146,13 +140,17 @@ export function dirt(part, dirty, skin) {
               data[i + 1] = Math.min(data[i + 1], residue)
               data[i + 3] = Math.min(data[i + 3], residue)
               data[i + 2] = Math.max(data[i + 2], 255 * strength)
+            } else if (foam) {
+              if (!data[i] || data[i + 2] >= 128) continue
+              if (data[i + 1] < 180 && 255 * strength >= 180 && cells.has(i)) count++
+              data[i + 1] = Math.max(data[i + 1], 255 * strength)
             } else {
-              if (data[i] > 72 && 255 * (1 - strength) < 73 && cells.has(i)) count++
-              if (data[i + 2] >= 128) continue
+              if (!data[i + 1] || data[i + 2] >= 128) continue
+              const residue = 255 * (1 - strength)
+              if (data[i + 1] > 72 && residue < 73 && cells.has(i)) count++
               data[i + 3] = Math.max(data[i + 3], (1 - d) ** 0.72 * 255)
-              data[i] = Math.min(data[i], 255 * (1 - strength))
-              data[i + 1] = foam ? Math.max(data[i + 1], 255 * strength) : 0
-              bubbles ||= foam
+              data[i] = Math.min(data[i], residue)
+              data[i + 1] = Math.min(data[i + 1], residue)
             }
             touched = true
           }
@@ -227,7 +225,7 @@ const fragmentShader = `
   varying vec3 n,p;
   varying vec2 coord;
   varying float pressure;
-  uniform vec3 base,accent,daylight;
+  uniform vec3 base,accent,daylight,foamColor;
   uniform int part,pattern,kind;
   uniform float warm,fluff,lids,finish;
   uniform bool pointed;
@@ -369,7 +367,11 @@ const fragmentShader = `
     vec2 crumb=vec2(p.x+p.z*.67,p.y-.33*p.z);
     float clods=noise(crumb*18.)*.072+noise(crumb*43.)*.044;
     c=mix(c,vec3(.299,.198,.135)+clods,soil);
-    c=mix(c,vec3(.953,.99,1.),mask.g*(.68+.32*noise(strand*29.)));
+    if(mask.g>0.){
+      float froth=noise(crumb*12.)*.65+noise(crumb*27.)*.35;
+      vec3 foam=mix(foamColor,vec3(1.),smoothstep(.2,.8,froth)*.8);
+      c=mix(c,foam,mask.g*(.92+.08*froth));
+    }
     float wet=smoothstep(.04,.77,mask.a)*(1.-soil)*(1.-mask.g);
     c*=1.-wet*(.335+.049*noise(strand*vec2(57.,9.)));
     float silk=mask.b*(1.-soil)*(1.-wet);
@@ -416,6 +418,7 @@ export function furMaterial(pet, part, mask, fluff = 0) {
     kind: pet.kind,
     pointed: pet.kind === 2 ? !pet.ears : !!pet.ears,
     dirt: mask.texture,
+    foamColor: color('#b8e4fa'),
     origin: mask.origin,
     extent: mask.extent,
     fluff,

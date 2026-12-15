@@ -20,7 +20,15 @@ from steward.framework.collection import ListCollection
 from steward.framework.share import prepare_share, upload_share_image
 from . import links
 
-PRICES = {"room": [0, 0, 30, 0, 25, 35], "rug": [0, 0, 0, 15, 20, 25], "toy": [0, 0, 10, 15, 0, 10, 15], "bow": [0, 0, 10, 15, 20]}
+PRICES = {
+    "room": [0, 0, 30, 0, 25, 35],
+    "rug": [0, 0, 0, 15, 20, 25],
+    "toy": [0, 0, 10, 15, 0, 10, 15],
+    "bow": [0, 0, 10, 15, 20],
+    "foam": [0, 10, 20, 30],
+    "sponge": [0, 10, 20, 30],
+    "brush": [0, 10, 20, 30],
+}
 GUESTS = [
     ("Ириска", "Кто-то раскопал всю морковку. Улики торчат из-за ушка."),
     ("Бублик", "Во дворе была одна лужа. Бублик нашёл её шесть раз."),
@@ -127,7 +135,7 @@ def finish(home, data, user, session, day):
     check(isinstance(strokes, list) and len(strokes) == 4 and
           all(type(count) is int and 0 <= count <= 10000 for count in strokes))
     sponge, foam, brush, affection = strokes
-    check(sponge + foam >= 8 and brush >= 28, "Сначала закончи чистку")
+    check(sponge >= 8 and foam >= 8 and brush >= 28, "Сначала закончи чистку")
     secret = affection >= 4
     reward = 0
     if session.daily:
@@ -166,7 +174,7 @@ class Homes:
             user = existing or User(uid)
             home = deepcopy(repo.db.pet_homes.get(str(uid)) or PetHome())
             home.fed_until.extend([0] * (len(home.pets) - len(home.fed_until)))
-            remember(home, home.pets + home.delivery + [v.pet for v in home.album])
+            remember(home, home.pets + (home.delivery if home.clean else []) + [v.pet for v in home.album])
             result = {}
             if request.method == "GET" and request.query.get("invite"):
                 result["invitation"] = links.decode(request.query["invite"])
@@ -207,18 +215,9 @@ class Homes:
                     remember(home, [home.album[0].pet])
                 elif action == "claim":
                     check(len(home.seen) == ALBUM_SIZE and not home.completed)
-                elif action == "meet":
-                    code = data.get("invite")
-                    check(code is None or isinstance(code, str))
-                    if code is not None:
-                        result["invitation"] = links.decode(code)
-                        remember(home, [Pet(**result["invitation"]["pet"])])
-                    else:
-                        remember(home, [visitor])
                 elif action == "open":
                     check(not home.delivery, "Питомец уже ждёт тебя")
                     home.delivery = [delivery()]
-                    remember(home, home.delivery)
                 elif action == "adopt" or (action == "release" and data.get("rescue") is True):
                     check(home.delivery and home.clean, "Сначала закончи чистку")
                     if action == "adopt":

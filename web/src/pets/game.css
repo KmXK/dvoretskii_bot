@@ -21,14 +21,14 @@
   position: absolute;
   inset: -60px;
   z-index: -1;
-  background: var(--image) center/cover;
+  background: var(--backdrop);
   filter: blur(42px) brightness(0.77);
 }
 .paws main {
   position: relative;
   width: min(100%, 84dvh);
   height: 100dvh;
-  background: var(--image) center top/cover;
+  background: var(--backdrop);
   overflow: hidden;
   box-shadow: 0 0 80px #421e112e;
   container-type: size;
@@ -195,7 +195,8 @@
   width: 100%;
   max-width: 480px;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   padding: 7px;
   border-radius: 28px;
   background: var(--cream);
@@ -230,8 +231,8 @@
 .paw-progress {
   position: absolute;
   top: calc(max(env(safe-area-inset-top), 2.6cqh) + 62px);
-  left: 18%;
-  right: 18%;
+  left: 12%;
+  right: 12%;
   padding: 10px 19px;
   font-size: 14px;
   border-radius: 22px;
@@ -326,7 +327,7 @@
   border-radius: 21px;
 }
 .paw-edit {
-  height: 46%;
+  height: 26%;
   padding-top: 2cqh;
 }
 .paw-editor,
@@ -683,7 +684,7 @@
   }
   .paw-finished .paw-summary {
     position: absolute;
-    bottom: calc(100cqh - 101px);
+    bottom: calc(100cqh - 122px);
     left: 0;
     right: 0;
   }
@@ -705,21 +706,33 @@
   width: max-content;
   max-width: calc(90% - 104px);
   font-size: clamp(11px, 3.35cqw, 16px);
-  animation: paw-reveal 0.38s both;
+  animation: paw-reveal 0.38s var(--result-delay) both;
 }
-.paw-praise svg {
+.paw-card {
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  overflow-wrap: anywhere;
+}
+.paw-card strong {
+  font-size: 1.24em;
+  font-weight: 950;
+}
+.paw-card small {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #a35426;
+  font-weight: 900;
+}
+.paw-card svg {
   color: #eb982f;
 }
-@container (width < 380px) {
+@container (height < 570px) {
   .paw-praise {
-    padding: 10px 8px;
-    gap: 3px;
-  }
-  .paw-praise svg {
-    display: none;
+    padding: 5px 10px;
   }
 }
-
 .paw-modal[inert],
 .paw-praise[inert] {
   visibility: hidden;

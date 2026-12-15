@@ -1,31 +1,90 @@
+import { toolStyle } from './toolStyles'
 const ivory = '#fff6df',
   peach = '#ffb194',
   pink = '#f68387',
   mint = '#86d6bc',
   blue = '#93d6ed',
   yellow = '#ffcc64'
-export default function Art({ name, size = 42 }) {
+export default function Art({ name, size = 42, variant = 0 }) {
+  const { light, dark, badge } = toolStyle(name, variant) ?? {}
+  const emblem = badge && <polygon points={badge.join(' ')} fill={ivory} stroke={dark} strokeWidth="2" />
   const paths = {
+    shop: (
+      <>
+        <rect x="7" y="13" width="34" height="29" rx="5" fill={yellow} />
+        <path d="M13 42V29a6 6 0 0 1 12 0v13Z" fill={peach} />
+        <rect x="29" y="25" width="8" height="9" rx="2" fill={blue} />
+        <path
+          d="M4 15 10 5h28l6 10v2a5 5 0 0 1-10 0 5 5 0 0 1-10 0 5 5 0 0 1-10 0 5 5 0 0 1-10 0Z"
+          fill={pink}
+        />
+        <path d="m17 6-3 10a5 5 0 0 0 10 0V6m7 0 3 10a5 5 0 0 0 10 0L38 6" fill={ivory} />
+      </>
+    ),
+    noToy: (
+      <>
+        <circle cx="24" cy="24" r="18" fill={ivory} />
+        <path d="m18 18 12 12m0-12L18 30" strokeWidth="3" />
+      </>
+    ),
     ball: (
       <>
-        <circle cx="24" cy="24" r="20" fill={pink} />
-        <path d="M4 23Q24 35 43 16M5 29Q22 42 44 22" stroke="white" strokeWidth="3" />
-        <circle cx="16" cy="14" r="4" fill="white" stroke="none" />
+        <circle cx="24" cy="24" r="19" fill="#f78078" />
+        <path d="M5 22q16 8 34-10 3 4 4 10Q25 37 7 32Q5 28 5 22Z" fill={ivory} />
+        <path d="M12 17q2-5 8-6" stroke={ivory} strokeWidth="3" />
       </>
     ),
     carrot: (
       <>
-        <path d="M26 17Q21 3 29 4l4 9Q42-3 42 7l-6 10q16 4 5 7H30Z" fill={mint} />
-        <path d="M5 43Q14 5 28 16T5 43Z" fill="#f99749" />
-        <path d="m15 23 5 4m4 5 1 1" />
+        <path d="M24 17q-3-15 4-13 4 1 3 8 6-12 11-6 3 4-7 11 7-1 8 3 0 7-14 3Z" fill="#8dca72" />
+        <path d="M6 38Q14 5 28 16T10 43q-6 2-4-5Z" fill="#ff9b42" />
+        <path d="m15 21 5 4m6 8 3 2" stroke="#bc592f" />
+        <path d="m11 34 3-7" stroke={ivory} strokeWidth="2.6" />
       </>
     ),
     duck: (
       <>
-        <path d="M14 24Q4 19 11 9T29 23Q35 28 43 20q4 23-22 21T14 24Z" fill={yellow} />
-        <path d="M10 15Q-5 16 12 22Z" fill={peach} />
-        <circle cx="16" cy="13" r="1.5" />
-        <path d="M19 30q6 8 15 0" />
+        <path d="M13 24A10 10 0 1 1 28 21Q36 26 43 20q4 23-22 21C7 40 4 30 13 24Z" fill={yellow} />
+        <path d="M10 15Q-5 16 12 22Z" fill="#f78238" />
+        <circle cx="16" cy="14" r="1.5" fill="#764631" />
+        <path d="M18 29q9 0 16-2-5 13-16 5Z" fill="#ffe392" />
+        <path d="M21 10q3 1 4 4" stroke={ivory} strokeWidth="2.6" />
+      </>
+    ),
+    yarn: (
+      <>
+        <path d="M26 37q4 8 11 5l7-1" strokeWidth="5" />
+        <path d="M26 37q4 8 11 5l7-1" strokeWidth="1.8" stroke="#c7a2eb" />
+        <circle cx="23" cy="23" r="18" fill="#ba94df" />
+        <path
+          d="M8 14q19-1 31 16M14 8q18 1 27 15M7 29q8-10 18-11m-14 17q5-10 20-13M18 39q6-11 17-13m-9 5 5 7m-1-11 6 8"
+          stroke="#81549e"
+        />
+        <path d="M11 23q5-5 10-6" stroke="#f8dfff" strokeWidth="3" />
+      </>
+    ),
+    mouse: (
+      <>
+        <path d="M35 32q12 0 8-10" strokeWidth="5" />
+        <path d="M35 32q12 0 8-10" strokeWidth="1.8" stroke="#ffafba" />
+        <ellipse cx="15" cy="17" rx="7" ry="8" fill="#ffaeba" />
+        <path d="M5 31Q9 16 25 16q15 0 14 14-1 12-29 6Z" fill="#99afcf" />
+        <circle cx="25" cy="16" r="8" fill="#b9c9e2" />
+        <circle cx="25" cy="16" r="4.8" fill="#ffafba" stroke="none" />
+        <circle cx="14" cy="27" r="1.6" fill="#764631" />
+        <circle cx="7" cy="33" r="3.7" fill="#ff8798" />
+        <path d="M33 25q2 2 1 5" stroke={ivory} strokeWidth="2.5" />
+      </>
+    ),
+    rings: (
+      <>
+        <circle cx="24" cy="8" r="4.5" fill="#ffe9b8" />
+        {['#ee7a85', '#ffb04e', '#ffde77', '#83cec0', '#9392db'].map((color, i) => (
+          <g key={color} transform={'translate(0 ' + (34 - i * 6) + ')'}>
+            <rect x={5 + i * 2.2} width={38 - i * 4.4} height="9" rx="4.5" fill={color} />
+            <path d={'M' + (10 + i * 2.2) + ' 4h3'} stroke={ivory} />
+          </g>
+        ))}
       </>
     ),
     pets: (
@@ -69,27 +128,33 @@ export default function Art({ name, size = 42 }) {
     ),
     sponge: (
       <g transform="rotate(-25 24 24)">
-        <rect x="4" y="15" width="39" height="23" rx="7" fill="#71bc99" />
-        <rect x="4" y="10" width="39" height="22" rx="7" fill="#afe2bb" />
-        <path stroke="#71bc99" strokeWidth="4" d="M12 18h1m8 7h1m8-10h1m5 9h1" />
+        <rect x="4" y="15" width="39" height="23" rx="7" fill={dark} />
+        <rect x="4" y="10" width="39" height="22" rx="7" fill={light} />
+        <path stroke={dark} strokeWidth="3" d="M11 17h1m0 8h1m21-9h1m0 9h1" />
+        <g transform="translate(24 21) scale(.8)">{emblem}</g>
       </g>
     ),
     foam: (
       <>
         <path
           d="M9 34q-10-6 0-14c-2-9 8-11 13-6 2-11 18-9 16 4 13 4 6 20-3 17q-7 11-17 1-6 4-9-2Z"
-          fill={blue}
+          fill={light}
         />
         <path d="M12 23q0-5 5-5m10-1q0-5 5-5" stroke="white" strokeWidth="3" />
         <circle cx="11" cy="7" r="4" fill={ivory} />
+        <g transform="translate(24 26) scale(.85)">{emblem}</g>
       </>
     ),
     brush: (
       <g transform="rotate(36 24 24)">
-        <path d="M21 25h7l1 15a5 5 0 0 1-10 0Z" fill="#ebb17c" />
-        <ellipse cx="24" cy="16" rx="13" ry="14" fill={pink} />
-        <ellipse cx="24" cy="15" rx="10" ry="11" fill={peach} />
-        <path d="M20 11v1m8-1v1m-4 3v1m-4 3v1m8-1v1" strokeWidth="2.8" />
+        <path d="M21 25h7l1 15a5 5 0 0 1-10 0Z" fill={light} />
+        <ellipse cx="24" cy="16" rx="13" ry="14" fill={dark} />
+        <ellipse cx="24" cy="15" rx="10" ry="11" fill={light} />
+        {emblem ? (
+          <g transform="translate(24 15) scale(.78)">{emblem}</g>
+        ) : (
+          <path d="M20 11v1m8-1v1m-4 3v1m-4 3v1m8-1v1" strokeWidth="2.8" />
+        )}
       </g>
     ),
     hand: (

@@ -1,14 +1,19 @@
 import * as T from 'three'
+import { toolStyle } from './toolStyles'
 import { dispose } from './model'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 
-export function careTools(parent, camera) {
+export function careTools(parent, camera, styles) {
+  const soap = toolStyle('foam', styles.foam)
+  const sponge = toolStyle('sponge', styles.sponge)
+  const wood = toolStyle('brush', styles.brush)
   const root = new T.Group()
   parent.add(root)
   root.visible = false
   const pad = new T.Group(),
     brush = new T.Group()
-  root.add(pad, brush)
+  const foam = new T.Group()
+  root.add(pad, brush, foam)
   function piece(group, geometry, color, x, y, z) {
     const material = new T.MeshStandardMaterial({
       color,
@@ -26,9 +31,9 @@ export function careTools(parent, camera) {
   }
   const box = (g, color, w, h, d, r, x, y, z) =>
     piece(g, new RoundedBoxGeometry(w, h, d, 4, r), color, x, y, z)
-  box(pad, 0x8db696, 0.486, 0.397, 0.109, 0.052, 0, -0.015, 0.043)
-  box(pad, 0xa2c8a9, 0.494, 0.385, 0.137, 0.064, 0, 0.013, 0.128)
-  const cloth = box(pad, 0xa8c6a9, 0.535, 0.439, 0.16, 0.08, 0, 0.031, 0.195)
+  box(pad, sponge.dark, 0.486, 0.397, 0.109, 0.052, 0, -0.015, 0.043)
+  box(pad, sponge.dark, 0.494, 0.385, 0.137, 0.064, 0, 0.013, 0.128)
+  const cloth = box(pad, sponge.light, 0.535, 0.439, 0.16, 0.08, 0, 0.031, 0.195)
   // Shallow creases across the folded cloth, in its own local coordinates.
   const fabric = cloth.geometry.attributes.position
   const shades = new Float32Array(fabric.count * 3)
@@ -48,12 +53,51 @@ export function careTools(parent, camera) {
     m.scale.set(w, h, d)
     return m
   }
+  for (const x of [-0.17, 0.17])
+    for (const y of [-0.06, 0.11]) {
+      oval(pad, sponge.dark, x, y, 0.28, 0.027, 0.024, 0.006)
+    }
+  for (const [x, y, r, z = 0.07] of [
+    [-0.17, 0.04, 0.13],
+    [0.16, -0.03, 0.15],
+    [0.08, 0.14, 0.12],
+    [-0.09, -0.12, 0.115],
+    [0.26, 0.19, 0.05],
+    [-0.24, 0.21, 0.038],
+    [0, 0, 0.165, 0.15],
+  ]) {
+    const bubble = oval(foam, soap.light, x, y, z, r, r, r)
+    bubble.material.roughness = 0.16
+    oval(foam, 0xffffff, x - r * 0.27, y + r * 0.48, z + r * 0.83, r * 0.19, r * 0.15, r * 0.09)
+  }
   // Pale bristles beneath the wooden back and a tapered handle.
   oval(brush, 0xffe6b2, 0, 0, 0.024, 0.142, 0.188, 0.06)
-  oval(brush, 0xd88747, 0, -0.246, 0.076, 0.051, 0.216, 0.042)
-  oval(brush, 0xe09350, 0, -0.401, 0.076, 0.065, 0.084, 0.046)
-  oval(brush, 0xbe7037, 0, 0, 0.07, 0.148, 0.196, 0.049)
-  oval(brush, 0xe69853, 0, 0, 0.092, 0.149, 0.198, 0.044)
+  oval(brush, wood.dark, 0, -0.246, 0.076, 0.051, 0.216, 0.042)
+  oval(brush, wood.light, 0, -0.401, 0.076, 0.065, 0.084, 0.046)
+  oval(brush, wood.dark, 0, 0, 0.07, 0.148, 0.196, 0.049)
+  oval(brush, wood.light, 0, 0, 0.092, 0.149, 0.198, 0.044)
+  function emblem(group, style, scale, z) {
+    if (!style.badge) return
+    const points = style.badge.map(([x, y]) => new T.Vector2(x * scale, -y * scale))
+    const shape = new T.Shape(points)
+    const stamp = piece(
+      group,
+      new T.ExtrudeGeometry(shape, {
+        depth: 0.008,
+        bevelSegments: 2,
+        bevelSize: 0.006,
+        bevelThickness: 0.004,
+      }),
+      0xfff4cd,
+      0,
+      0,
+      z,
+    )
+    stamp.material.side = T.DoubleSide
+  }
+  emblem(foam, soap, 0.011, 0.31)
+  emblem(pad, sponge, 0.012, 0.28)
+  emblem(brush, wood, 0.009, 0.134)
   const normal = new T.Vector3(),
     face = new T.Vector3(),
     axis = new T.Quaternion(),
@@ -64,6 +108,7 @@ export function careTools(parent, camera) {
   let strokeAngle = 0
   return {
     contact,
+    foamColor: new T.Color(soap.light).convertLinearToSRGB(),
     dispose: () => dispose(root),
     hide() {
       contact.w = 0
@@ -78,8 +123,8 @@ export function careTools(parent, camera) {
         return
       }
       brush.visible = tool === 'brush'
-      pad.visible = !brush.visible
-      cloth.material.color.setHex(tool === 'foam' ? 0xd1efff : 0xa8c6a9)
+      pad.visible = tool === 'sponge'
+      foam.visible = tool === 'foam'
       normal.copy(hit.normal ?? hit.face.normal).transformDirection(hit.object.matrixWorld)
       face.copy(z).applyQuaternion(camera.quaternion)
       normal.lerp(face, brush.visible ? 0.21 : 0.33).normalize()

@@ -1,4 +1,5 @@
 import { inRoom, interpolateView, samePet, sceneFade, viewDuration } from './transitions'
+import { backdrop, photoCrop, roomView } from './room'
 import { supper } from './supper'
 import { parcel } from './parcel'
 import { carrier } from './carrier'
@@ -20,6 +21,7 @@ import library from './room5.webp'
 
 export const backgrounds = [homeImage, mint, moon, greenhouse, kitchen, library, yardImage, winter]
 export const yardRoom = backgrounds.indexOf(yardImage)
+export const backdrops = backgrounds.map((url, i) => backdrop(url, i >= yardRoom))
 
 function sound() {
   let context, buffer, stroke, previous
@@ -149,6 +151,9 @@ export function scene(canvas, callbacks) {
     for (const pet of animals) pet.furDetail(full)
   }
   let view, cameraMove, aspect
+  function fitToy() {
+    if (item?.userData.margin) item.position.x = Math.min(1.373, width / 2 - item.userData.margin)
+  }
   function frameRoom(next) {
     view = next
     height = view.height
@@ -162,7 +167,8 @@ export function scene(canvas, callbacks) {
     still.position.set(0, view.elevation, 16)
     still.lookAt(0, 0, 0)
     still.updateProjectionMatrix()
-    yardMotion?.resize(width, height)
+    if (yardMotion) yardMotion.resize(width, height)
+    else fitToy()
   }
   function resize(animate = false) {
     const w = canvas.clientWidth,
@@ -172,17 +178,7 @@ export function scene(canvas, callbacks) {
     pixelRatio = Math.min(window.devicePixelRatio, 1.85, 1500 / Math.max(w, h))
     detail(!reduced)
     if (!animate) renderer.setSize(w, h, false)
-    const editor = config.mode === 'edit',
-      studio = config.mode === 'studio',
-      yard = config.mode === 'yard'
     const tall = config.pet?.kind === 0 && config.pet.ears === 1
-    height = Math.max(
-      editor ? (tall ? 10.3 : 8.2) : yard ? 9.2 : tall ? 7.34 : 5.86,
-      ((yard ? 7.6 : 3.14) * h) / w,
-    )
-    const delivery = config.mode === 'box' || config.mode === 'ready'
-    if (delivery) height = Math.max(8.65, (4.54 * h) / w)
-    if (config.mode === 'carrier') height = Math.max(8.45, (5.98 * h) / w)
     if (camera === orbit) {
       focus = tall ? 1.49 : config.pet.kind === 0 ? 1.041 : 1.22
       height = Math.max(
@@ -195,15 +191,19 @@ export function scene(canvas, callbacks) {
       orbit.setViewOffset(w, h, 0, Math.min(31, h * 0.058), w, h)
       return
     }
-    const [floor, elevation] = delivery
-      ? [0.602, 5.1]
-      : config.mode === 'meal'
-        ? [0.616, 5.82]
-        : yard
-          ? [0.634, (16 * tilt) / Math.sqrt(1 - tilt * tilt)]
-          : [editor ? 0.464 : studio ? 0.611 : 0.665, 3.4]
     aspect = w / h
-    const to = { height, floor, elevation }
+    const to = roomView(config.mode, tall, w, h)
+    if (config.mode === 'box' || config.mode === 'ready') {
+      Object.assign(to, { height: Math.max(8.65, 4.54 / aspect), floor: 0.602, elevation: 5.1 })
+    } else if (config.mode === 'carrier') {
+      to.height = Math.max(8.45, 5.98 / aspect)
+    } else if (config.mode === 'yard') {
+      Object.assign(to, {
+        height: Math.max(9.2, 7.6 / aspect),
+        floor: 0.634,
+        elevation: (16 * tilt) / Math.sqrt(1 - tilt * tilt),
+      })
+    }
     if (animate && view && !lowMotion.matches) {
       cameraMove = { from: view, to, elapsed: 0 }
       frameRoom(view)
@@ -259,12 +259,12 @@ export function scene(canvas, callbacks) {
     if (group && !opening && !lowMotion.matches) {
       // WebGL's default drawing buffer is discarded after compositing.
       renderer.render(world, camera)
-      fade.capture(backgrounds[config.room])
+      fade.capture(backdrops[config.room])
     }
     config = next
     tools?.dispose()
     if (group) dispose(group)
-    yardMotion = null
+    yardMotion = item = null
     animals = []
     group = new T.Group()
     world.add(group)
@@ -284,6 +284,7 @@ export function scene(canvas, callbacks) {
     else if (!['box', 'ready', 'carrier'].includes(mode)) {
       if (!yard) rug(group, rugId)
       item = toy(group, yard ? 1 : toyId)
+      if (!yard) fitToy()
     }
     animals = (yard ? pets : pet ? [pet] : []).map((p, i) => {
       const animal = createPet(group, p, dirty, yard)
@@ -300,7 +301,7 @@ export function scene(canvas, callbacks) {
       yardMotion.resize(width, height)
     }
     if (reduced) detail(false)
-    tools = mode === 'care' ? careTools(world, camera) : null
+    tools = mode === 'care' ? careTools(world, camera, config.styles) : null
     group.traverse((m) => {
       const uniforms = m.material?.uniforms
       if (!uniforms?.dirt) return
@@ -308,13 +309,14 @@ export function scene(canvas, callbacks) {
       if (tools) {
         uniforms.daylight.value = daylight
         uniforms.contact.value = tools.contact
+        uniforms.foamColor.value = tools.foamColor
       }
     })
     debris = dirty && pet ? leaves(animals[0].parts) : null
     progress = {
       coverage: tools ? coatCoverage(animals[0].parts) : null,
       ratio: 0,
-      washed: false,
+      stage: 'foam',
       rotated: false,
       guided: false,
       side: 1,
@@ -442,9 +444,9 @@ export function scene(canvas, callbacks) {
   }
   function clean(hit, kind, point, t) {
     const p = progress
-    if (p.finished) return
+    if (p.finished || (kind !== 'hand' && kind !== p.stage)) return
     const { part } = hit.object.userData
-    const radius = kind === 'foam' ? 0.416 : kind === 'brush' ? 0.409 : 0.314
+    const radius = kind === 'brush' ? 0.409 : 0.45
     const stroke = () => {
       debris.sweep(hit.point, radius)
       let polished = false
@@ -460,58 +462,55 @@ export function scene(canvas, callbacks) {
       if (isSweet && ++p.strokes[3] >= 4 && !p.secret) {
         p.secret = true
         celebrate()
-        callbacks.tip([config.name + ' нежится', 'Дай лапу!', 'Мур-р-р…'][config.pet.kind] + '  ♥')
+        callbacks.tip(['Как приятно!', 'Дай лапу!', 'Мур-р-р…'][config.pet.kind] + '  ♥')
       }
-    } else if (!p.washed && (kind === 'sponge' || kind === 'foam')) {
-      p.strokes[kind === 'foam' ? 1 : 0]++
-      stroke()
-      const wash = p.coverage(false)
-      p.ratio = wash.ratio
-      if (wash.complete && p.strokes[0] + p.strokes[1] >= 8) {
-        for (const m of animals[0].parts) m.userData.mask.rinse()
-        debris.show(false)
-        p.washed = true
-        p.guided = false
-        p.ratio = p.coverage(true).ratio
-        hint = false
-        callbacks.tool('brush')
-        callbacks.tip('Осталось расчесать шерстку')
+    } else {
+      const polished = stroke()
+      if (kind === 'brush' && !polished) return
+      const index = kind === 'foam' ? 1 : kind === 'sponge' ? 0 : 2
+      const minimum = kind === 'brush' ? 28 : 8
+      const count = ++p.strokes[index]
+      const coverage = p.coverage(kind)
+      p.ratio = Math.min(coverage.ratio, count / minimum)
+      if (coverage.complete && count >= minimum) {
+        tools.hide()
+        if (kind !== 'brush') {
+          for (const {
+            userData: { mask },
+          } of animals[0].parts) {
+            if (kind === 'foam') mask.lather()
+            else mask.rinse()
+          }
+          if (kind === 'sponge') debris.show(false)
+          p.stage = kind === 'foam' ? 'sponge' : 'brush'
+          p.guided = false
+          p.ratio = 0
+          callbacks.tip('')
+          callbacks.tool(p.stage)
+        } else {
+          p.finished = true
+          // Lift off once the camera has returned to the front.
+          if (config.pet.kind === 0) {
+            jump = t + 1.22
+            animals[0].celebrate(jump)
+          }
+          if (config.sound) music.play('happy')
+          if (config.pet.kind !== 0) desiredPitch = 0.272
+          target = Math.round(angle / (Math.PI * 2)) * Math.PI * 2 - 0.045
+          callbacks.done(p.strokes)
+        }
       } else if (!hint && !p.rotated && p.ratio > 0.52) {
         hint = true
         callbacks.tip('Веди по коврику вбок или вверх-вниз')
       }
-    } else if (kind === 'brush') {
-      if (!stroke()) {
-        if (!p.washed && !hint) {
-          callbacks.tip('Сначала смой грязь на этом месте')
-          hint = true
-        }
-        return
-      }
-      p.strokes[2]++
-      const groom = p.coverage(true)
-      if (p.washed) p.ratio = groom.ratio
-      if (p.washed && groom.complete && p.strokes[2] >= 28) {
-        p.finished = true
-        tools.hide()
-        // Lift off once the camera has returned to the front.
-        if (config.pet.kind === 0) {
-          jump = t + 1.22
-          animals[0].celebrate(jump)
-        }
-        if (config.sound) music.play('happy')
-        if (config.pet.kind !== 0) desiredPitch = 0.272
-        target = Math.round(angle / (Math.PI * 2)) * Math.PI * 2 - 0.045
-        callbacks.done(p.strokes)
-      }
     }
-    const ratio = p.washed ? Math.min(p.ratio, p.strokes[2] / 28) : p.ratio
+    const ratio = p.ratio
     if (ratio > 0.9 && !p.guided && !p.finished) {
       p.guided = true
       callbacks.tip('«Повернуть» покажет, где ещё осталось пройтись')
     }
     callbacks.change({
-      washed: p.washed,
+      stage: p.stage,
       percent: p.finished ? 100 : Math.min(99, Math.floor(100 * ratio)),
       secret: p.secret,
     })
@@ -632,14 +631,14 @@ export function scene(canvas, callbacks) {
       const h = Math.round((w * canvas.height) / canvas.width)
       out.width = w * (pair ? 2 : 1)
       out.height = h
-      const scale = Math.max(w / img.width, h / img.height)
+      const crop = photoCrop(img, w, h, config.room >= yardRoom)
       for (let i = 0; i < (pair ? 2 : 1); i++) {
         ctx.save()
         ctx.translate(i * w, 0)
         ctx.beginPath()
         ctx.rect(0, 0, w, h)
         ctx.clip()
-        ctx.drawImage(img, (w - img.width * scale) * 0.5, 0, img.width * scale, img.height * scale)
+        ctx.drawImage(img, ...crop)
         if (pair) {
           animals[0].finishCoat(0)
           debris?.show(!i)
@@ -695,7 +694,7 @@ export function scene(canvas, callbacks) {
       fade.cancel()
       if (group) dispose(group)
       animals = []
-      yardMotion = null
+      yardMotion = item = null
       tools?.dispose()
       tools = null
       parcelMotion = cameraMove = food = dish = crate = null
@@ -707,7 +706,7 @@ export function scene(canvas, callbacks) {
     turn: () => {
       if (tools) {
         progress.rotated = true
-        const { view } = progress.coverage(progress.washed)
+        const { view } = progress.coverage(progress.stage)
         if (view && progress.ratio > 0.75) {
           const next = nextView(view, angle, pitch, progress.side)
           target = next.angle

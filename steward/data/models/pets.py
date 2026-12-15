@@ -39,3 +39,6 @@ class PetHome:
     paid: str = ""
     bonus: str = ""
     revision: int = 0
+    foam: int = 0
+    sponge: int = 0
+    brush: int = 0

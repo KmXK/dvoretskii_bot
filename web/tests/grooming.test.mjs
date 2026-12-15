@@ -14,10 +14,12 @@ function coat() {
 const front = new Vector3(0, 1, 1)
 const back = new Vector3(0, 1, -1)
 
-test('a wipe is local, scores only once, and allows brushing before the other side is washed', () => {
+test('a wipe requires foam, is local and scores only once', () => {
   const mask = coat()
   const original = mask.texture.image.data.slice()
   assert.equal(mask.stroke(front, 0.3, 'brush'), 0)
+  assert.equal(mask.stroke(front, 0.32, 'sponge'), 0)
+  mask.lather()
   const score = mask.stroke(front, 0.32, 'sponge')
   assert.ok(score > 0 && score < mask.total)
   assert.equal(mask.stroke(front, 0.32, 'sponge'), 0)
@@ -30,14 +32,17 @@ test('a wipe is local, scores only once, and allows brushing before the other si
   assert.ok(mask.texture.image.data.every((byte) => !byte))
 })
 
-test('foam fades without bringing dirt back and the final rinse clears residue', () => {
+test('foam stays until the sponge passes, and the final rinse clears residue', () => {
   const mask = coat()
   const data = mask.texture.image.data
   const channel = (offset) => data.some((byte, i) => i % 4 === offset && byte > 0)
-  mask.stroke(front, 0.41, 'foam')
+  const before = data.slice()
+  assert.ok(mask.stroke(front, 0.41, 'foam') > 0)
   assert.ok(channel(1))
   for (let i = 0; i < 120; i++) mask.fade(1 / 60)
-  assert.ok(!channel(1) && channel(0))
+  assert.ok(channel(1) && channel(0))
+  assert.ok(data.every((v, i) => i % 4 === 1 || v === before[i]))
+  assert.equal(mask.stroke(front, 0.28, 'brush'), 0)
   assert.equal(mask.stroke(front, 0.41, 'foam'), 0)
   mask.rinse()
   for (let i = 0; i < 120; i++) mask.fade(1 / 60)
@@ -46,6 +51,7 @@ test('foam fades without bringing dirt back and the final rinse clears residue',
 
 test('brushing rewards new surface and preserves combed fur when switching tools', () => {
   const mask = coat()
+  mask.lather()
   mask.stroke(front, 0.41, 'sponge')
   assert.ok(mask.stroke(front, 0.28, 'brush') > 0)
   assert.equal(mask.stroke(front, 0.28, 'brush'), 0)
@@ -61,6 +67,7 @@ test('brushing rewards new surface and preserves combed fur when switching tools
   assert.equal(mask.stroke(back, 0.28, 'brush'), 0)
   assert.equal(mask.brushedSurface, false)
   mask.reset(true)
+  mask.lather()
   mask.stroke(front, 0.41, 'sponge')
   assert.ok(mask.stroke(front, 0.28, 'brush') > 0)
 })
@@ -68,6 +75,7 @@ test('brushing rewards new surface and preserves combed fur when switching tools
 test('the final wash wets the remaining dirt but leaves brushed patches dry', () => {
   const mask = coat()
   const data = mask.texture.image.data
+  mask.lather()
   mask.stroke(front, 0.41, 'sponge')
   mask.stroke(front, 0.3, 'brush')
   const before = data.slice()
@@ -104,27 +112,34 @@ test('brushing dries the clean muzzle, and replay restores its damp coat', () =>
   mask.reset(false)
   assert.ok(data.every((byte) => !byte))
 })
-test('a remaining patch blocks both transitions even with a mostly clean coat', () => {
+test('a remaining patch blocks completion of each stage even with a mostly clean coat', () => {
   const mesh = new Mesh(new SphereGeometry(1, 96, 64))
   mesh.position.y = 1.1
   const mask = dirt('body', true, mesh.geometry)
   mesh.userData.mask = mask
   const check = coatCoverage([mesh])
   const p = new Vector3(0, 0, 1)
+  mask.stroke(p, 2.25, 'foam')
+  assert.ok(check('foam').ratio > 0.76)
+  assert.ok(!check('foam').complete)
+  assert.equal(check('sponge').ratio, 0)
+  mask.stroke(new Vector3(0, 0, -1), 1.5, 'foam')
+  assert.ok(check('foam').complete)
+  mask.lather()
   mask.stroke(p, 2.25, 'sponge')
-  assert.ok(check(false).ratio > 0.76)
-  assert.ok(!check(false).complete)
-  assert.ok(Math.cos(check(false).view.angle) < 0)
+  assert.ok(check('sponge').ratio > 0.76)
+  assert.ok(!check('sponge').complete)
+  assert.ok(Math.cos(check('sponge').view.angle) < 0)
   mask.stroke(new Vector3(0, 0, -1), 1.5, 'sponge')
-  assert.ok(check(false).complete)
+  assert.ok(check('sponge').complete)
   mask.stroke(p, 2.55, 'brush')
-  assert.ok(check(true).ratio > 0.76)
-  assert.ok(!check(true).complete)
+  assert.ok(check('brush').ratio > 0.76)
+  assert.ok(!check('brush').complete)
   mask.stroke(new Vector3(0, 0, -1), 1.6, 'brush')
-  assert.ok(check(true).complete)
+  assert.ok(check('brush').complete)
   mask.reset(true)
-  assert.equal(check(false).ratio, 0)
-  assert.equal(check(true).ratio, 0)
+  assert.equal(check('sponge').ratio, 0)
+  assert.equal(check('brush').ratio, 0)
 })
 
 test('a damp muzzle counts towards brushing even when no washing is needed there', () => {
@@ -133,10 +148,10 @@ test('a damp muzzle counts towards brushing even when no washing is needed there
   const mask = dirt('head', true, mesh.geometry)
   mesh.userData.mask = mask
   const check = coatCoverage([mesh])
-  assert.equal(check(true).ratio, 0)
+  assert.equal(check('brush').ratio, 0)
   mask.stroke(new Vector3(0, 0, 1), 0.4, 'brush')
   assert.ok(mask.brushedSurface)
-  assert.ok(check(true).ratio > 0)
+  assert.ok(check('brush').ratio > 0)
 })
 
 test('cat and dog fully close and reopen their eyes even at 15 fps', () => {

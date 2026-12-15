@@ -8,7 +8,7 @@
   box-shadow: var(--lift);
   text-align: center;
 }
-.paw-tag small {
+.paw-tag > small {
   display: block;
   font-weight: 700;
 }
@@ -16,8 +16,69 @@
   padding: 6px 15px;
   font-size: 14px;
 }
-.paw-dock:has(button:nth-child(2):last-child) {
-  grid-template-columns: repeat(2, 1fr);
+.paw-dock:has(button:nth-child(5)) button {
+  font-size: clamp(10px, 2.98cqw, 13px);
+  padding-inline: 0;
+}
+.paw-wallet {
+  margin-left: auto;
+  padding: 5px 12px;
+  border-radius: 22px;
+  background: #ffe6b7;
+}
+.paw-shop {
+  display: grid;
+  gap: 14px;
+  margin-top: 12px;
+}
+.paw-tools,
+.paw-variants {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.paw-tools {
+  background: #f6e5cb;
+  border-radius: 24px;
+  padding: 4px;
+  font-size: 15px;
+}
+.paw-tools button[aria-pressed='true'] {
+  background: var(--cream);
+  box-shadow: var(--lift);
+  border-radius: 24px;
+}
+.paw-variants button {
+  background: #f9ecd4;
+  border: 2px solid transparent;
+  border-radius: 18px;
+  flex-direction: column;
+  padding: 8px 0;
+  font-size: clamp(10px, 2.9cqw, 13px);
+}
+.paw-variants span {
+  min-height: 17px;
+}
+.paw-variants button[aria-pressed='true'] {
+  border-color: #ef815e;
+  background: #ffe0b6;
+}
+.paw-preview {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  background: radial-gradient(ellipse closest-side, var(--tint), transparent);
+  font-size: 20px;
+}
+.paw-preview svg {
+  height: clamp(65px, 13cqh, 120px);
+  filter: drop-shadow(0 6px 0 #99563720);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .paw-preview svg {
+    animation: paw-reveal 0.21s ease-out;
+  }
 }
 .paw-swatches.room {
   display: grid;
@@ -28,7 +89,27 @@
   height: min(7cqh, 65px);
 }
 .paw-swatches.toy {
-  gap: 4px;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+}
+.paws .paw-swatches.toy button {
+  justify-self: center;
+  width: min(100%, 50px);
+}
+.paw-swatches.toy svg {
+  width: 82%;
+  height: auto;
+}
+@container (height < 750px) {
+  .paw-swatches.room {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .paws .paw-studio {
+    padding-block: 10px max(14px, env(safe-area-inset-bottom));
+    gap: 1.5cqh;
+  }
 }
 .paw-studio .paw-row {
   font-size: 14px;

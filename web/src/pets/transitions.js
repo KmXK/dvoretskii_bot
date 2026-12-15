@@ -34,7 +34,7 @@ export function sceneFade(canvas) {
     still.width = canvas.width
     still.height = canvas.height
     still.getContext('2d').drawImage(canvas, 0, 0)
-    still.style.background = 'url(' + background + ') center top/cover'
+    still.style.background = background
     still.style.pointerEvents = 'none'
     still.setAttribute('aria-hidden', 'true')
     canvas.after(still)

@@ -38,27 +38,37 @@ export function coatCoverage(parts) {
     const surface = Array.from(pixels.values(), ({ p }) => p).filter(
       ({ data, index }) => data[index] || data[index + 3],
     )
-    if (surface.length) views.push({ angle, pitch, surface })
+    if (surface.length)
+      views.push({ angle, pitch, surface, dirty: surface.filter(({ data, index }) => data[index]) })
   }
   for (let i = 0; i < 8; i++) project((i * Math.PI) / 4, 0.22)
   for (let i = 0; i < 4; i++) project((i * Math.PI) / 2, 0.86)
 
-  return (brush) => {
+  return (tool) => {
     let count = 0,
       total = 0,
       worst = 0,
       view = null
-    for (const { surface, angle, pitch } of views) {
+    for (const { surface, dirty, angle, pitch } of views) {
+      const area = tool === 'brush' ? surface : dirty
+      if (!area.length) continue
       let left = 0
-      for (const { data, index } of surface) {
-        if (brush ? data[index + 2] < 128 : data[index] > 72) left++
+      for (const { data, index } of area) {
+        if (
+          tool === 'brush'
+            ? data[index + 2] < 128
+            : tool === 'foam'
+              ? data[index + 1] < 180
+              : data[index] > 72 || data[index + 1] > 72
+        )
+          left++
       }
-      if (left / surface.length > worst) {
-        worst = left / surface.length
+      if (left / area.length > worst) {
+        worst = left / area.length
         view = { angle, pitch }
       }
       count += left
-      total += surface.length
+      total += area.length
     }
     // Allow isolated specks, but never finish with a large patch on one side.
     const ratio = 1 - count / Math.max(1, total)
