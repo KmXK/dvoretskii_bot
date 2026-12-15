@@ -26,3 +26,15 @@ test('the floor stays below the walls for both interior formats, even on wide sc
   assert.match(backdrop('yard', true), /center 0%/)
   assert.ok(photoCrop({ width: 508, height: 1024 }, 672, 800, true)[1] === 0)
 })
+
+test('feeding keeps the home camera and the floor fixed', () => {
+  for (const tall of [true, false]) {
+    for (const [w, h] of [
+      [320, 568],
+      [390, 844],
+      [672, 800],
+    ]) {
+      assert.deepEqual(roomView('meal', tall, w, h), roomView('home', tall, w, h))
+    }
+  }
+})

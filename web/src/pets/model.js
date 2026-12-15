@@ -210,7 +210,10 @@ function muzzle(head, face, kind, small) {
     ray.ray.origin.set(x, y + dy, 2)
     return [x, dy, ray.intersectObject(face, false)[0].point.z - z + (dog ? 0.018 : 0.011)]
   }
-  const corner = dog ? -0.145 : -0.077
+  // The rabbit's lip is painted by the fur shader at y = -0.416.
+  const corner = rabbit ? -0.416 - y : dog ? -0.145 : -0.077
+  // Rest-space lip centre in head coordinates, including each muzzle's depth.
+  head.userData.mouth = new T.Vector3(...lip(0, corner)).add(nose.position)
   if (!rabbit) line(nose, '#583333', [lip(0, -0.02), lip(0, corner * 0.6), lip(0, corner)], 0.008)
   for (const s of [-1, 1]) {
     if (!rabbit)
@@ -315,7 +318,8 @@ export function createPet(parent, pet, dirty = false, small = false) {
   shadow(root, 0, -0.13, rabbit ? 3 : 2.55, 3.98)
   const body = fur(pose, 'body')
   const baseHeight = [1.268, 1.827, 1.846][kind]
-  const head = group(pose, 0, baseHeight, [0.865, 0.511, 0.729][kind])
+  const baseDepth = [0.865, 0.511, 0.729][kind]
+  const head = group(pose, 0, baseHeight, baseDepth)
   if (rabbit) head.scale.set(0.966, 1.014, 0.918)
   if (dog) head.scale.set(0.938, 0.973, 0.892)
   if (cat) head.scale.set(0.884, 0.938, 0.829)
@@ -388,11 +392,21 @@ export function createPet(parent, pet, dirty = false, small = false) {
   }
   let affection = 0,
     relaxed = 0
-  function animate(t, love = 0, secret = 0, step = 0, jump = 0, dt = 0.033, lift = 0, turning = 0) {
+  function animate(
+    t,
+    love = 0,
+    secret = 0,
+    step = 0,
+    jump = 0,
+    dt = 0.033,
+    lift = 0,
+    turning = 0,
+    feeding = 0,
+  ) {
     affection += (love - affection) * (1 - Math.exp(-dt * 12))
     // The tips of the ears follow the head with a short delay.
     relaxed += (affection - relaxed) * (1 - Math.exp(-dt * 7))
-    const blink = Math.max(affection, eyelids(t, kind))
+    const blink = Math.max(affection, feeding, eyelids(t, kind))
     const look = Math.tanh(2.4 * Math.sin(t * (cat ? 1.38 : 1.08) + kind)) * (1 - affection)
     const listen = Math.max(0, Math.cos(t * (cat ? 1.32 : 1.05) - kind)) ** 4 * (1 - affection)
     const breathing = Math.sin(t * 2.7)
@@ -425,17 +439,18 @@ export function createPet(parent, pet, dirty = false, small = false) {
       head.rotation.z += 0.213 * curious
       head.rotation.x -= 0.152 * attentive + 0.257 * upright
       head.rotation.y = T.MathUtils.lerp(T.MathUtils.lerp(head.rotation.y, 0.137, upright), -0.247, curious)
-      head.position.z = 0.865 + 0.051 * affection
     } else {
       head.rotation.z += (dog ? 0.161 : -0.077) * listen
       head.rotation.y += 0.086 * look
       head.rotation.x += (cat ? 0.057 : 0.023) * blink - 0.041 * listen
     }
+    head.position.z = baseDepth + (rabbit ? 0.051 * affection : 0)
     head.position.y = baseHeight - (rabbit ? 0.13 : 0.061) * affection + 0.015 * breathing + 0.029 * step ** 2
     head.position.y += 0.28 * upright - 0.069 * settle + 0.152 * attentive
-    sniff(t, affection > 0.3 || jump > 0.1 || Math.sin(1.7 * t) > 0.485, dt)
+    sniff(t, !feeding && (affection > 0.3 || jump > 0.1 || Math.sin(1.7 * t) > 0.485), dt)
     for (const m of coatLayers) {
       const u = m.material.uniforms
+      u.feeding.value = feeding
       u.stepSize.value = step
       u.liftPhase.value = lift
       u.turn.value = turning

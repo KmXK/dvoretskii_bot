@@ -167,7 +167,7 @@ const vertexShader = `
   varying vec2 coord;
   varying float pressure;
   varying vec3 n,p;
-  uniform float time,stepSize,liftPhase,secret,turn,sniff,curl;
+  uniform float time,stepSize,liftPhase,secret,turn,sniff,curl,feeding;
   uniform int kind,part;
   uniform vec4 contact;
   #ifdef SUDS
@@ -203,6 +203,12 @@ const vertexShader = `
       v.y+=.162*tip*tip*curl;
     }
     if(part==2){
+      // Follow the lowering head through the shoulders, keeping the paws planted.
+      if(feeding>0.){
+        float neck=feeding*smoothstep(.38,1.82,p.y)*smoothstep(-.65,.62,p.z);
+        v.z+=neck*(kind==0?.42:.28);
+        v.y-=neck*(kind==0?.09:kind==1?.36:.5);
+      }
       float leg=1.-smoothstep(.1,kind==0?.45:.76,p.y);
       float front=smoothstep(-.19,.19,p.z)*2.-1.;
       float side=smoothstep(-.14,.14,p.x)*2.-1.;
@@ -512,6 +518,7 @@ export function furMaterial(pet, part, mask, fluff = 0) {
     finish: 0,
     curl: 0,
     time: 0,
+    feeding: 0,
     stepSize: 0,
     liftPhase: 0,
     secret: 0,

@@ -37,11 +37,19 @@ function salmon(bite) {
 }
 
 const treats = [carrot, biscuit, salmon]
+const interval = 0.44
+const firstBite = 0.81
+const foodHeight = (layer) => 0.55 - 0.078 * layer
+export function feedingPose(age) {
+  return T.MathUtils.smoothstep(age, 0.17, 0.76) * (1 - T.MathUtils.smoothstep(age, 2.4, 3.04))
+}
+
 export function supper(parent, kind, still = false) {
   const dish = new T.Group()
   parent.add(dish)
-  const distance = kind === 0 ? 1.94 : 1.61
-  dish.position.y = 0.027
+  const distance = [1.93, 1.53, 1.4][kind]
+  const reach = -0.06
+  dish.position.y = 0.012
   shadow(dish, 0, 0, 1.98, 1.82)
   const glaze = [0x57b8a5, 0xe87559, 0x829edb][kind]
   function pottery(profile, color) {
@@ -118,27 +126,46 @@ export function supper(parent, kind, still = false) {
       for (const s of [-1, 1]) {
         const bite = new T.Group()
         portion.add(bite)
-        bite.position.set(s * (i === 0 ? 0.126 : 0.201), 0.508 - 0.092 * i, s * (i === 0 ? 0.078 : 0.191))
+        bite.position.set(s * (i === 0 ? 0.126 : 0.144), 0.508 - 0.092 * i, s * (i === 0 ? 0.078 : 0.12))
         bite.rotation.set(0.27 * s, 0.47 + i * 1.5 + (s === 1 ? Math.PI : 0), s * 0.08)
         treats[kind](bite)
       }
     }
   }
-  const interval = 0.44
+  const offset = new T.Vector3()
   return (age, nibble, head) => {
-    const bite = Math.cos(((age - 0.81) * 2 * Math.PI) / interval)
-    head.rotation.x += nibble * (0.46 + 0.082 * bite)
-    head.position.y -= nibble * ([0.11, 0.58, 0.73][kind] + 0.049 * bite)
-    const arrive = T.MathUtils.smoothstep(age, 0, 0.42)
+    const arrive = T.MathUtils.smoothstep(age, 0.12, 0.51)
     const leave = T.MathUtils.smoothstep(age, 2.92, 3.4)
     const visible = still ? 1 : arrive * (1 - leave)
     dish.scale.setScalar(visible)
-    dish.position.z = distance + 0.87 * (1 - visible)
+    dish.position.z = distance + 0.55 * (1 - visible)
+
+    // Lower the mouth to the top of the remaining food at each bite.
+    // The head pivots at a different distance from the lips for every species.
+    const phase = (age - firstBite) / interval
+    const chew = 0.5 - 0.5 * Math.cos(phase * Math.PI * 2)
+    const depth = T.MathUtils.clamp(phase, 0, 3)
+    const height = foodHeight(depth)
+    if (nibble > 0) {
+      const pitch = [0.61, 0.65, 0.79][kind] + 0.065 * depth - 0.045 * chew
+      head.rotation.set(
+        T.MathUtils.lerp(head.rotation.x, pitch, nibble),
+        head.rotation.y * (1 - nibble),
+        head.rotation.z * (1 - nibble),
+      )
+      offset.copy(head.userData.mouth).multiply(head.scale).applyQuaternion(head.quaternion)
+      head.position.y = T.MathUtils.lerp(
+        head.position.y,
+        dish.position.y + height + 0.043 * chew - offset.y,
+        nibble,
+      )
+      head.position.z = T.MathUtils.lerp(head.position.z, distance + reach - offset.z, nibble)
+    }
     for (const [i, portion] of portions.entries()) {
-      const t = age - 0.77 - i * interval
-      const eat = T.MathUtils.smoothstep(t, 0, 0.26)
+      const t = age - firstBite - i * interval
+      const eat = T.MathUtils.smoothstep(t, -0.05, 0.2)
       portion.scale.setScalar(1 - eat)
-      portion.position.set(0, 0.46 * eat, -0.23 * eat)
+      portion.position.set(0, foodHeight(i) * eat, reach * eat)
       portion.visible = eat < 1
     }
     return leave === 1

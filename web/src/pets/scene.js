@@ -1,6 +1,6 @@
 import { inRoom, interpolateView, samePet, sceneFade, viewDuration } from './transitions'
 import { backdrop, photoCrop, roomView } from './room'
-import { supper } from './supper'
+import { supper, feedingPose } from './supper'
 import { parcel } from './parcel'
 import { carrier } from './carrier'
 import { coatCoverage, nextView } from './coverage'
@@ -220,15 +220,20 @@ export function scene(canvas, callbacks) {
     parcelMotion,
     completed
 
+  const turnSpeed = 5.2
   function setMeal() {
     if (dish) dispose(dish)
     food = dish = null
     if (config.mode === 'meal') {
       dish = new T.Group()
-      group.add(dish)
+      // Keep the bowl and the mouth in one coordinate system during turns.
+      animals[0].root.add(dish)
+      love = secret = jump = 0
       food = supper(dish, config.pet.kind, lowMotion.matches)
-      target = Math.round(angle / (2 * Math.PI)) * 2 * Math.PI - 0.115
+      const facing = config.pet.kind === 0 ? -0.115 : -0.38
+      target = Math.round((angle - facing) / (2 * Math.PI)) * 2 * Math.PI + facing
       if (lowMotion.matches) angle = target
+      else age = -Math.max(0, Math.abs(target - angle) / turnSpeed - 0.1)
     }
   }
   function setup(next) {
@@ -362,7 +367,7 @@ export function scene(canvas, callbacks) {
     if (yardMotion) {
       yardMotion.update(dt)
     } else {
-      angle += T.MathUtils.clamp((target - angle) * (1 - Math.exp(-dt * 12)), -dt * 5.2, dt * 5.2)
+      angle += T.MathUtils.clamp((target - angle) * (1 - Math.exp(-dt * 12)), -dt * turnSpeed, dt * turnSpeed)
       const animal = animals[0]
       if (tools) {
         tools.animate(dt)
@@ -401,16 +406,17 @@ export function scene(canvas, callbacks) {
       const footprint = [tools ? 3.06 : 3.26, 3.21, 3.55][config.pet.kind]
       if (!crate) animal.root.scale.setScalar(Math.min(1, width / (2.78 + (footprint - 2.78) * side)))
       const flight = T.MathUtils.clamp((jump - t) * 1.6, 0, 1)
-      const nibble = food
-        ? T.MathUtils.smoothstep(age, 0, 0.65) * (1 - T.MathUtils.smoothstep(age, 2.4, 3))
-        : 0
+      const nibble = food ? feedingPose(age) : 0
       animal.animate(
         t,
-        food ? nibble : T.MathUtils.clamp((love - t) * 3, 0, 1),
+        T.MathUtils.clamp((love - t) * 3, 0, 1),
         T.MathUtils.clamp((secret - t) * 2, 0, 1),
         0,
         4 * flight * (1 - flight),
         dt,
+        0,
+        0,
+        nibble,
       )
       if (food && food(age, nibble, animal.head) && !completed) {
         completed = true

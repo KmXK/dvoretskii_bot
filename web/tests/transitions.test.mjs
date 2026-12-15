@@ -61,7 +61,7 @@ test('the bowl enters and withdraws before the end of the meal', () => {
   const bowl = room.children[0]
   assert.equal(feed(0, 0, head), false)
   assert.equal(bowl.scale.x, 0)
-  feed(1, 1, head)
+  feed(1, 0, head)
   assert.equal(bowl.scale.x, 1)
   assert.equal(feed(3.2, 0, head), false)
   assert.ok(bowl.scale.x > 0 && bowl.scale.x < 1)

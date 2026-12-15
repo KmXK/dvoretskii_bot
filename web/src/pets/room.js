@@ -20,12 +20,11 @@ export function roomView(mode, tall, w, h) {
   const compact = Math.max(0, Math.min(1, (780 - h) / 220))
   const studio = mode === 'studio'
   const edit = mode === 'edit'
-  const meal = mode === 'meal'
   const zoomOut = edit ? 1.21 : studio ? 1.12 : 1 + 0.12 * compact
-  const floor = studio ? 0.59 : edit || meal ? 0.616 : 0.665 - 0.04 * compact
+  const floor = studio ? 0.59 : edit ? 0.616 : 0.665 - 0.04 * compact
   return {
     height: Math.max((tall ? 7.34 : 5.86) * zoomOut, (3.14 * h) / w),
     floor,
-    elevation: meal ? 5.82 : 3.4,
+    elevation: 3.4,
   }
 }
