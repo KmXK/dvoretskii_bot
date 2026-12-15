@@ -6,6 +6,7 @@ import { height, unit, width, depth, edgeX, edgeZ, placementMarker } from '../sr
 import { parkInput, obstaclesFromDepth } from '../src/pets/parkInput.js'
 import { parkXR, tablePose } from '../src/pets/parkXR.js'
 import { depthMask } from '../src/pets/parkDepth.js'
+import { parkCamera } from '../src/pets/parkCamera.js'
 
 function setup() {
   const animal = { kind: 1, root: new Group(), animate() {} }
@@ -117,6 +118,18 @@ test('placement skips lost poses and vertical surfaces', () => {
   assert.equal(tablePose(frame(wall, table)), table.transform.position)
 })
 
+function withNavigator(t, value) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value,
+  })
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'navigator', original)
+    else delete globalThis.navigator
+  })
+}
+
 test('AR keeps the park fixed after placement, handles tracking loss and restores the preview', async (t) => {
   const { input, play } = setup()
   const session = new EventTarget()
@@ -152,15 +165,7 @@ test('AR keeps the park fixed after placement, handles tracking loss and restore
     },
     async setSession() {},
   }
-  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
-  Object.defineProperty(globalThis, 'navigator', {
-    configurable: true,
-    value: { xr: { requestSession: async () => session } },
-  })
-  t.after(() => {
-    if (original) Object.defineProperty(globalThis, 'navigator', original)
-    else delete globalThis.navigator
-  })
+  withNavigator(t, { xr: { requestSession: async () => session } })
   const controller = parkXR({ xr }, {}, park, marker, input, play, (mode) => modes.push(mode))
   const transform = { matrix: new Matrix4().elements, position: new Vector3(0, 0, -0.5) }
   const frame = {
@@ -269,4 +274,82 @@ test('occlusion uses each eye’s own depth buffer and releases it on exit', () 
   left.dispose()
   right.dispose()
   assert.equal(park.children.length, 0)
+})
+
+test('a late response to a stalled AR request cannot take over a retry', async (t) => {
+  const { input, play } = setup()
+  const modes = []
+  const xr = { setReferenceSpaceType() {}, setFramebufferScaleFactor() {} }
+  const controller = parkXR({ xr }, {}, new Group(), new Group(), input, play, (mode) => modes.push(mode))
+  const attempts = []
+  withNavigator(t, {
+    xr: { requestSession: (_, options) => new Promise((resolve) => attempts.push({ options, resolve })) },
+  })
+  let timeout
+  t.mock.method(globalThis, 'setTimeout', (callback, ms) => {
+    assert.equal(ms, 12000)
+    timeout = callback
+  })
+  const first = controller.start()
+  assert.equal(modes.at(-1), 'starting')
+  timeout()
+  assert.equal(modes.at(-1), 'timeout')
+  const second = controller.start(true)
+  assert.ok(attempts[0].options.depthSensing)
+  assert.deepEqual(attempts[1].options.optionalFeatures, ['dom-overlay'])
+  let ended = 0
+  const late = {
+    async end() {
+      ended++
+    },
+  }
+  attempts[0].resolve(late)
+  await first
+  assert.equal(modes.at(-1), 'starting')
+  controller.stop()
+  attempts[1].resolve(late)
+  await second
+  assert.equal(ended, 2)
+  assert.equal(modes.at(-1), 'preview')
+  assert.ok(!controller.active)
+})
+
+test('camera stops video tracks on close and when permission arrives after cancellation', async (t) => {
+  let grant
+  withNavigator(t, {
+    mediaDevices: {
+      getUserMedia: (options) => {
+        assert.equal(options.audio, false)
+        assert.equal(options.video.facingMode.ideal, 'environment')
+        return new Promise((resolve) => {
+          grant = resolve
+        })
+      },
+    },
+  })
+  const modes = []
+  const video = { async play() {} }
+  const camera = parkCamera(video, (mode) => modes.push(mode))
+  let stopped = 0
+  const track = Object.assign(new EventTarget(), {
+    stop() {
+      stopped++
+    },
+  })
+  const stream = { getTracks: () => [track], getVideoTracks: () => [track] }
+  const first = camera.start()
+  camera.stop()
+  grant(stream)
+  await first
+  assert.equal(stopped, 1)
+  assert.equal(video.srcObject, null)
+  const second = camera.start()
+  grant(stream)
+  await second
+  assert.equal(modes.at(-1), 'camera')
+  assert.equal(video.srcObject, stream)
+  camera.stop()
+  assert.equal(stopped, 2)
+  assert.equal(video.srcObject, null)
+  assert.equal(modes.at(-1), 'preview')
 })

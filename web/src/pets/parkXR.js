@@ -55,7 +55,14 @@ export function parkXR(renderer, overlay, park, marker, input, play, status, tap
       if (ray.direction.y < 0) tap(ray.at(-ray.origin.y / ray.direction.y, new Vector3()))
     }
   }
-  function restore() {
+  function ended() {
+    restore('preview')
+  }
+
+  function restore(mode) {
+    clearTimeout(pending?.timer)
+    pending = null
+    session?.removeEventListener('end', ended)
     clearMasks()
     input.reset()
     play.obstacles = []
@@ -68,45 +75,61 @@ export function parkXR(renderer, overlay, park, marker, input, play, status, tap
     park.position.set(0, 0, 0)
     park.rotation.y = 0
     park.scale.setScalar(1)
-    if (!disposed) status('preview')
+    if (!disposed) status(mode)
   }
 
-  async function start() {
-    if (session || pending) return
-    pending = true
+  function stop(mode = 'preview') {
+    const current = session
+    restore(mode)
+    return current?.end().catch(() => {})
+  }
+
+  async function start(basic = false) {
+    if (session || pending || disposed) return
+    // requestSession cannot be aborted. Retire this attempt on timeout and close
+    // any session it delivers later without disturbing a retry or camera preview.
+    const attempt = { timer: setTimeout(() => stop('timeout'), 12000) }
+    pending = attempt
     status('starting')
     try {
-      const next = await navigator.xr.requestSession('immersive-ar', {
+      const options = {
         requiredFeatures: ['hit-test'],
-        optionalFeatures: ['dom-overlay', 'depth-sensing', 'hand-tracking'],
+        optionalFeatures: ['dom-overlay'],
         domOverlay: { root: overlay },
-        depthSensing: {
+      }
+      if (!basic) {
+        options.optionalFeatures.push('depth-sensing', 'hand-tracking')
+        options.depthSensing = {
           usagePreference: ['cpu-optimized'],
           dataFormatPreference: ['luminance-alpha', 'float32'],
-        },
-      })
-      if (disposed) return next.end()
+        }
+      }
+      const next = await navigator.xr.requestSession('immersive-ar', options)
+      if (pending !== attempt) return next.end().catch(() => {})
       session = next
+      clearTimeout(attempt.timer)
+      attempt.timer = setTimeout(() => stop('timeout'), 12000)
       scan()
-      const ready = xr.setSession(next)
-      next.addEventListener('end', restore, { once: true })
-      await ready
+      next.addEventListener('end', ended, { once: true })
+      await xr.setSession(next)
       if (session !== next) return
       const space = await next.requestReferenceSpace('viewer')
+      if (session !== next) return
       const hits = await next.requestHitTestSource({ space })
       if (session !== next) return hits.cancel()
       source = hits
       next.addEventListener('select', select)
+      clearTimeout(attempt.timer)
+      pending = null
     } catch (error) {
-      await session?.end().catch(() => {})
-      if (!disposed)
-        status(error.name === 'NotAllowedError' || error.name === 'SecurityError' ? 'denied' : 'unsupported')
-    } finally {
-      pending = false
+      if (pending !== attempt) return
+      const denied = error.name === 'NotAllowedError' || error.name === 'SecurityError'
+      stop(denied ? 'denied' : error.name === 'InvalidStateError' ? 'busy' : 'unsupported')
     }
   }
 
   function update(frame, time) {
+    if (!session) return
     for (const mask of masks) mask.mesh.visible = false
     const space = xr.getReferenceSpace()
     const pose = frame.getViewerPose(space)
@@ -179,13 +202,10 @@ export function parkXR(renderer, overlay, park, marker, input, play, status, tap
     get active() {
       return !!session
     },
-    stop() {
-      return session?.end()
-    },
+    stop,
     dispose() {
       disposed = true
-      clearMasks()
-      session?.end().catch(() => {})
+      stop()
     },
   }
 }

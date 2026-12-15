@@ -2,27 +2,43 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Camera, Hand, LocateFixed, ScanLine, Trees, X } from 'lucide-react'
 import Art from './icons'
 import { createPark } from './park'
+import { parkCamera } from './parkCamera'
 import './park.css'
 
 const notices = {
+  timeout: 'AR не ответил за 12 секунд. Попробуй камеру без AR.',
+  busy: 'Браузер занят другим сеансом AR. Закрой предыдущую вкладку с парком.',
+  cameraTimeout: 'Камера не ответила за 12 секунд. Проверь разрешение в браузере.',
+  cameraError: 'Не удалось включить камеру. Проверь, свободна ли она.',
+  camera: 'Без привязки к столу и распознавания предметов',
+  openingCamera: 'Ждём доступа к камере…',
+  starting: 'Браузер открывает AR…',
   scan: 'Медленно проведи камерой над столом',
-  denied: 'Для AR нужен доступ к камере и движению устройства',
+  denied: 'Проверь разрешения камеры и AR для этого сайта',
   unsupported: 'AR недоступна. Попробуй Chrome на телефоне с поддержкой AR.',
   failed: 'Не удалось открыть парк. Вернись во двор и попробуй ещё раз.',
 }
 
 export default function Park({ pets, ball, close, openBrowser }) {
-  const canvas = useRef(),
+  const video = useRef(),
+    camera = useRef(),
+    canvas = useRef(),
     overlay = useRef(),
     park = useRef()
   const [mode, setMode] = useState('preview')
   const [tool, setTool] = useState('ball')
   const scanning = mode === 'scan' || mode === 'ready'
   const active = scanning || mode === 'placed'
+  const waiting = mode === 'starting' || mode === 'openingCamera'
+  const usingCamera = mode === 'camera' || mode === 'openingCamera'
+  const canStart = !active && !waiting && !usingCamera && mode !== 'failed'
   const [supported, setSupported] = useState(false)
   useEffect(() => {
     let live = true
     try {
+      camera.current = parkCamera(video.current, (next) => {
+        if (live) setMode(next)
+      })
       park.current = createPark(canvas.current, overlay.current, pets, ball, setMode)
       navigator.xr
         ?.isSessionSupported('immersive-ar')
@@ -36,8 +52,14 @@ export default function Park({ pets, ball, close, openBrowser }) {
         if (live) setMode('failed')
       })
     }
+    const stopCamera = () => {
+      if (document.hidden) camera.current?.stop()
+    }
+    document.addEventListener('visibilitychange', stopCamera)
     return () => {
       live = false
+      document.removeEventListener('visibilitychange', stopCamera)
+      camera.current?.stop()
       park.current?.destroy()
     }
   }, [pets, ball])
@@ -51,11 +73,16 @@ export default function Park({ pets, ball, close, openBrowser }) {
       (window.isSecureContext ? 'Браузер без поддержки AR' : 'Для камеры нужен HTTPS'))
   return (
     <section className="paw-park" aria-label="Парк на столе">
+      <video className="park-video" ref={video} muted playsInline hidden={mode !== 'camera'} />
       <canvas ref={canvas} aria-label="Питомцы на лужайке" />
       <div className="park-overlay" ref={overlay}>
         <div className="park-top">
-          {active ? (
-            <button className="paw-round" aria-label="Закрыть AR" onClick={() => park.current.ar.stop()}>
+          {active || usingCamera || waiting ? (
+            <button
+              className="paw-round"
+              aria-label={waiting ? 'Отменить запуск' : usingCamera ? 'Выключить камеру' : 'Закрыть AR'}
+              onClick={() => (usingCamera ? camera.current.stop() : park.current.ar.stop())}
+            >
               <X />
             </button>
           ) : (
@@ -65,7 +92,7 @@ export default function Park({ pets, ball, close, openBrowser }) {
               </button>
             )
           )}
-          {!active && (
+          {!active && !usingCamera && (
             <div className="park-title">
               <Trees size={24} />
               Парк на столе
@@ -87,14 +114,24 @@ export default function Park({ pets, ball, close, openBrowser }) {
               {notice}
             </span>
           )}
-          {!active && mode !== 'failed' && (external || supported) && (
-            <button
-              className="paw-cta"
-              disabled={mode === 'starting'}
-              onClick={external || (() => park.current.ar.start())}
-            >
-              <Camera size={22} />
-              {external ? 'Открыть AR в браузере' : mode === 'starting' ? 'Запуск AR…' : 'Включить AR'}
+          {canStart && external && (
+            <button className="paw-cta" onClick={external}>
+              <ScanLine size={21} /> Открыть AR в браузере
+            </button>
+          )}
+          {canStart && supported && (
+            <div className="park-launchers">
+              <button className="paw-cta" onClick={() => park.current.ar.start(true)}>
+                <ScanLine size={21} /> Простой AR
+              </button>
+              <button className="park-video-button" onClick={() => park.current.ar.start()}>
+                AR с глубиной
+              </button>
+            </div>
+          )}
+          {canStart && navigator.mediaDevices?.getUserMedia && (
+            <button className="park-video-button" onClick={() => camera.current.start()}>
+              <Camera size={19} /> Камера без AR
             </button>
           )}
           {mode === 'ready' && (
@@ -103,7 +140,7 @@ export default function Park({ pets, ball, close, openBrowser }) {
               Поставить здесь
             </button>
           )}
-          {!scanning && mode !== 'failed' && (
+          {!waiting && !scanning && mode !== 'failed' && (
             <>
               <div className="park-tools" role="group" aria-label="Игры в парке">
                 {[
@@ -124,13 +161,15 @@ export default function Park({ pets, ball, close, openBrowser }) {
                   </button>
                 ))}
               </div>
-              <span className="park-note">
-                {tool === 'mushroom'
-                  ? 'Питомцы обходят грибок. Повторное касание убирает его.'
-                  : navigator.maxTouchPoints
-                    ? 'Переноси питомца двумя пальцами'
-                    : 'Питомцев можно переносить мышью'}
-              </span>
+              {(!notice || tool === 'mushroom') && (!canStart || !supported) && (
+                <span className="park-note">
+                  {tool === 'mushroom'
+                    ? 'Питомцы обходят грибок. Повторное касание убирает его.'
+                    : navigator.maxTouchPoints
+                      ? 'Переноси питомца двумя пальцами'
+                      : 'Питомцев можно переносить мышью'}
+                </span>
+              )}
             </>
           )}
         </div>
