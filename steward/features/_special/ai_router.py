@@ -20,11 +20,11 @@ from steward.helpers.ai import Model, get_prompt, make_text_query, uses_openai_f
 from steward.helpers.ai_address import BUTLER_ADDRESS, is_direct_request
 from steward.helpers.ai_context import prepare_dialogue, remember_ai_reply
 from steward.helpers.ai_images import (
-    EditSource, ImageRequest, can_request_image, direct_photo, draw, image_command,
+    EditSource, ImageRequest, can_request_image, direct_photo, draw, image_command, same_topic,
 )
 from steward.helpers.ai_mentions import send_mention_response
 from steward.helpers.analytics_chart import ChartReport
-from steward.helpers.chat_history import request_time
+from steward.helpers.chat_history import message_link, request_time
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.media import picture
 from steward.helpers.openai_provider import FunctionSession, function_schema
@@ -37,6 +37,10 @@ MAX_STEPS = 6
 MAX_PENDING = 100
 CONFIRM_TTL = 300
 ACCESS_CHANGED = "Доступ к данным изменился. Повтори запрос."
+LINK_REQUEST = re.compile(
+    r"(?:а\s+)?(?:(?:дай|скинь|пришли|покажи)\s+)?(?:ссылк[ау]|линк)"
+    r"(?:\s+(?:дай|скинь|пришли|покажи))?(?:\s+на (?:это |то )?сообщение)?[?!. ]*", re.I,
+)
 CONTROLS = {
     "chat": "Передать обычную беседу или работу с текстом разговорной модели.",
     "search": "Найти свежие сведения в интернете для исходного вопроса.",
@@ -168,7 +172,30 @@ class AiRouterHandler(Feature):
                     await progress.finish("Не удалось обработать обращение. Попробуй чуть позже.")
         return True
 
+    async def _repeat_source(self, ctx, question, progress):
+        reply = local_reply(ctx.message)
+        if not reply or not LINK_REQUEST.fullmatch(question.strip()) or not same_topic(ctx.message, reply):
+            return False
+        record = ctx.repository.db.ai_messages.get(f"{ctx.chat_id}_{reply.id}")
+        if not record or not record.history_source_id:
+            return False
+        link = message_link(ctx.message, record.history_source_id)
+        if not link:
+            return False
+
+        def check_link_access():
+            if "read_messages" not in self._available(ctx):
+                return ACCESS_CHANGED
+
+        progress.publish_error = check_link_access
+        sent = await progress.finish(link)
+        if not progress.publish_error():
+            await remember_ai_reply(ctx, sent, "ai", history_source_id=record.history_source_id)
+        return True
+
     async def _run(self, ctx, question, progress, source) -> ImageRequest | None:
+        if await self._repeat_source(ctx, question, progress):
+            return
         prepared = await prepare_dialogue(
             ctx, question, edit_source=source,
             include_photos=ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature),
@@ -189,6 +216,7 @@ class AiRouterHandler(Feature):
         if decision == "chat":
             await ask_streaming(ctx, question, progress=progress, prepared=prepared)
             return
+        source_id = decision.get("history_source_id") if isinstance(decision, dict) else None
         if isinstance(decision, ChartReport):
             sent = await progress.finish_photo(decision)
         elif decision == "search":
@@ -200,7 +228,9 @@ class AiRouterHandler(Feature):
             sent = await send_mention_response(ctx.message, text, candidates)
         else:
             sent = await progress.finish(decision["text"], markdown=session is not None)
-        await remember_ai_reply(ctx, sent, "ai")
+        if source_id and progress.publish_error():
+            source_id = None
+        await remember_ai_reply(ctx, sent, "ai", history_source_id=source_id)
 
     def _available(self, ctx):
         result = {}
@@ -223,6 +253,7 @@ class AiRouterHandler(Feature):
     async def _plan(self, ctx, history, progress, session, candidates):
         used = set()
         history_read = False
+        source_row = None
         allow_image = can_request_image(ctx)
         clock = f"Время запроса в Минске: {request_time(ctx.message):%Y-%m-%d %H:%M %a}."
 
@@ -258,6 +289,11 @@ class AiRouterHandler(Feature):
                     return name
                 if name == "answer" and args.keys() == {"text"} and isinstance(args["text"], str):
                     if args["text"].strip() and (session or len(args["text"]) <= 3500):
+                        if source_row:
+                            link = source_row["link"]
+                            if link not in args["text"][:4096]:
+                                args["text"] = args["text"][:4094 - len(link)] + "\n\n" + link
+                            args["history_source_id"] = source_row["id"]
                         return args
                 if name not in offered or name not in current:
                     raise ValueError("Инструмент недоступен. Уточни запрос или выбери доступное действие.")
@@ -286,6 +322,8 @@ class AiRouterHandler(Feature):
                 # read_messages budgets the whole transcript before encoding, preserving valid JSON.
                 if name == "read_messages":
                     history_read = True
+                    if data["returned"] == 1 and data["messages"][0].get("link"):
+                        source_row = data["messages"][0]
                 elif len(observation) > 6000:
                     observation = observation[:6000] + "… (результат сокращён)"
             except ValueError as exc:

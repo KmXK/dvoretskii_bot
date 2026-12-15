@@ -1,3 +1,5 @@
+from typing import Literal
+
 from steward.framework import Feature, FeatureContext, on_init, subcommand, tool
 from steward.helpers.ai import (
     BUTLER_PROMPT,
@@ -58,11 +60,14 @@ class AIFeature(Feature):
     description = "Поговорить с ИИ"
 
     @tool(status="Читаю переписку…")
-    async def read_messages(self, ctx, count: int = None, period: str = ""):
-        """Прочитать текст и подписи текущего чата и темы до запроса. count — последние N сообщений.
-        period — 30m, 2h, 7d, today, yesterday, this_week, last_week, YYYY-MM-DD, today 10:00..12:00
-        или YYYY-MM-DD HH:MM..YYYY-MM-DD HH:MM (Минск). Можно сочетать с count. Максимум 200 за раз."""
-        return await read_history(ctx, count=count, period=period)
+    async def read_messages(self, ctx, count: int = None, period: str = "",
+                            order: Literal["first", "last"] = "last"):
+        """Прочитать сообщения текущего чата и темы до запроса. Для первых N в периоде выбери
+        order=first (по умолчанию одно), для последних N — last. count ограничивает результат до 200.
+        period — 30m, 2h, 7d, today, yesterday, this_week, last_week, YYYY-MM-DD, today 12:00,
+        today 10:00..12:00 или YYYY-MM-DD HH:MM..YYYY-MM-DD HH:MM (Минск). Начало включено.
+        Поле link ведёт к оригиналу сообщения, если в этом чате есть ссылки."""
+        return await read_history(ctx, count=count, period=period, order=order)
 
     @tool(status="Проверяю просьбу об изображении…")
     async def render_image(self, ctx, action: ImageAction):

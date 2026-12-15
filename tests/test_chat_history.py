@@ -146,7 +146,7 @@ async def test_native_agent_reuses_page_and_only_caches_shared_instructions(ctx,
     assert get_reply_text(ctx.message.reply_text) == "Прочёл 30 сообщений"
     first, final = requests
     schema = next(t for t in first["tools"] if t["name"] == "read_messages")
-    assert set(schema["parameters"]["properties"]) == {"count", "period"}
+    assert set(schema["parameters"]["properties"]) == {"count", "period", "order"}
     assert first["tools"] == final["tools"] and final["tool_choice"] == "none"
     assert first["prompt_cache_options"] == {"mode": "explicit", "ttl": "30m"}
     assert first["input"][0] == final["input"][0] == {"role": "developer", "content": [
@@ -233,3 +233,166 @@ async def test_agent_cache_configuration(ctx, agent, monkeypatch, model, mode):
         assert "prompt_cache_breakpoint" not in str(payload)
     else:
         assert payload["prompt_cache_options"] == {"mode": "explicit", "ttl": mode}
+
+
+def busy_supergroup(ctx):
+    """One message per second with more than 14,000 messages after noon."""
+    ctx.message.id = 1_000_000
+    ctx.message.reply_text.return_value.id = ctx.message.id + 1
+    ctx.message.chat.type = "supergroup"
+    ctx.message.chat.username = None
+    calls = []
+
+    async def recent(peer, *, ids):
+        assert peer == CHAT_ID and 0 < len(ids) <= 100
+        assert min(ids) > 0 and max(ids) < ctx.message.id
+        calls.append(ids)
+        for mid in reversed(ids):
+            row = message(mid)
+            row.date = NOW - timedelta(seconds=ctx.message.id - mid)
+            yield row
+
+    ctx.client.iter_messages = recent
+    return calls
+
+
+async def test_first_after_noon_and_repeat_source_without_history_or_model(ctx, agent, monkeypatch):
+    from steward.features.ai_related import AiRelatedFeature
+
+    ctx.message.text = "Дворецкий, какое сегодня было первое сообщение после 12:00"
+    calls = busy_supergroup(ctx)
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        if len(requests) == 1:
+            return streamed(function_call("read_messages", {"period": "today 12:00:01", "order": "first", "count": 1}))
+        return completion("Иван в 12:00:01 написал «985601».")
+
+    mock_responses(monkeypatch, respond)
+    assert await agent.chat(ctx)
+    first, final = requests
+    schema = next(t for t in first["tools"] if t["name"] == "read_messages")
+    assert schema["parameters"]["properties"]["order"]["enum"] == ["first", "last", None]
+    report = json.loads(final["input"][-1]["output"])
+    assert report["returned"] == 1 and not report["partial"]
+    (row,) = report["messages"]
+    assert row["id"] == 985601 and row["time"] == "2026-12-15T12:00:01+03:00"
+    link = "https://t.me/c/123456789/985601"
+    assert row["link"] == link and len(calls) <= 5
+    answer = get_reply_text(ctx.message.reply_text)
+    assert answer.count(link) == 1
+    follow = make_text_context("а ссылку дай", repo=ctx.repository)
+    follow.message.chat.type, follow.message.chat.username = "supergroup", None
+    follow.message.id = ctx.message.id + 2
+    follow.message.reply_text.return_value.id = ctx.message.id + 3
+    reply = make_text_context(answer).message
+    reply.id = ctx.message.id + 1
+    reply.from_user.id = follow.bot.id = 1
+    follow.message.reply_to_message = reply
+    follow.client.iter_messages.side_effect = AssertionError("No second Telegram lookup")
+    related = AiRelatedFeature()
+    related.agent = agent
+    assert await related.chat(follow)
+    assert get_reply_text(follow.message.reply_text) == link
+    follow.client.iter_messages.assert_not_called()
+    follow.client.get_messages.assert_not_called()
+    assert len(requests) == 2
+
+
+@pytest.mark.parametrize("order, expected", [("first", [985600, 985601]), ("last", [985658, 985659])])
+async def test_old_minute_skips_newer_pages_and_preserves_interval_edges(ctx, order, expected):
+    calls = busy_supergroup(ctx)
+    report = await AIFeature().read_messages(from_chat_context(ctx), count=2, period="today 12:00..12:01", order=order)
+    assert [row["id"] for row in report["messages"]] == expected
+    assert not report["partial"] and len(calls) <= 5
+
+
+async def test_earliest_in_topic_with_gaps_and_other_chats(ctx):
+    ctx.message.chat.type = "supergroup"
+    ctx.message.chat.username = "our_room"
+    ctx.message.is_topic_message, ctx.message.message_thread_id = True, 5
+    other = message(103, 239, topic=5)
+    other.chat_id = 42
+    telegram(ctx, [None, message(99, 245, topic=5), message(100, 240, topic=6), other,
+                   message(107, 235, topic=5), message(110, 233, topic=5), message(345, 3, topic=5)])
+    report = await AIFeature().read_messages(from_chat_context(ctx), period="today 12:00", order="first")
+    assert not report["partial"] and report["returned"] == 1
+    assert report["messages"][0]["link"] == "https://t.me/our_room/5/107"
+
+
+async def test_first_in_basic_group_looks_past_200_without_fabricating_links(ctx):
+    telegram(ctx, [message(i, 349 - i) for i in range(1, 350)])
+    report = await AIFeature().read_messages(from_chat_context(ctx), count=2, period="today 12:00", order="first")
+    assert [r["id"] for r in report["messages"]] == [109, 110]
+    assert not report["partial"] and all("link" not in r for r in report["messages"])
+
+
+async def test_no_candidate_for_unverified_start(ctx):
+    ctx.message.id = 3000
+    telegram(ctx, [message(2999, 1)])
+    report = await AIFeature().read_messages(from_chat_context(ctx), count=1, period="today", order="first")
+    assert report["partial"] and not report["messages"]
+    assert "не подтверждено" in str(report["limitations"])
+    with pytest.raises(ValueError):
+        await AIFeature().read_messages(from_chat_context(ctx), order="first")
+
+
+async def test_timeout_during_first_lookup_does_not_confirm_latest_candidate(ctx):
+    async def interrupted(peer, *, ids):
+        if 349 not in ids:
+            raise TimeoutError
+        yield message(349)
+
+    ctx.client.iter_messages = interrupted
+    report = await AIFeature().read_messages(from_chat_context(ctx), count=1, period="today", order="first")
+    assert report["partial"] and not report["messages"]
+    assert "дождаться" in report["limitations"][0]
+
+
+async def test_photo_without_caption_can_be_first_message(ctx):
+    ctx.message.chat.type = "supergroup"
+    ctx.message.chat.username = None
+    photo = message(342, 10, text="")
+    photo.media = photo.photo = object()
+    calls = telegram(ctx, [message(341, 30), photo, message(343, 5)])
+    report = await AIFeature().read_messages(from_chat_context(ctx), period="today 15:45", order="first")
+    (row,) = report["messages"]
+    assert row["text"] == "[Фото без подписи]" and row["id"] == 342
+    assert row["link"].endswith("/342") and len(calls) == 1
+    ctx.client.download_media.assert_not_called()
+
+
+async def test_flood_wait_does_not_claim_empty_history(ctx):
+    from telethon.errors import FloodWaitError
+
+    ctx.client.iter_messages.side_effect = FloodWaitError(request=None, capture=18)
+    report = await AIFeature().read_messages(from_chat_context(ctx), period="today 12:00", order="first")
+    assert report["partial"] and not report["messages"]
+    assert "18" in report["limitations"][0]
+
+
+@pytest.mark.parametrize("reason", ["disabled", "other_topic", "other_chat"])
+async def test_source_reference_stays_within_authorized_conversation(ctx, agent, monkeypatch, reason):
+    from steward.data.models.ai_message import AiMessage
+
+    ctx.message.chat.type = "supergroup"
+    ctx.message.chat.username = None
+    ctx.message.text = "Дворецкий, а ссылку дай"
+    reply = make_text_context("Результат").message
+    ctx.message.reply_to_message = reply
+    reply.id = 340
+    reply.from_user.id = ctx.bot.id
+    ctx.repository.db.ai_messages[f"{CHAT_ID}_340"] = AiMessage(0, 330, "ai", True, history_source_id=100)
+    if reason == "disabled":
+        ctx.repository.chat_settings_for(CHAT_ID).enabled_capabilities.discard("ai")
+    elif reason == "other_topic":
+        reply.is_topic_message, reply.message_thread_id = True, 6
+    else:
+        reply.chat.id = -100123456780
+    telegram(ctx, [])
+    monkeypatch.setattr(ai_router, "uses_openai_functions", lambda: False)
+    monkeypatch.setattr(ai_router, "make_text_query", AsyncMock(return_value='{"tool":"answer","text":"Нет ссылки"}'))
+    assert await agent.chat(ctx)
+    expected = ai_router.ACCESS_CHANGED if reason == "disabled" else "Нет ссылки"
+    assert get_reply_text(ctx.message.reply_text) == expected
