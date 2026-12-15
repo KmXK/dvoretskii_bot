@@ -49,49 +49,6 @@ export const heads = [
   ],
 ]
 
-export const bodies = [
-  [
-    [1.546, 0, -0.53, -0.53],
-    [1.505, 0.258, -0.848, -0.19],
-    [1.408, 0.479, -1.092, 0.63],
-    [1.245, 0.634, -1.294, 0.94],
-    [1.006, 0.747, -1.421, 1.065],
-    [0.747, 0.794, -1.466, 1.093],
-    [0.51, 0.794, -1.464, 1.056],
-    [0.343, 0.763, -1.397, 0.96],
-    [0.226, 0.693, -1.276, 0.836],
-    [0.123, 0.507, -1.063, 0.618],
-    [0.081, 0.31, -0.82, 0.322],
-    [0.074, 0, -0.35, -0.35],
-  ],
-  [
-    [1.733, 0, 0.401, 0.401],
-    [1.67, 0.318, -0.09, 0.75],
-    [1.509, 0.464, -0.385, 0.946],
-    [1.273, 0.537, -0.782, 1.017],
-    [1.019, 0.574, -1.073, 1.037],
-    [0.772, 0.598, -1.174, 1.02],
-    [0.512, 0.639, -1.2, 0.935],
-    [0.292, 0.619, -1.171, 0.795],
-    [0.14, 0.532, -1.064, 0.424],
-    [0.066, 0.317, -0.948, -0.121],
-    [0.059, 0, -0.556, -0.556],
-  ],
-  [
-    [1.763, 0, 0.37, 0.37],
-    [1.648, 0.293, -0.079, 0.695],
-    [1.421, 0.423, -0.489, 0.852],
-    [1.16, 0.48, -0.852, 0.961],
-    [0.92, 0.516, -1.092, 0.945],
-    [0.674, 0.561, -1.196, 0.914],
-    [0.449, 0.578, -1.213, 0.867],
-    [0.269, 0.567, -1.151, 0.689],
-    [0.14, 0.451, -1.035, 0.379],
-    [0.078, 0.32, -0.836, -0.114],
-    [0.068, 0, -0.467, -0.467],
-  ],
-]
-
 export function earShape(kind, high) {
   if (kind === 0 && !high)
     return [
@@ -150,23 +107,6 @@ export function earShape(kind, high) {
   ]
 }
 
-export function pawShape(kind, back) {
-  const leg = kind !== 0 && !back,
-    front = kind === 1 ? 0.472 : 0.41
-  return [
-    [leg ? 1.19 : 0.73, 0, -0.15, -0.15],
-    [leg ? 1.008 : 0.655, 0.174, -0.372, 0.068],
-    [leg ? 0.778 : 0.512, 0.207, -0.363, 0.119],
-    [0.334, 0.189, -0.296, 0.132],
-    [0.243, 0.203, -0.279, 0.207],
-    [0.191, 0.226, -0.252, 0.319],
-    [0.123, 0.241, -0.212, front - 0.022],
-    [0.067, 0.232, -0.17, front],
-    [0.033, 0.206, -0.145, front - 0.016],
-    [0.022, 0.158, -0.103, 0.295],
-    [0.019, 0, 0.134, 0.134],
-  ]
-}
 function spline(a, b, c, d, t) {
   const m = (c - a) * 0.5,
     n = (d - b) * 0.5
@@ -175,12 +115,12 @@ function spline(a, b, c, d, t) {
 const bell = (x) => Math.exp(-x * x)
 
 // Keep the original sphere UVs for grooming. The actual surface follows
-// interpolated rings, with local sculpting for sockets, cheeks and toes.
+// interpolated rings, with local sculpting for sockets and cheeks.
 export function surface(profile, part, kind, small, high = false) {
   const geo = new T.SphereGeometry(
     1,
-    small ? 24 : part === 'head' ? 96 : 64,
-    small ? 18 : part === 'head' ? 72 : 44,
+    small ? 18 : part === 'head' ? 96 : 64,
+    small ? 12 : part === 'head' ? 72 : 44,
   )
   const { position, uv } = geo.attributes
   const last = profile.length - 1
@@ -224,24 +164,6 @@ export function surface(profile, part, kind, small, high = false) {
         z -= Math.min(1, s * 4) * bell((y + 0.34) / 0.214) * (dog ? 0.221 : 0.106) * (1 - bell(X / 0.299))
       x *= 1 - 0.057 * socket
       dy -= (rabbit ? 0.075 : 0.043) * pad * s
-    }
-    if (part === 'body') {
-      const rump = bell((z + 0.811) / 0.58) * bell((y - 0.53) / 0.58)
-      x *= 1 + (kind === 0 ? 0.139 : 0.216) * rump
-      if (kind === 0) {
-        dy += 0.086 * bell((z + 0.74) / 0.674) * Math.max(y - 0.611, 0)
-        dy -= 0.13 * bell((z - 0.148) / 0.422) * Math.max(y - 0.925, 0)
-        dy -= 0.11 * bell((X - 0.435) / 0.31) * bell((y - 0.24) / 0.222) * bell((z + 0.94) / 0.57)
-        if (z < -0.8) z += 0.098 * bell(x / 0.197) * bell((y - 0.365) / 0.431)
-      }
-    }
-    if (part === 'foot' && kind === 0) {
-      z += 0.051 * bell((y - 0.37) / 0.287)
-    }
-    if (part === 'foot' && z > 0.109) {
-      const groove = bell((X - 0.077) / 0.021) * bell((y - 0.101) / 0.121) * Math.min(1, (z - 0.109) * 5)
-      z -= 0.046 * groove
-      dy -= 0.028 * groove
     }
     if (part === 'ear') {
       if ((kind === 0 && high) || (kind === 2 && !high) || (kind === 1 && high)) {

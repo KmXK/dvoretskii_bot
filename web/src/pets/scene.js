@@ -1,8 +1,7 @@
 import * as T from 'three'
 import { direction } from './fur'
-import { createPet, dispose, rug, toy, outfit } from './model'
+import { createPet, dispose, rug, toy } from './model'
 import { garden, tilt } from './garden'
-import { loadWalkers, walker } from './walkers'
 import homeImage from './home.webp'
 import mint from './mint.webp'
 import moon from './moon.webp'
@@ -86,9 +85,7 @@ export function scene(canvas, callbacks) {
     jump = 0,
     progress,
     hint,
-    yardMotion,
-    library,
-    stopped = false
+    yardMotion
   const now = () => performance.now() / 1000
   function resize() {
     const w = canvas.clientWidth,
@@ -135,25 +132,8 @@ export function scene(canvas, callbacks) {
       dirty = mode === 'care' || mode === 'album' || mode === 'invitation'
     if (!yard) rug(group, rugId)
     item = toy(group, yard ? 1 : toyId)
-    if (yard && !library) {
-      renderer.clear()
-      pointer = null
-      loadWalkers()
-        .then((models) => {
-          library = models
-        })
-        .catch(() => {
-          library = []
-        })
-        .finally(() => {
-          if (!stopped && config.mode === 'yard') setup(config)
-        })
-      return
-    }
     animals = (yard ? pets : [pet]).map((p, i) => {
-      const source = yard && library[p.kind]
-      const animal = source && !p.ears ? walker(group, source, p) : createPet(group, p, dirty, yard)
-      if (source && !p.ears) outfit(animal.root, p)
+      const animal = createPet(group, p, dirty, yard)
       animal.slot = i
       return animal
     })
@@ -191,10 +171,9 @@ export function scene(canvas, callbacks) {
       angle += (target - angle) * (1 - Math.exp(-dt * 11))
       const animal = animals[0]
       animal.root.rotation.y = angle
-      if (config.pet.kind === 0) {
-        const footprint = Math.abs(Math.sin(angle))
-        animal.root.scale.setScalar(Math.min(1, width / (2.91 + 0.79 * footprint)))
-      }
+      const side = Math.abs(Math.sin(angle))
+      const footprint = [3.26, 3.21, 3.55][config.pet.kind]
+      animal.root.scale.setScalar(Math.min(1, width / (2.78 + (footprint - 2.78) * side)))
       animal.animate(
         t,
         T.MathUtils.clamp((love - t) * 3, 0, 1),
@@ -226,7 +205,12 @@ export function scene(canvas, callbacks) {
     const p = progress
     if (p.finished) return
     const { part, mask } = hit.object.userData
-    const normal = direction(hit.uv)
+    let uv = hit.uv
+    if (part === 'body') {
+      const point = hit.object.worldToLocal(hit.point.clone())
+      uv = new T.Vector2(Math.atan2(point.z, -point.x) / (2 * Math.PI), Math.min(1, point.y / 1.8))
+    }
+    const normal = direction(uv)
     const isSweet = part === ['ear', 'body', 'head'][config.pet.kind]
     if (kind === 'hand') {
       if (isSweet && ++p.strokes[3] >= 4 && !p.secret) {
@@ -380,7 +364,6 @@ export function scene(canvas, callbacks) {
     },
     update: (changes) => Object.assign(config, changes),
     destroy() {
-      stopped = true
       cancelAnimationFrame(frame)
       observer.disconnect()
       music.dispose()

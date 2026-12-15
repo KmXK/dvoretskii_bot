@@ -1,11 +1,18 @@
-# Модели для двора
+# Модели питомцев
 
-Исходники Mint распространяются под CC0 1.0.
+У каждого зверька один и тот же корпус в домике, при чистке и во дворе.
+В Blender скрипт собирает кролика из плавно соединённых объёмов и обрабатывает
+две модели Mint с лицензией CC0 1.0.
 
-- [Holland Lop Rabbit](https://mint.gg/free-3d-models/holland-lop-rabbit)
-- [Golden Retriever Puppy](https://mint.gg/free-3d-models/golden-retriever-puppy)
-- [Realistic Kitten](https://mint.gg/free-3d-models/realistic-kitten)
+- [Golden Retriever Puppy](https://mint.gg/free-3d-models/golden-retriever-puppy) → `golden-retriever-puppy.glb`
+- [Realistic Kitten](https://mint.gg/free-3d-models/realistic-kitten) → `realistic-kitten.glb`
 
-Скачайте GLB по этим ссылкам в один каталог с именами из списка MODELS в walkers.py. Из этого каталога запустите скрипт через Python с модулем bpy 4.5. Скрипт правит пропорции, сглаживает и упрощает сетки, уменьшает текстуры и собирает walkers.glb. Анимация и окрасы применяются в игре.
+Сохраните оба файла в одном каталоге. В нём запустите
+`python /путь/к/tools/pets/walkers.py` с установленными `bpy==4.5.4`
+и `scikit-image==0.26.0` в Python 3.11. Результат записывается в
+`web/src/pets/walkers.glb`. В архиве три сетки с именами Pet0, Pet1 и Pet2,
+ось Y направлена вверх, ось Z вперёд. Нулевой уровень соответствует полу.
 
-Для крупного плана используются отдельные процедурные модели с развёрткой для чистки.
+Головы и уши строятся в игре по профилям из `shapes.js`. Масштаб, точки
+крепления и мимика задаются в `model.js`. В `fur.js` шейдер шага
+сдвигает лапы и хвост, а чистка использует координаты поверхности в покое.

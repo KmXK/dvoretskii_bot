@@ -154,8 +154,11 @@ export function garden(animals, ball) {
         ? Math.atan2(destination.x - a.at.x, (destination.y - a.at.y) / tilt)
         : clamp((a.velocity.x / scale) * 1.73 - 0.088 * a.at.x, -1.34, 1.34)
       root.rotation.y += clamp(yaw(root.rotation.y, facing) * damp(dt, 4), -dt * 3.25, dt * 3.25)
-      a.phase += dt * (4.4 + speed * 2.15)
-      a.pet.animate(t + phase, 0, 0, Math.sin(a.phase) * Math.min(1, speed * 1.48), 0, dt)
+      // Swing and lift are a quarter-cycle apart so each paw can plant
+      // before pushing off. Travel controls the cadence and stride length.
+      const stride = Math.min(1, speed * 1.25)
+      a.phase += dt * (3.4 + speed * 2.61)
+      a.pet.animate(t + phase, 0, 0, Math.sin(a.phase) * stride, 0, dt, Math.cos(a.phase) * stride)
     }
   }
   return { resize, toss, update }

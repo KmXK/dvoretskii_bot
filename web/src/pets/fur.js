@@ -46,12 +46,10 @@ export function dirt(part, dirty) {
         part === 'head'
           ? Math.max(y + 0.2 * x - 0.24, Math.abs(x) - 0.68, -z - 0.35)
           : part === 'body'
-            ? Math.max(-z - 0.15, Math.abs(x) - 0.54, z - 0.62)
+            ? Math.max(-z - 0.24, Math.abs(x) - 0.58, z - 0.53, -y - 0.65)
             : part === 'ear'
               ? -y + 0.24
-              : part === 'foot'
-                ? z + 0.18
-                : -1
+              : -1
       if (stain + wave > 0) {
         data[4 * i] = 220 + Math.random() * 35
         cells.push(i)
@@ -93,11 +91,37 @@ export function direction(uv) {
 const vertexShader = `
   varying vec2 coord;
   varying vec3 n,p;
+  uniform float time,stepSize,liftPhase,secret,motion;
+  uniform int kind,part;
   void main(){
     p=position;
     coord=uv;
     n=normalize(normalMatrix*normal);
-    gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+    vec3 v=p;
+    if(part==2){
+      float leg=1.-smoothstep(.1,kind==0?.45:.76,p.y);
+      float stride=stepSize*(smoothstep(-.19,.19,p.z)*2.-1.)*(kind==0?1.:smoothstep(-.14,.14,p.x)*2.-1.);
+      v.z+=.16*stride*leg;
+      float diagonal=(smoothstep(-.19,.19,p.z)*2.-1.)*(smoothstep(-.14,.14,p.x)*2.-1.);
+      v.y+=.138*max(0.,kind==0?stride:diagonal*liftPhase)*leg;
+      if(kind==1){
+        float hips=motion*smoothstep(.03,.81,-p.z);
+        v.y+=.312*hips*smoothstep(.015,.428,p.y+.25*smoothstep(.625,1.02,-p.z));
+        v.z-=.21*hips*leg;
+      }
+      float paw=leg*smoothstep(.15,.43,p.z)*secret;
+      if(kind==1){
+        float lift=paw*smoothstep(.08,.27,p.x);
+        v.y+=.235*lift;
+        v.z+=.14*lift;
+        v.x+=.246*sin(time*6.)*smoothstep(.916,1.34,-p.z)*smoothstep(.31,.67,p.y);
+      }
+      if(kind==2){
+        v.y+=.05*paw*(1.+sign(p.x)*sin(10.*time));
+        v.x+=.117*sin(time*2.15)*smoothstep(.98,1.53,-p.z);
+      }
+    }
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(v,1.);
   }`
 
 const fragmentShader = `
@@ -170,26 +194,30 @@ const fragmentShader = `
     }
     if(part==2){
       if(pattern==2||pattern==5)c=mix(c,accent,smoothstep(.04,.2,-z-.074+wave+.31*y));
-      if(pattern==4)c=mix(c,accent,smoothstep(.26,.8,sin(21.*z+5.*y))*smoothstep(.44,1.19,y));
-      float chest=smoothstep(.45,1.04,z)*(1.-smoothstep(.63,1.48,y));
+      if(pattern==4){
+        float tabby=sin(21.*z+5.*y+.81*sin(7.*y+4.*z)+wave);
+        c=mix(c,accent,smoothstep(.42,.93,tabby)*smoothstep(.57,1.23,y)*(1.-smoothstep(.46,.93,z)));
+      }
+      float chest=smoothstep(.38,.835,z)*(1.-smoothstep(.155,.435,x))*(1.-smoothstep(1.09,1.62,y));
       c=mix(c,cream,chest*(pattern==1||pattern==4?.91:.335));
       c=mix(c,cream,.19*(1.-smoothstep(.11,.76,y)));
-      occlusion-=.29*smoothstep(.19,.9,z)*smoothstep(.61,1.123,y);
+      occlusion-=.237*smoothstep(.19,.9,z)*smoothstep(.73,1.33,y);
       occlusion-=.21*(1.-smoothstep(.054,.42,y));
-      occlusion-=.16*spot(vec2((z-.53)*3.3,(y-.843)*2.65));
+      occlusion-=.104*spot(vec2((z-.53)*3.3,(y-.843)*2.65));
+      c=mix(c,cream,(pattern==1||pattern==4?.91:.39)*(1.-smoothstep(.09,.26,y)));
+      occlusion-=.15*(1.-smoothstep(.015,.083,y));
+      float toe=abs(x-(kind==0?.306:kind==1?.36:.277));
+      float cleft=spot(vec2((toe-(kind==2?.048:.071))*65.,(y-.087)*13.));
+      occlusion-=.13*cleft*smoothstep(kind==0?.98:.52,kind==0?1.13:.64,z);
     }
     if(part==3){
       c=mix(c,accent,pattern==0?.48:.67);
       if(pointed)c=mix(c,vec3(.93,.622,.527),.81*smoothstep(.851,.958,sin(a)+wave)*smoothstep(-.105,.18,y));
       occlusion-=.13*smoothstep(.38,1.23,-y);
     }
-    if(part==4){
-      c=mix(c,cream,(pattern==1||pattern==4?.91:.41)*(1.-smoothstep(.088,.421,y)));
-      if(kind==0)c=mix(c,cream,.28*smoothstep(.19,.39,y));
-      occlusion-=.086*smoothstep(.09,.38,y)+.15*(1.-smoothstep(.022,.089,y));
-      occlusion-=.16*spot(vec2((x-.077)*42.,(y-.113)*12.))*smoothstep(.17,.33,z);
-    }
-    vec2 mask=texture2D(dirt,coord).rg;
+    // Reproject from rest position so a brush crosses folded legs and the UV seam.
+    vec2 sampleUv=part==2?vec2(fract(atan(p.z,-p.x)/6.283185),clamp(y/1.8,0.,1.)):coord;
+    vec2 mask=texture2D(dirt,sampleUv).rg;
     c=mix(c,vec3(.365,.254,.178)+noise(strand*19.)*.052,mask.r);
     c=mix(c,vec3(.98,.995,1.),mask.g);
     vec3 lit=c*(.858+.197*L)+vec3(.068,.056,.037)*smoothstep(.33,1.,L);
@@ -213,8 +241,13 @@ export function furMaterial(pet, part, mask, fluff = 0) {
     pointed: pet.kind === 2 ? !pet.ears : !!pet.ears,
     dirt: mask.texture,
     fluff,
+    time: 0,
+    stepSize: 0,
+    liftPhase: 0,
+    secret: 0,
+    motion: 0,
     warm: 0,
-    part: ['tail', 'head', 'body', 'ear', 'foot'].indexOf(part),
+    part: ['tail', 'head', 'body', 'ear'].indexOf(part),
   }
   return new T.ShaderMaterial({
     uniforms: Object.fromEntries(Object.entries(uniforms).map(([k, value]) => [k, { value }])),
@@ -264,10 +297,11 @@ export function fibres(geo, part) {
       n.addScaledVector(side.fromBufferAttribute(normal, l), t).normalize()
       tangent.copy(direction).addScaledVector(n, -direction.dot(n)).normalize()
       side.crossVectors(n, tangent)
-      const u = uv.getX(j) * (1 - r) + uv.getX(k) * s + uv.getX(l) * t
-      const v = uv.getY(j) * (1 - r) + uv.getY(k) * s + uv.getY(l) * t
+      const u = uv ? uv.getX(j) * (1 - r) + uv.getX(k) * s + uv.getX(l) * t : 0
+      const v = uv ? uv.getY(j) * (1 - r) + uv.getY(k) * s + uv.getY(l) * t : 0
       const length =
-        (0.012 + 0.022 * random()) * (part === 'foot' ? 0.46 : part === 'head' && p.z > 0.27 ? 0.55 : 1)
+        (0.012 + 0.022 * random()) *
+        (part === 'body' && p.y < 0.24 ? 0.46 : part === 'head' && p.z > 0.27 ? 0.55 : 1)
       const sway = length * (random() - 0.5)
       for (const sign of [-1, 1, 0]) {
         const point = new T.Vector3().copy(p).addScaledVector(n, sign ? -0.001 : length * 0.54)

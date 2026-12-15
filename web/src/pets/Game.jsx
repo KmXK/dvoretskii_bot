@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import '@fontsource-variable/nunito'
 import { backgrounds, scene } from './scene'
+import { loadWalkers } from './walkers'
 import { coats } from './fur'
 import { bows, rugs } from './model'
 import Art from './icons'
@@ -374,8 +375,8 @@ export default function Game({ read, write, exit, telegram, invite }) {
   })
   useEffect(() => {
     let live = true
-    read()
-      .then((data) => {
+    Promise.all([read(), loadWalkers()])
+      .then(([data]) => {
         if (live) {
           setHome(data)
           setSlot(data.favorite)
