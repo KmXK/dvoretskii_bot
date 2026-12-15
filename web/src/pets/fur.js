@@ -79,6 +79,11 @@ export function dirt(part, dirty, skin) {
       texture.needsUpdate = true
     },
     rinse() {
+      // Rinsing the last dirt wets only the patches not combed earlier.
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 2] < 128) data[i + 3] = Math.max(data[i + 3], data[i] * 0.93)
+      }
+      texture.needsUpdate = true
       rinsing = true
     },
     fade(dt) {
@@ -126,13 +131,15 @@ export function dirt(part, dirty, skin) {
             const d = dx * dx + dy * dy + dz * dz
             if (d >= 1) continue
             const i = at(x, y, z)
-            const strength = Math.min(1, (1 - d) * 2.65)
+            const strength = brush ? 1 - d : Math.min(1, (1 - d) * 2.65)
             if (brush) {
               if (data[i] > 72) continue
               brushed ||= cells.has(i)
               if (cells.has(i) && data[i + 2] < 128 && strength * 255 >= 128) count++
-              data[i + 1] = 0
-              data[i + 3] = 0
+              // Feather the fringe without progressively erasing a stationary mark.
+              const residue = 255 * (1 - T.MathUtils.smoothstep(strength, 0, 0.5))
+              data[i + 1] = Math.min(data[i + 1], residue)
+              data[i + 3] = Math.min(data[i + 3], residue)
               data[i + 2] = Math.max(data[i + 2], 255 * strength)
             } else {
               if (data[i] > 72 && 255 * (1 - strength) < 73 && cells.has(i)) count++
@@ -207,7 +214,7 @@ const fragmentShader = `
   varying vec2 coord;
   uniform vec3 base,accent;
   uniform int part,pattern,kind;
-  uniform float warm,fluff,lids;
+  uniform float warm,fluff,lids,finish;
   uniform bool pointed;
   uniform highp sampler3D dirt;
   uniform vec3 origin,extent;
@@ -312,8 +319,12 @@ const fragmentShader = `
         occlusion-=.22*spot(vec2(x*1.78,(y-.702)*6.))*smoothstep(.66,.93,z);
         c=mix(c,cream,.22*(1.-smoothstep(.14,.41,y)));
         occlusion-=.16*spot(vec2((abs(x-.306)-.071)*76.,(y-.147)*11.))*smoothstep(.89,1.08,z);
-        float flank=spot(vec2((z+.55)*2.12,(y-.57)*2.62))*smoothstep(.48,.79,x);
-        occlusion+=.096*flank-.115*spot(vec2((z+.085)*7.,(y-.429)*3.94))*smoothstep(.46,.69,x);
+        float haunch=smoothstep(.43,.75,x);
+        float thigh=spot(vec2((z+.51)*2.66,(y-.62)*2.74));
+        float crease=z+.142+1.24*(y-.52)*(y-.52);
+        float fold=spot(vec2(crease*7.,(y-.535)*2.8));
+        occlusion+=haunch*(.112*thigh-.165*fold);
+        occlusion-=.15*spot(vec2((z+.44)*3.,(y-.265)*12.))*haunch;
         c=mix(c,cream,.21*spot(vec2((z+.39)*2.33,(y-.116)*6.))*smoothstep(.39,.57,x));
       }
       float toe=abs(x-(kind==0?.306:kind==1?.36:.277));
@@ -325,14 +336,14 @@ const fragmentShader = `
       if(pointed)c=mix(c,vec3(.93,.622,.527),.81*smoothstep(.851,.958,sin(a)+wave)*smoothstep(-.105,.18,y));
       occlusion-=.13*smoothstep(.38,1.23,-y);
     }
-    vec4 mask=texture(dirt,(p-origin)/extent);
+    vec4 mask=texture(dirt,(p-origin)/extent)*(1.-finish);
     float soil=smoothstep(.18,.79,mask.r+.48*(noise(strand*32.)-.5)+.2*(noise(strand*73.)-.5));
     vec2 crumb=vec2(p.x+p.z*.67,p.y-.33*p.z);
     float clods=noise(crumb*18.)*.072+noise(crumb*43.)*.044;
     c=mix(c,vec3(.308,.206,.141)+clods,soil);
     c=mix(c,vec3(.953,.99,1.),mask.g*(.68+.32*noise(strand*29.)));
     float wet=mask.a*(1.-soil)*(1.-mask.g);
-    c*=1.-wet*(.154+.071*noise(strand*vec2(57.,9.)));
+    c*=1.-wet*(.196+.066*noise(strand*vec2(57.,9.)));
     float silk=mask.b*(1.-soil)*(1.-wet);
     c+=silk*(vec3(.038,.024,.009)+.044*noise(strand*vec2(119.,11.)));
     vec3 lit=c*(.858+.197*L)+vec3(.068,.056,.037)*smoothstep(.33,1.,L);
@@ -345,6 +356,9 @@ const fragmentShader = `
     lit+=vec3(.11,.076,.045)*rim*smoothstep(-.4,.74,N.y);
     if(part==1&&kind!=0)lit+=vec3(.026,.013,.005)*spot(vec2((x-.3)*4.,(y+.19)*6.));
     lit=mix(lit,lit*vec3(1.,.875,.865)+vec3(.061,.039,.08)*rim,warm);
+    // Keep detail on pale fur at the sunlit edges.
+    float excess=max(0.,max(lit.r,max(lit.g,lit.b))-.87);
+    lit*=1.-.77*excess/(1.+excess);
     gl_FragColor=vec4(lit,1.);
   }`
 
@@ -364,6 +378,7 @@ export function furMaterial(pet, part, mask, fluff = 0) {
     fluff,
     sniff: 0,
     lids: 0,
+    finish: 0,
     curl: 0,
     time: 0,
     stepSize: 0,

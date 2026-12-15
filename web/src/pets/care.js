@@ -24,20 +24,20 @@ export function careTools(parent, camera) {
   }
   const box = (g, color, w, h, d, r, x, y, z) =>
     piece(g, new RoundedBoxGeometry(w, h, d, 4, r), color, x, y, z)
-  box(pad, 0x71bc99, 0.486, 0.397, 0.109, 0.052, 0, -0.015, 0.043)
-  box(pad, 0x91cfaa, 0.494, 0.385, 0.137, 0.064, 0, 0.013, 0.128)
-  const cloth = box(pad, 0xafe2bb, 0.503, 0.392, 0.133, 0.066, 0, 0.031, 0.195)
+  box(pad, 0x8db696, 0.486, 0.397, 0.109, 0.052, 0, -0.015, 0.043)
+  box(pad, 0xa2c8a9, 0.494, 0.385, 0.137, 0.064, 0, 0.013, 0.128)
+  const cloth = box(pad, 0xb6d6ad, 0.535, 0.439, 0.16, 0.08, 0, 0.031, 0.195)
   const oval = (g, color, x, y, z, w, h, d) => {
     const m = piece(g, new T.SphereGeometry(1, 24, 16), color, x, y, z)
     m.scale.set(w, h, d)
     return m
   }
-  oval(brush, 0x8c4c28, 0, 0, 0.035, 0.157, 0.213, 0.082)
-  box(brush, 0xd78c46, 0.105, 0.397, 0.09, 0.044, 0, -0.286, 0.093)
-  oval(brush, 0xe39c51, 0, 0, 0.114, 0.171, 0.217, 0.078)
-  oval(brush, 0xffcb84, 0, 0, 0.155, 0.145, 0.186, 0.051)
-  for (const s of [-1, 1]) oval(brush, 0xb96c39, s * 0.046, 0.009, 0.203, 0.022, 0.028, 0.006)
-  oval(brush, 0xb96c39, 0, -0.046, 0.204, 0.043, 0.033, 0.006)
+  // Pale bristles beneath the wooden back and a tapered handle.
+  oval(brush, 0xffe6b2, 0, 0, 0.024, 0.142, 0.188, 0.06)
+  oval(brush, 0xd88747, 0, -0.246, 0.076, 0.051, 0.216, 0.042)
+  oval(brush, 0xe09350, 0, -0.401, 0.076, 0.065, 0.084, 0.046)
+  oval(brush, 0xbe7037, 0, 0, 0.07, 0.148, 0.196, 0.049)
+  oval(brush, 0xe69853, 0, 0, 0.092, 0.149, 0.198, 0.044)
   const normal = new T.Vector3(),
     face = new T.Vector3(),
     axis = new T.Quaternion(),
@@ -59,15 +59,15 @@ export function careTools(parent, camera) {
       }
       brush.visible = tool === 'brush'
       pad.visible = !brush.visible
-      cloth.material.color.setHex(tool === 'foam' ? 0xd1efff : 0xafe2bb)
+      cloth.material.color.setHex(tool === 'foam' ? 0xd1efff : 0xb6d6ad)
       normal.copy(hit.normal ?? hit.face.normal).transformDirection(hit.object.matrixWorld)
       face.copy(z).applyQuaternion(camera.quaternion)
-      normal.lerp(face, brush.visible ? 0.29 : 0.39).normalize()
+      normal.lerp(face, brush.visible ? 0.21 : 0.33).normalize()
       axis.setFromUnitVectors(face, normal).multiply(camera.quaternion)
       // Let the handle trail the stroke. Rectangular cloth stays flatter.
       if (!root.visible) strokeAngle = brush.visible ? 0.54 : -0.16
       if (dx || dy) {
-        const heading = Math.atan2(dx, -dy)
+        const heading = Math.atan2(-dx, -dy)
         const delta = heading - strokeAngle
         if (brush.visible)
           strokeAngle +=

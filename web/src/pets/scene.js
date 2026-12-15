@@ -120,12 +120,12 @@ export function scene(canvas, callbacks) {
     )
     width = (height * w) / h
     if (camera === orbit) {
-      focus = tall ? 1.49 : config.pet.kind === 0 ? 0.97 : 1.22
-      height = Math.max(tall ? 5.85 : config.pet.kind === 0 ? 4.12 : 5.16, (3.18 * h) / w)
+      focus = tall ? 1.49 : config.pet.kind === 0 ? 1.01 : 1.22
+      height = Math.max(tall ? 5.85 : config.pet.kind === 0 ? 3.78 : 5.16, (3.03 * h) / w)
       width = (height * w) / h
-      orbit.aspect = w / h
       orbit.fov = T.MathUtils.radToDeg(2 * Math.atan(height / 16))
-      orbit.updateProjectionMatrix()
+      // Leave space for the tool row when looking down over the paws.
+      orbit.setViewOffset(w, h, 0, Math.min(31, h * 0.058), w, h)
       return
     }
     const floor = editor ? 0.464 : yard ? 0.634 : studio ? 0.611 : 0.665
@@ -146,7 +146,6 @@ export function scene(canvas, callbacks) {
     // Keep the camera and rug in place for the reward and the photo.
     if (config.mode === 'care' && progress.finished && next.mode === 'album') {
       config = next
-      for (const mesh of animals[0].parts) mesh.userData.mask.reset(false)
       return
     }
     config = next
@@ -197,6 +196,7 @@ export function scene(canvas, callbacks) {
       brushed: 0,
       secret: false,
       finished: false,
+      dry: 0,
       strokes: [0, 0, 0, 0],
     }
     if (mode === 'album' || mode === 'invitation') {
@@ -219,6 +219,10 @@ export function scene(canvas, callbacks) {
       const animal = animals[0]
       if (tools) {
         tools.animate(dt)
+        if (dt > 0 && progress.finished && progress.dry < 1) {
+          progress.dry = Math.min(1, progress.dry + dt / 0.64)
+          animal.finishCoat(progress.dry)
+        }
         for (const m of animal.parts) m.userData.mask.fade(dt)
         pitch += (desiredPitch - pitch) * (1 - Math.exp(-dt * 12))
         orbit.position.set(0, focus + 8 * Math.sin(pitch), 8 * Math.cos(pitch))
@@ -226,7 +230,7 @@ export function scene(canvas, callbacks) {
         group.rotation.y = angle
       } else animal.root.rotation.y = angle
       const side = Math.abs(Math.sin(angle))
-      const footprint = [3.26, 3.21, 3.55][config.pet.kind]
+      const footprint = [tools ? 3.06 : 3.26, 3.21, 3.55][config.pet.kind]
       animal.root.scale.setScalar(Math.min(1, width / (2.78 + (footprint - 2.78) * side)))
       animal.animate(
         t,
@@ -268,7 +272,7 @@ export function scene(canvas, callbacks) {
     const p = progress
     if (p.finished) return
     const { part } = hit.object.userData
-    const radius = kind === 'foam' ? 0.416 : kind === 'brush' ? 0.324 : 0.314
+    const radius = kind === 'foam' ? 0.416 : kind === 'brush' ? 0.409 : 0.314
     const stroke = () => {
       debris.sweep(hit.point, radius)
       let polished = false
@@ -446,8 +450,11 @@ export function scene(canvas, callbacks) {
         ctx.rect(0, 0, w, h)
         ctx.clip()
         ctx.drawImage(img, (w - img.width * scale) * 0.5, 0, img.width * scale, img.height * scale)
-        if (pair) debris?.show(!i)
-        if (pair) for (const m of animals[0].parts) m.userData.mask.reset(!i)
+        if (pair) {
+          animals[0].finishCoat(0)
+          debris?.show(!i)
+          for (const m of animals[0].parts) m.userData.mask.reset(!i)
+        }
         draw(now())
         ctx.drawImage(canvas, 0, 0, w, h)
         if (pair) {

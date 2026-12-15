@@ -400,7 +400,11 @@ export function createPet(parent, pet, dirty = false, small = false) {
     // The base shader keeps the grain, markings and every wash mask.
     for (const layer of hairs) layer.visible = full
   }
-  return { root, parts, animate, head, furDetail, stroke }
+  function finishCoat(ratio) {
+    for (const layer of [...parts, ...hairs])
+      layer.material.uniforms.finish.value = T.MathUtils.smoothstep(ratio, 0, 1)
+  }
+  return { root, parts, animate, head, furDetail, stroke, finishCoat }
 }
 
 export function dispose(root) {

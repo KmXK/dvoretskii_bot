@@ -62,3 +62,29 @@ test('brushing rewards new surface and preserves combed fur when switching tools
   mask.stroke(front, 0.41, 'sponge')
   assert.ok(mask.stroke(front, 0.28, 'brush') > 0)
 })
+
+test('the final wash wets the remaining dirt but leaves brushed patches dry', () => {
+  const mask = coat()
+  const data = mask.texture.image.data
+  mask.stroke(front, 0.41, 'sponge')
+  mask.stroke(front, 0.3, 'brush')
+  const before = data.slice()
+  mask.rinse()
+  for (let i = 0; i < 60; i++) mask.fade(1 / 60)
+  let wet = 0,
+    dry = 0,
+    edge = 0
+  for (let i = 0; i < data.length; i += 4) {
+    if (before[i] > 200) {
+      assert.equal(data[i], 0)
+      assert.ok(data[i + 3] > 180)
+      wet++
+    }
+    if (before[i + 2] >= 128) {
+      assert.equal(data[i + 3], 0)
+      dry++
+    }
+    if (before[i + 2] > 0 && before[i + 2] < 128 && data[i + 3] > 0) edge++
+  }
+  assert.ok(wet && dry && edge)
+})
