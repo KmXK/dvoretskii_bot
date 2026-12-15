@@ -53,6 +53,7 @@ from .feature_request import FeatureRequest
 from .fuck_asset import FuckAsset
 from .holiday_cache import HolidayCache
 from .incident import Incident
+from .pets import PetHome
 from .paired_device import PairedDevice
 from .chat_settings import ChatSettings
 from .reward import Reward
@@ -109,6 +110,7 @@ class Database:
     birthdays: list[Birthday] = field(default_factory=list)
     user_facts: list[UserFact] = field(default_factory=list)
     fuck_assets: list[FuckAsset] = field(default_factory=list)
+    pet_homes: dict[str, PetHome] = field(default_factory=dict)
     belarus_matches: dict[str, BelarusMatch] = field(default_factory=dict)
     belarus_days: dict[str, BelarusDay] = field(default_factory=dict)
     belarus_history: BelarusHistory | None = None

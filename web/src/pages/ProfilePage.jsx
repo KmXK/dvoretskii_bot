@@ -1,10 +1,13 @@
 import { useState, useEffect } from 'react'
+import { Link } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts'
 import { MessageCircle, Heart, Video, Lock } from 'lucide-react'
 import { useAuth } from '../context/useAuth'
 import Loader from '../components/Loader'
 import { api } from '../api/client'
+
+const PetLink = motion.create(Link)
 
 const PERIODS = [
   { key: 'day', label: 'День' },
@@ -41,40 +44,34 @@ function CustomTooltip({ active, payload, label }) {
 export default function ProfilePage() {
   const { userId, firstName, lastName, username, photoUrl } = useAuth()
   const [rewards, setRewards] = useState(null)
+  const [pet, setPet] = useState(null)
   const [stand, setStand] = useState(null)
   const [stats, setStats] = useState(null)
   const [history, setHistory] = useState(null)
-  const [statsLoading, setStatsLoading] = useState(true)
+  const [loadedPeriod, setLoadedPeriod] = useState(null)
   const [activeChart, setActiveChart] = useState('messages')
   const [period, setPeriod] = useState('day')
   const [photoBroken, setPhotoBroken] = useState(false)
+  const statsLoading = loadedPeriod !== period
 
   useEffect(() => {
     if (!userId) return
-    api.get(`/api/profile/${userId}?period=day`)
-      .then(data => {
-        if (!data) return
-        setRewards(data.rewards)
-        setStand(data.stand ?? null)
-      })
-      .catch(() => {})
-  }, [userId])
-
-  useEffect(() => {
-    if (!userId) return
-    setStatsLoading(true)
+    let current = true
     Promise.all([
       api.get(`/api/profile/${userId}?period=${period}`).catch(() => null),
       api.get(`/api/profile/${userId}/history?period=${period}`).catch(() => null),
-    ])
-      .then(([profileData, historyData]) => {
-        if (profileData) {
-          setStats(profileData.stats)
-          setStand(profileData.stand ?? null)
-        }
-        if (historyData) setHistory(historyData)
-      })
-      .finally(() => setStatsLoading(false))
+    ]).then(([profileData, historyData]) => {
+      if (!current) return
+      if (profileData) {
+        setRewards(profileData.rewards)
+        setPet(profileData.pet)
+        setStats(profileData.stats)
+        setStand(profileData.stand ?? null)
+      }
+      if (historyData) setHistory(historyData)
+      setLoadedPeriod(period)
+    })
+    return () => { current = false }
   }, [userId, period])
 
   const displayName = [firstName, lastName].filter(Boolean).join(' ') || username || 'Пользователь'
@@ -118,6 +115,7 @@ export default function ProfilePage() {
         </div>
       </div>
 
+      {pet && <PetLink className="block mb-5 text-gold" to="/pets" whileTap={{ scale: 0.98 }}>🐾 {pet}</PetLink>}
       {stand && (
         <motion.div
           initial={{ opacity: 0, y: 15 }}

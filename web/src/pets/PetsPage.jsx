@@ -1,0 +1,39 @@
+import { useCallback } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { api } from '../api/client'
+import { useAuth } from '../context/useAuth'
+import Game from './Game'
+
+const write = (data) => api.post('/api/pets', data)
+
+export default function PetsPage() {
+  const { webApp, mode } = useAuth()
+  const navigate = useNavigate()
+  const [params] = useSearchParams()
+  const invite = params.get('invite')
+  const read = useCallback(
+    () => api.get('/api/pets' + (invite ? '?invite=' + encodeURIComponent(invite) : '')),
+    [invite],
+  )
+  async function share(blob, code) {
+    const res = await api.raw('/api/pets/share' + (code ? '?invite=' + encodeURIComponent(code) : ''), {
+      method: 'POST',
+      body: blob,
+      headers: { 'Content-Type': 'image/jpeg' },
+    })
+    if (!res.ok) throw Error('Не удалось подготовить фото для Telegram')
+    webApp.shareMessage((await res.json()).id)
+  }
+  return (
+    <Game
+      key={invite}
+      invite={invite}
+      read={read}
+      write={write}
+      exit={() => navigate('/')}
+      telegram={
+        mode === 'miniapp' && webApp?.isVersionAtLeast?.('8.0') && webApp?.shareMessage ? share : null
+      }
+    />
+  )
+}

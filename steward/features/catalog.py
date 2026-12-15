@@ -59,6 +59,7 @@ COMMANDS = (
     Entry("layout.LayoutFeature", "layout", "chat_meta", 11),
     Entry("tarot.TarotFeature", "tarot", "fun", 2),
     Entry("tennis.TennisFeature", "tennis", "fun", 8, http="steward.tennis.http", web=("tennis", "pages/TennisPage.jsx")),
+    Entry("pets.PetsFeature", "pets", "fun", 10, http="steward.features.pets.http", web=("pets",)),
     Entry("belarus.BelarusFeature", "belarus", "fun", 9, http="steward.belarus.http", web=("belarus",)),
     Entry("exchange_rates.ExchangeRateFeature", "exchangerate", "chat_meta", 7, http="steward.features.exchange_rates.http", web=("pages/ToolsPage.jsx",)),
     Entry("crypto.CryptoFeature", "crypto", "chat_meta", 8, http="steward.features.crypto.http", web=("crypto",)),

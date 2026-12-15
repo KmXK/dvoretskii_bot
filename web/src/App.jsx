@@ -15,6 +15,7 @@ import AppDeepLinkGate from './layouts/AppDeepLinkGate'
 
 const AliasPage = lazy(() => import('./alias/AliasPage'))
 const SpyPage = lazy(() => import('./spy/SpyPage'))
+const PetsPage = lazy(() => import('./pets/PetsPage'))
 const BelarusPage = lazy(() => import('./belarus/BelarusPage'))
 const ArmyPage = lazy(() => import('./pages/ArmyPage'))
 const BillsPage = lazy(() => import('./pages/BillsPage'))
@@ -64,6 +65,7 @@ export default function App() {
                     <Route path="/" element={<HomePage />} />
                     <Route path="/poker" element={<PokerPage />} />
                     <Route path="/blackjack" element={<BlackjackPage />} />
+                    <Route path="/pets" element={<PetsPage />} />
                     <Route path="/belarus" element={<BelarusPage />} />
                     <Route path="/alias" element={<AliasPage />} />
                     <Route path="/spy" element={<SpyPage />} />
