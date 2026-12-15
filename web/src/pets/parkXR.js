@@ -17,7 +17,6 @@ export function parkXR(renderer, overlay, park, marker, input, play, status, tap
   xr.setFramebufferScaleFactor(0.85)
   let session, source, disposed, pending, placed, lastSample, handSource
   const inverse = new Matrix4()
-  const viewPosition = new Vector3()
   function scan() {
     input.reset()
     play.obstacles = []
@@ -30,7 +29,7 @@ export function parkXR(renderer, overlay, park, marker, input, play, status, tap
     if (!marker.visible) return
     park.position.copy(marker.position)
     park.position.y += base * unit
-    park.rotation.y = Math.atan2(viewPosition.x - park.position.x, viewPosition.z - park.position.z)
+    park.rotation.y = marker.rotation.y
     park.scale.setScalar(unit)
     park.updateMatrixWorld()
     inverse.copy(park.matrixWorld).invert()
@@ -117,7 +116,8 @@ export function parkXR(renderer, overlay, park, marker, input, play, status, tap
       marker.visible = !!position
       if (position) {
         marker.position.copy(position)
-        viewPosition.copy(pose.transform.position)
+        const view = pose.transform.position
+        marker.rotation.y = Math.atan2(view.x - position.x, view.z - position.z)
       }
       return
     }

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Group, Matrix4, PerspectiveCamera, Ray, Vector3 } from 'three'
 import { garden } from '../src/pets/garden.js'
-import { height, unit, width } from '../src/pets/parkModel.js'
+import { height, unit, width, depth, edgeX, edgeZ, placementMarker } from '../src/pets/parkModel.js'
 import { parkInput, obstaclesFromDepth } from '../src/pets/parkInput.js'
 import { parkXR, tablePose } from '../src/pets/parkXR.js'
 
@@ -120,7 +120,11 @@ test('AR keeps the park fixed after placement, handles tracking loss and restore
   const { input, play } = setup()
   const session = new EventTarget()
   const park = new Group(),
-    marker = new Group()
+    marker = placementMarker()
+  marker.geometry.computeBoundingBox()
+  const footprint = marker.geometry.boundingBox.getSize(new Vector3())
+  assert.ok(Math.abs(footprint.x - edgeX * 2 * unit) < 1e-6)
+  assert.ok(Math.abs(footprint.z - edgeZ * 2 * unit) < 1e-6)
   const modes = []
   let cancelled = false
   Object.assign(session, {
@@ -171,11 +175,16 @@ test('AR keeps the park fixed after placement, handles tracking loss and restore
   controller.update(frame, 32)
   controller.place()
   transform.position.x = 2
+  const heading = park.rotation.y
   controller.update(frame, 64)
   assert.equal(park.position.x, 0)
+  assert.equal(park.rotation.y, heading)
   assert.equal(park.scale.x, unit)
   const hand = (span) => ({
-    hand: new Map([['thumb-tip', -span], ['index-finger-tip', span]]),
+    hand: new Map([
+      ['thumb-tip', -span],
+      ['index-finger-tip', span],
+    ]),
   })
   frame.getJointPose = (x) => ({ transform: { position: new Vector3(x, 0.05, -0.5) } })
   session.inputSources = [hand(0.03), hand(0.007)]
@@ -188,9 +197,36 @@ test('AR keeps the park fixed after placement, handles tracking loss and restore
   controller.update(frame, 80)
   controller.place()
   assert.equal(park.position.x, 2)
+  assert.notEqual(park.rotation.y, heading)
+  assert.equal(park.rotation.y, marker.rotation.y)
   await controller.stop()
   assert.ok(cancelled && park.visible && !controller.active)
   assert.equal(park.scale.x, 1)
   assert.equal(park.position.length(), 0)
   assert.equal(modes.at(-1), 'preview')
+})
+
+test('twelve pets fit at full size in three rows and stay on the lawn through a game of fetch', () => {
+  const animals = Array.from({ length: 12 }, (_, i) => ({ kind: i % 3, root: new Group(), animate() {} }))
+  const ball = new Group().add(new Group(), new Group())
+  const motion = garden(animals, ball, { obstacles: [] })
+  motion.resize(width, height)
+  motion.update(0)
+  const fullSize = setup().animal.root.scale.x
+  const starts = animals.map(({ root }) => root.position.clone())
+  assert.equal(new Set(starts.map((p) => p.z)).size, 3)
+  assert.equal(new Set(starts.map((p) => p.x)).size, 4)
+  for (const [i, start] of starts.entries()) {
+    assert.equal(animals[i].root.scale.x, fullSize)
+    for (const other of starts.slice(i + 1)) assert.ok(start.distanceTo(other) > 3.5 * fullSize)
+  }
+  for (let frame = 0; frame < 900; frame++) {
+    if (frame === 180) motion.toss(0.08, 0.46)
+    if (frame === 540) motion.toss(0.92, 0.86)
+    motion.update(1 / 60)
+    for (const { root } of animals) {
+      assert.ok(Math.abs(root.position.x) + 1.8 * fullSize < width / 2)
+      assert.ok(Math.abs(root.position.z) + 1.8 * fullSize < depth / 2)
+    }
+  }
 })

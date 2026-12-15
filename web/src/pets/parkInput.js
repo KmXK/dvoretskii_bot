@@ -1,5 +1,5 @@
 import { Matrix4, Plane, Ray, Vector3 } from 'three'
-import { unit } from './parkModel.js'
+import { unit, edgeX, edgeZ } from './parkModel.js'
 
 // WebXR reports distance along the camera's -Z axis, not length along the ray.
 // Reject the table itself and sparse returns before steering around nearby objects.
@@ -17,8 +17,8 @@ export function obstaclesFromDepth(view, depth, inversePark) {
       point.set(u * 2 - 1, 1 - 2 * v, 0).applyMatrix4(projection)
       point.multiplyScalar(-d / point.z).applyMatrix4(toPark)
       const { x, y, z } = point
-      if (Math.abs(x) > 4.5 || Math.abs(z) > 4.5 || y * unit < 0.035 || y * unit > 0.19) continue
-      const key = Math.floor(x) * 10 + Math.floor(z)
+      if (Math.abs(x) > edgeX || Math.abs(z) > edgeZ || y * unit < 0.035 || y * unit > 0.19) continue
+      const key = Math.floor(x) * (2 * Math.ceil(edgeZ)) + Math.floor(z)
       const cell = cells.get(key) ?? { x: 0, z: 0, count: 0, radius: 0.74 }
       cell.x += (x - cell.x) / ++cell.count
       cell.z += (z - cell.z) / cell.count

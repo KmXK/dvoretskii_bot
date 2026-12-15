@@ -57,7 +57,7 @@ export function garden(animals, ball, park) {
       a.speed = a.turn = 0
       a.walking = false
       a.pet.root.scale.setScalar(scale)
-      a.pet.root.rotation.y = -a.at.x * 0.28
+      a.pet.root.rotation.y = -a.at.x * (park ? 0.16 : 0.28)
       a.rank = -1
     }
     motion.resize(scale, W, H / tilt)
@@ -143,7 +143,10 @@ export function garden(animals, ball, park) {
       // pet to arrive, look around and rest before the next excursion.
       const excursion = park ? Math.floor((t + (phase % 3)) / 3.8) : Math.floor((t + (phase % 5)) / 6.7)
       const direction = excursion * 2.39 + phase
-      const range = excursion === 0 ? 0 : scale * Math.min(1.63, 3.8 / Math.sqrt(count))
+      const range =
+        excursion === 0
+          ? 0
+          : scale * (park ? Math.min(3.2, 6.3 / Math.sqrt(count)) : Math.min(1.63, 3.8 / Math.sqrt(count)))
       wander.set(Math.sin(direction) * range, Math.cos(direction) * range * tilt)
       a.goal.copy(a.home).add(wander)
       const lure = park?.lure
@@ -203,7 +206,7 @@ export function garden(animals, ball, park) {
         ? Math.atan2(lure.x - a.at.x, lure.z - a.at.y / tilt)
         : chasing
           ? Math.atan2(aim.x - a.at.x, (aim.y - a.at.y) / tilt)
-          : -a.at.x * 0.18
+          : -a.at.x * (park ? 0.12 : 0.18)
       const heading = a.walking ? bearing : look
       let error = yaw(root.rotation.y, heading)
       if (Math.abs(error) > 2.94 && a.turn * error < 0) error -= Math.sign(error) * 2 * Math.PI

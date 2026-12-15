@@ -2,7 +2,7 @@ import * as T from 'three'
 import { garden, tilt } from './garden.js'
 import { yardBall } from './yardBall.js'
 import { createPet, dispose } from './model.js'
-import { height, width, landscape, mushroom } from './parkModel.js'
+import { height, width, edgeX, edgeZ, corner, landscape, mushroom, placementMarker } from './parkModel.js'
 import { parkInput } from './parkInput.js'
 import { parkXR } from './parkXR.js'
 
@@ -16,9 +16,7 @@ export function createPark(canvas, overlay, pets, ball, status) {
   landscape(park)
   const prop = mushroom(park)
   const obstacle = { x: 0, z: 0, radius: 0.6 }
-  const marker = new T.Mesh(new T.RingGeometry(0.052, 0.06, 48), new T.MeshBasicMaterial({ color: 0xffffff }))
-  marker.rotation.x = -Math.PI / 2
-  marker.visible = false
+  const marker = placementMarker()
   world.add(marker)
   const animals = pets.map((pet) => createPet(park, pet, false, true))
   const play = { obstacles: [], lure: null, held: null }
@@ -37,7 +35,7 @@ export function createPark(canvas, overlay, pets, ball, status) {
   signal.rotation.x = -Math.PI / 2
   park.add(signal)
   function tap(point) {
-    if (Math.max(Math.abs(point.x), Math.abs(point.z)) > 5.2) return
+    if (Math.abs(point.x) > edgeX || Math.abs(point.z) > edgeZ) return
     play.lure = null
     if (tool === 'mushroom') {
       prop.visible = !prop.visible || prop.position.distanceTo(point) > 0.8
@@ -50,15 +48,23 @@ export function createPark(canvas, overlay, pets, ball, status) {
     } else motion.toss(point.x / width + 0.5, (point.z * tilt) / height + 0.634)
   }
 
-  const camera = new T.PerspectiveCamera(36, 1, 0.1, 120)
+  const camera = new T.PerspectiveCamera(36, 1, 0.1, 200)
   const xrCamera = new T.PerspectiveCamera(50, 1, 0.02, 12)
   const ar = parkXR(renderer, overlay, park, marker, input, play, status, tap)
   function aim() {
-    const distance = Math.max(19, 20.7 / camera.aspect)
+    const distance = Math.max(31, 34 / camera.aspect)
+    const sin = Math.abs(Math.sin(angle)),
+      cos = Math.abs(Math.cos(angle))
+    // Frame the rounded corners throughout an orbit, including the long axis.
+    const across = (edgeX - corner) * cos + (edgeZ - corner) * sin + corner
+    const along = (edgeX - corner) * sin + (edgeZ - corner) * cos + corner
+    const halfView = Math.max(along * (camera.aspect >= 1.25 ? 1.21 : 1.52), (across * 1.14) / camera.aspect)
+    camera.fov = T.MathUtils.radToDeg(2 * Math.atan(halfView / distance))
+    camera.updateProjectionMatrix()
     camera.position.set(
-      Math.sin(angle) * distance * 0.79,
-      0.6 + distance * 0.613,
-      Math.cos(angle) * distance * 0.79,
+      Math.sin(angle) * distance * 0.73,
+      0.6 + distance * 0.683,
+      Math.cos(angle) * distance * 0.73,
     )
     camera.lookAt(0, 0.75, 0)
     camera.updateMatrixWorld()
@@ -68,14 +74,6 @@ export function createPark(canvas, overlay, pets, ball, status) {
     const { clientWidth: w, clientHeight: h } = canvas
     if (!w || !h) return
     camera.aspect = w / h
-    camera.fov = T.MathUtils.radToDeg(
-      2 *
-        Math.atan(
-          Math.max(camera.aspect >= 1.25 ? 6.9 : 8.6, 6.24 / camera.aspect) /
-            Math.max(19, 20.7 / camera.aspect),
-        ),
-    )
-    camera.updateProjectionMatrix()
     aim()
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2, 1700 / Math.max(w, h)))
     renderer.setSize(w, h, false)
