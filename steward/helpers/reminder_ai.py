@@ -8,17 +8,6 @@ from steward.helpers.ai import OpenRouterModel, make_text_query
 from steward.helpers.media import fetch_tg_file_to
 
 
-def picture(message):
-    if message is None:
-        return None
-    if message.photo:
-        return message.photo[-1], "image/jpeg"
-    document = message.document
-    if document and document.mime_type in ("image/jpeg", "image/png", "image/webp"):
-        return document, document.mime_type
-    return None
-
-
 async def read_poster(ctx, attachment) -> tuple[str, list[str]]:
     file, mime = attachment
     with TemporaryDirectory() as directory:

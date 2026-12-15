@@ -387,6 +387,7 @@ async def test_annual_notices_survive_restart_and_retry(recap_clock):
     await feature.init()
     notice, = ctx.repository.db.delayed_actions
     assert isinstance(notice, RecapNotice)
+    ctx.repository.chat_settings_for(notice.chat_id).enabled_capabilities.add("stats")
     ctx.bot.send_message = AsyncMock()
     for year in (2027, 2028):
         prepare = datetime(year, 11, 29, 9, tzinfo=MSK)

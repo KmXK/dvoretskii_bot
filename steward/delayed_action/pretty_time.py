@@ -49,6 +49,9 @@ class PrettyTimeDelayedAction(DelayedAction):
     chat_id: int
 
     async def execute(self, context: DelayedActionContext):
+        from steward.features.pretty_time import PrettyTimeFeature
+        if not context.repository.is_capability_enabled(self.chat_id, PrettyTimeFeature):
+            return
         await context.bot.send_message(
             self.chat_id,
             datetime.strftime(datetime.now(tz=ZoneInfo("Europe/Minsk")), "%H:%M"),

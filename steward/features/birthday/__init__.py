@@ -125,7 +125,7 @@ class BirthdayFeature(Feature):
             lines.append(f"{b.name} — {_format_date(b.day, b.month, b.year)}")
         await ctx.reply("\n".join(lines), markdown=False)
 
-    @subcommand("remove <name:rest>", description="Удалить", admin=True)
+    @subcommand("remove <name:rest>", description="Удалить", chat_admin=True)
     async def remove(self, ctx: FeatureContext, name: str):
         item = self.birthdays.find_by(name=name, chat_id=ctx.chat_id)
         if item is None:

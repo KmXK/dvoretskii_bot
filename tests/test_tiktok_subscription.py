@@ -52,6 +52,9 @@ async def test_subscribe_then_link_and_retry_delivery(monkeypatch):
     bot.send_video.side_effect = [None, TimeoutError()]
     context = SimpleNamespace(repository=repo, bot=bot)
     await action.execute(context)
+    bot.send_video.assert_not_awaited()
+    repo.chat_settings_for(CHAT_ID).enabled_capabilities.add("trackers")
+    await action.execute(context)
     assert sub.last_post_id == 11
     bot.send_video.side_effect = None
     await action.execute(context)

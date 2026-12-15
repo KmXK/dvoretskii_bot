@@ -19,9 +19,13 @@ from steward.helpers.agent_protocol import parse_action
 from steward.helpers.ai import Model, get_prompt, make_text_query, uses_openai_functions
 from steward.helpers.ai_address import BUTLER_ADDRESS, is_direct_request
 from steward.helpers.ai_context import prepare_dialogue, remember_ai_reply
+from steward.helpers.ai_images import (
+    EditSource, ImageRequest, can_request_image, direct_photo, draw, image_command,
+)
 from steward.helpers.ai_mentions import send_mention_response
 from steward.helpers.analytics_chart import ChartReport
 from steward.helpers.limiter import Duration, check_limit
+from steward.helpers.media import picture
 from steward.helpers.openai_provider import FunctionSession, function_schema
 from steward.helpers.tg_streaming import reply_progress
 from steward.helpers.tg_update_helpers import get_from_user, local_reply
@@ -94,12 +98,21 @@ class AiRouterHandler(Feature):
         if question is not None:
             return await deliver_stats(ctx, question)
         text = ctx.message.text or ctx.message.caption or ""
+        photo = picture(ctx.message)
+        if photo and not ctx.message.text:
+            if ctx.message.forward_origin:
+                return False
+            if text.startswith("/"):
+                command, *args = text.split(maxsplit=1)
+                if command.lower() not in ("/ai", f"/ai@{ctx.bot.username}".lower()):
+                    return False
+                return await self.respond(ctx, args[0] if args else "")
         address = BUTLER_ADDRESS.match(text)
         if address:
             return await self.respond(ctx, text[address.end():].strip())
 
         # Commands, sessions, personas and other message handlers have first refusal.
-        question = (ctx.message.text or "").strip()
+        question = (text if photo else ctx.message.text or "").strip()
         if not question or question.startswith("/") or not is_direct_request(ctx.message):
             return False
         if not ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature):
@@ -107,6 +120,8 @@ class AiRouterHandler(Feature):
         return await self.respond(ctx, question)
 
     async def respond(self, ctx: FeatureContext, question: str) -> bool:
+        if not question and direct_photo(ctx.message):
+            question = "Что на фото?"
         if not question:
             await remember_ai_reply(ctx, await ctx.reply("Слушаю.", markdown=False), "ai")
             return True
@@ -124,39 +139,59 @@ class AiRouterHandler(Feature):
                 return await feature.summarize(ctx)
             if await feature.start_reminder(ctx, question, source=local_reply(ctx.message)):
                 return True
-        if not ctx.message.text:
+        if not ctx.message.text and not picture(ctx.message):
             return False
+
+        drawing = image_command(ctx, question)
+        if (drawing or direct_photo(ctx.message)) and not ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature):
+            await ctx.reply("Функция выключена в этом чате. /settings", markdown=False)
+            return True
 
         check_limit("ai_router", 15, Duration.MINUTE)
         check_limit("ai_router_user", 5, 30 * Duration.SECOND, name=str(ctx.user_id))
         async with reply_progress(ctx.message) as progress:
             try:
-                async with asyncio.timeout(60):
-                    await self._run(ctx, question, progress)
+                source = None
+                if drawing is None:
+                    source = EditSource()
+                    async with asyncio.timeout(60):
+                        drawing = await self._run(ctx, question, progress, source)
+                if isinstance(drawing, ImageRequest):
+                    # A terminal image response has its own deadline and never re-enters the planner.
+                    async with asyncio.timeout(180):
+                        sent = await draw(ctx, question, progress, drawing, source)
+                        await remember_ai_reply(ctx, sent, "ai")
             except Exception:
                 logger.exception("Agent request failed")
                 if not progress.finished:
                     await progress.finish("Не удалось обработать обращение. Попробуй чуть позже.")
         return True
 
-    async def _run(self, ctx, question, progress):
-        request = _request(ctx.message, question)
-        session = None
-        candidates = []
-        if uses_openai_functions():
-            messages, candidates = await prepare_dialogue(ctx, question)
-            session = FunctionSession(ctx.user_id, messages)
-        decision = await self._plan(ctx, request, progress, session, candidates)
+    async def _run(self, ctx, question, progress, source) -> ImageRequest | None:
+        prepared = await prepare_dialogue(
+            ctx, question, edit_source=source,
+            include_photos=ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature),
+        )
+        messages, candidates = prepared
+        session = FunctionSession(ctx.user_id, messages) if uses_openai_functions() else None
+        # The JSON planner also needs the images to avoid answering a visual question blind.
+        history = messages.copy()
+        if not session and not isinstance(messages[-1][1], list):
+            history = [("user", _request(ctx.message, question))]
+            candidates = []
+        decision = await self._plan(ctx, history, progress, session, candidates)
+        if isinstance(decision, ImageRequest):
+            return decision
         if isinstance(decision, Proposal):
             await self._confirm(ctx, decision, progress)
             return
         if decision == "chat":
-            await ask_streaming(ctx, question, progress=progress)
+            await ask_streaming(ctx, question, progress=progress, prepared=prepared)
             return
         if isinstance(decision, ChartReport):
             sent = await progress.finish_photo(decision)
         elif decision == "search":
-            sent = await search_web(ctx, question, progress)
+            sent = await search_web(ctx, question, progress, content=messages[-1][1])
         elif candidates:
             # Telegram only notifies a mentioned person on a new message.
             await progress.discard()
@@ -184,9 +219,9 @@ class AiRouterHandler(Feature):
                 result[tool.name] = (feature, tool)
         return result
 
-    async def _plan(self, ctx, question, progress, session, candidates):
-        history = [("user", question)]
+    async def _plan(self, ctx, history, progress, session, candidates):
         used = set()
+        allow_image = can_request_image(ctx)
 
         def publish_error():
             if used and not used.issubset(self._available(ctx)):
@@ -195,6 +230,8 @@ class AiRouterHandler(Feature):
         progress.publish_error = publish_error
         for _ in range(MAX_STEPS):
             offered = self._available(ctx)
+            if used or not allow_image:
+                offered.pop("render_image", None)
             if session:
                 # After a read, buffer the reply until access has been checked again.
                 preview = None if used or candidates else progress.preview
@@ -219,6 +256,9 @@ class AiRouterHandler(Feature):
                 if name not in offered or name not in current:
                     raise ValueError("Инструмент недоступен. Уточни запрос или выбери доступное действие.")
                 feature, tool = current[name]
+                if name == "render_image":
+                    # No retries with a different action after a rejected intent check.
+                    allow_image = False
                 args = tool.arguments(args)
                 if tool.confirm is not None:
                     preview = tool.preview(feature, ctx, args)
@@ -231,6 +271,8 @@ class AiRouterHandler(Feature):
                     data = await tool.func(feature, ctx, **args)
                 finally:
                     progress.status = "Готовлю ответ…"
+                if isinstance(data, ImageRequest):
+                    return data
                 if isinstance(data, ChartReport):
                     # Only the trusted renderer can produce a final chart. Never send its bytes to the model.
                     return data

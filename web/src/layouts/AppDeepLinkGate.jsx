@@ -12,7 +12,10 @@ export default function AppDeepLinkGate() {
     if (consumed.current) return
     const param = getStartParam()
     let target = roomTarget(param)
-    if (param === 'pets') target = '/pets'
+    if (/^game_(alias_game|spy|mafia|poker|blackjack|boardgames|casino)$/.test(param)) {
+      target = param === 'game_alias_game' ? '/alias' : '/' + param.slice(5)
+    } else if (param === 'preferences') target = '/settings?personal=1'
+    else if (param === 'pets') target = '/pets'
     else if (/^pets_[A-Za-z0-9_-]{24,490}$/.test(param)) target = '/pets?invite=' + param.slice(5)
     else if (param === 'belarus') target = '/belarus'
     else if (/^challenge_[A-Za-z0-9_-]{22}$/.test(param)) target = '/belarus?challenge=' + param.slice(10)

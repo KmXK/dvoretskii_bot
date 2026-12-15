@@ -206,9 +206,7 @@ class Repository:
             if s.chat_id == chat_id:
                 return s
         # Telegram: positive chat_id == private (DM with the user).
-        # Negative chat_id == group/supergroup. Private chats default to
-        # all-on so existing users aren't broken; groups default to all-off
-        # and are configured via /settings after onboarding.
+        # New group defaults are applied only on first contact with Telegram.
         is_private = chat_id > 0
         s = ChatSettings(
             chat_id=chat_id,
@@ -226,7 +224,10 @@ class Repository:
         s = self.chat_settings_for(chat_id)
         if cap not in s.enabled_capabilities:
             return False
-        return feature_slug(feature_cls) not in s.disabled_features
+        key = feature_slug(feature_cls)
+        if key == "diana" and chat_id < 0 and chat_id not in self.db.diana_allowed_chats:
+            return False
+        return key not in s.disabled_features
 
     def is_chat_admin(self, user_id: int | None, chat_id: int) -> bool:
         if user_id is None:
@@ -236,8 +237,10 @@ class Repository:
         # Private chat: the user owns their own DM with the bot.
         if chat_id > 0 and chat_id == user_id:
             return True
-        s = self.chat_settings_for(chat_id)
-        return user_id in s.chat_admins
+        from steward.data.chat_access import telegram_admin
+        if telegram_admin.get() == (user_id, chat_id):
+            return True
+        return any(s.chat_id == chat_id and user_id in s.chat_admins for s in self.db.chat_settings)
 
     def permissions_of(self, user_id: int | None) -> set[str]:
         if user_id is None:

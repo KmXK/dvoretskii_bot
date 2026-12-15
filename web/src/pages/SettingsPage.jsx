@@ -1,321 +1,302 @@
-import { useEffect, useMemo, useState, useCallback, useRef } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { motion as Motion, AnimatePresence } from 'framer-motion'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, Link } from 'react-router-dom'
 import {
-  Bell, BellOff, CircleCheck, Circle, CircleMinus, ChevronUp, ChevronDown,
-  BarChart3, Drama, Trash2, Plus, Package, Users, Settings,
+  ArrowLeft, Bell, ChartColumn, ChevronDown, ChevronRight, CircleCheck, CreditCard, Drama,
+  Gamepad2, ListChecks, Mic, Plus, Search, Settings, Shield, SlidersHorizontal, Sparkles,
+  Trash2, Users, Wallet, Wrench, X, Zap,
 } from 'lucide-react'
 import Loader from '../components/Loader'
 import Dropdown from '../components/Dropdown'
 import { api } from '../api/client'
+import { matchesFeature } from './settings'
 
-const NOTIFICATION_TOGGLES = [
-  {
-    key: 'fr_notifications_enabled',
-    title: 'DM по FR',
-    desc: 'Бот пишет в личку при смене статуса/приоритета фича-реквеста.',
-  },
-  {
-    key: 'bills_notifications_enabled',
-    title: 'DM по Bills',
-    desc: 'Напоминания и уведомления от /bills (платежи, предложения).',
-  },
-]
+const icons = { ai: Sparkles, media: Mic, tools: Wrench, plans: ListChecks, money: Wallet,
+  stats: ChartColumn, fun: Gamepad2, people: Users, manage: Shield, system: Settings }
+const panel = 'rounded-2xl bg-spotify-gray border border-white/5'
+const action = 'px-3 py-2 text-sm font-medium rounded-xl bg-white/5 hover:bg-white/10 transition-colors disabled:opacity-50'
+const field = 'rounded-xl bg-spotify-dark px-3 py-2 text-sm min-w-0 outline-none focus:ring-2 focus:ring-gold/60'
+
+function Switch({ label, checked, disabled, onChange }) {
+  return (
+    <button role="switch" aria-label={label} aria-checked={checked} disabled={disabled}
+      onClick={() => onChange(!checked)} className="shrink-0 p-2 disabled:opacity-60">
+      <span className={`block rounded-full w-10 p-1 transition-colors ${checked ? 'bg-gold' : 'bg-spotify-light-gray'}`}>
+        <span className={`block rounded-full size-4 transition-transform ${checked ? 'translate-x-4 bg-black' : 'bg-spotify-text'}`} />
+      </span>
+    </button>
+  )
+}
 
 function NotificationsPanel() {
   const [prefs, setPrefs] = useState(null)
   const [busy, setBusy] = useState(false)
-
+  const [error, setError] = useState('')
   useEffect(() => {
-    api.get('/api/user/me/preferences')
-      .then(setPrefs)
-      .catch(() => setPrefs({
-        fr_notifications_enabled: true,
-        bills_notifications_enabled: true,
-      }))
+    api.get('/api/user/me/preferences').then(setPrefs).catch(e => setError(e.message))
   }, [])
-
-  const toggle = async (key) => {
-    if (!prefs) return
+  async function save(change) {
     setBusy(true)
-    try {
-      const updated = await api.patch('/api/user/me/preferences', {
-        [key]: !prefs[key],
-      })
-      setPrefs(updated)
-    } finally {
-      setBusy(false)
-    }
+    setError('')
+    try { setPrefs(await api.patch('/api/user/me/preferences', change)) }
+    catch (e) { setError(e.message) }
+    finally { setBusy(false) }
   }
-
-  if (!prefs) return null
-
+  if (!prefs) return error || <Loader scale={0.6} />
   return (
-    <div className="bg-spotify-dark rounded-xl p-3 mb-4 space-y-3">
-      {NOTIFICATION_TOGGLES.map(({ key, title, desc }) => (
-        <div key={key} className="flex items-center gap-3">
-          <span className={prefs[key] ? 'text-gold' : 'text-spotify-text/60'}>
-            {prefs[key] ? <Bell size={18} /> : <BellOff size={18} />}
-          </span>
-          <div className="flex-1">
-            <p className="text-white text-sm font-medium">{title}</p>
-            <p className="text-spotify-text/70 text-xs">{desc}</p>
-          </div>
-          <button
-            onClick={() => toggle(key)}
-            disabled={busy}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-              prefs[key]
-                ? 'bg-gold text-black'
-                : 'bg-spotify-bg text-spotify-text'
-            }`}
-          >
-            {prefs[key] ? 'Вкл' : 'Выкл'}
-          </button>
+    <div className={`${panel} p-4 space-y-3`}>
+      <h2 className="font-bold">Личные уведомления</h2>
+      <p className="text-sm text-spotify-text">Действуют во всех чатах.</p>
+      {Object.entries({ fr_notifications_enabled: 'Статус моих предложений', bills_notifications_enabled: 'Платежи и счета' })
+        .map(([key, title]) => <div key={key} className="flex items-center justify-between text-sm">
+          {title}<Switch label={title} checked={prefs[key]} disabled={busy} onChange={v => save({ [key]: v })} />
+        </div>)}
+      <form className="border-t border-white/5 pt-4" onSubmit={e => {
+        e.preventDefault()
+        save({ quiet: new FormData(e.currentTarget).getAll('hour').map(Number) })
+      }}>
+        <h3 className="text-sm font-bold">Тихие часы для счетов</h3>
+        <div className="flex flex-wrap gap-2 items-center mt-2">
+          {prefs.quiet.map((h, i) => <label key={i} className="text-sm">{i ? 'до' : 'с'}{' '}
+            <input className={`${field} w-16`} name="hour" type="number" min="0" max={i ? 24 : 23} defaultValue={h} required />
+          </label>)}
+          <button disabled={busy} className={action}>Сохранить</button>
         </div>
-      ))}
+        <p className="mt-2 text-xs text-spotify-text">С 0 до 24 — без тихих часов.</p>
+      </form>
+      <Link to="/bills?details=1" className="flex gap-2 items-center text-gold text-sm py-2">
+        <CreditCard size={17} /> Платёжные реквизиты <ChevronRight size={16} />
+      </Link>
+      {error && <p role="alert" className="text-red-400">{error}</p>}
     </div>
   )
 }
 
 function TabButton({ active, onClick, children }) {
-  return (
-    <button
-      onClick={onClick}
-      className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-all inline-flex items-center gap-1.5 ${
-        active
-          ? 'bg-gold text-black'
-          : 'bg-spotify-dark text-spotify-text hover:text-white'
-      }`}
-    >
-      {children}
+  return <button aria-pressed={active} onClick={onClick}
+    className={`px-3 py-2 rounded-xl text-sm font-medium inline-flex items-center gap-1.5 transition-colors ${active
+      ? 'bg-gold-soft text-gold' : 'text-spotify-text hover:bg-white/5'}`}>{children}</button>
+}
+
+function SharedOption({ actions, disabled, change }) {
+  const [op, setOp] = useState(Object.keys(actions)[0])
+  return <form className="space-y-2 pb-3" onSubmit={async e => {
+    e.preventDefault()
+    const form = e.currentTarget
+    if (await change({ action: op, text: new FormData(form).get('text') })) form.reset()
+  }}>
+    <Dropdown value={op} onChange={setOp} options={Object.entries(actions).map(([value, [label]]) => ({ value, label }))} />
+    <label className="block text-spotify-text">{actions[op][1]}
+      <input className={`${field} w-full mt-2`} key={op} required maxLength={2000} name="text" />
+    </label>
+    <button className={action} disabled={disabled}>Применить для всех чатов</button>
+  </form>
+}
+
+function Option({ name, info, disabled, change, open, personal }) {
+  if (info.kind === 'command') return (
+    <details className="py-3">
+      <summary className="cursor-pointer">{info.label}</summary>
+      <p className="text-spotify-text whitespace-pre-wrap break-words py-2">{info.detail || 'Сначала включите функцию.'}</p>
+      {Object.keys(info.actions || {}).length > 0 &&
+        <SharedOption actions={info.actions} disabled={disabled} change={change} />}
+    </details>
+  )
+  if (info.kind === 'personal' || info.kind === 'link') return (
+    <button className="flex items-center gap-2 w-full text-left py-3"
+      onClick={() => info.kind === 'personal' ? personal() : open(name)}>
+      <span className="flex-1">{info.label}</span>
+      <span className="text-xs text-spotify-text">{info.kind === 'personal' ? 'Личное' : info.value ? 'Вкл' : 'Выкл'}</span>
+      <ChevronRight size={16} />
     </button>
   )
-}
-
-function ChatPicker({ chats, currentId, onChange }) {
-  if (chats.length === 0) return null
-  const options = chats.map(c => ({
-    value: c.id,
-    label: `${c.name}${c.is_chat_admin ? ' · admin' : ''}`,
-  }))
-  return (
-    <Dropdown
-      value={currentId}
-      onChange={v => onChange(Number(v))}
-      options={options}
-      placeholder="Выберите чат"
-      className="mb-4"
-    />
-  )
-}
-
-function FeaturesTab({ chatId, data, canEdit, refresh }) {
-  const [busy, setBusy] = useState(false)
-  const [openCap, setOpenCap] = useState(null)
-  const enabled = useMemo(() => new Set(data.enabled_capabilities), [data])
-  const disabled = useMemo(() => new Set(data.disabled_features), [data])
-  const caps = data.capabilities
-
-  const persist = async (next) => {
-    setBusy(true)
-    try {
-      await api.patch(`/api/chats/${chatId}/settings`, next)
-      await refresh()
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const toggleCap = (cap) => {
-    if (!canEdit) return
-    return persist({ change: { category: cap, enabled: !enabled.has(cap) } })
-  }
-
-  const toggleFeat = (cap, slug) => {
-    if (!canEdit) return
-    const active = enabled.has(cap) && !disabled.has(slug)
-    return persist({ change: { category: cap, feature: slug, enabled: !active } })
-  }
-
-  const toggleCurseDailyChart = () => {
-    if (!canEdit) return
-    persist({
-      curse_daily_chart_enabled: !data.curse_daily_chart_enabled,
-    })
-  }
-
-  const capState = (cap) => {
-    if (!enabled.has(cap)) return 'off'
-    if (caps[cap].features.some(f => disabled.has(f.slug))) return 'partial'
-    return 'on'
-  }
-
-  return (
-    <div className="space-y-2">
-      {Object.entries(caps).map(([cap, info]) => {
-        const state = capState(cap)
-        const stateIcon = state === 'on'
-          ? <CircleCheck size={18} className="text-spotify-green" />
-          : state === 'off'
-            ? <Circle size={18} className="text-spotify-text/50" />
-            : <CircleMinus size={18} className="text-yellow-400" />
-        const isOpen = openCap === cap
-        return (
-          <div key={cap} className="bg-spotify-dark rounded-xl overflow-hidden">
-            <div className="flex items-center">
-              <button
-                onClick={() => toggleCap(cap)}
-                disabled={!canEdit || busy}
-                className="flex-1 px-4 py-3 text-left flex items-center gap-2 disabled:opacity-60 hover:bg-white/5"
-              >
-                {stateIcon}
-                <span className="text-white text-sm font-medium">{info.label}</span>
-              </button>
-              <button
-                onClick={() => setOpenCap(isOpen ? null : cap)}
-                className="px-3 py-3 text-spotify-text hover:text-white"
-              >
-                {isOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
-              </button>
-            </div>
-            <AnimatePresence initial={false}>
-              {isOpen && (
-                <Motion.div
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: 'auto' }}
-                  exit={{ opacity: 0, height: 0 }}
-                  className="border-t border-white/5 overflow-hidden"
-                >
-                  <div className="p-2 space-y-1">
-                    {info.features.map(f => {
-                      const active = enabled.has(cap) && !disabled.has(f.slug)
-                      const label = f.command ? `/${f.command}` : `${f.slug} (passive)`
-                      return (
-                        <div key={f.slug}>
-                          <button
-                            onClick={() => toggleFeat(cap, f.slug)}
-                            disabled={!canEdit || busy}
-                            className="w-full text-left px-3 py-2 text-sm rounded-lg hover:bg-white/5 disabled:opacity-60"
-                          >
-                            <div className="flex items-center gap-2">
-                              {active
-                                ? <CircleCheck size={16} className="text-spotify-green" />
-                                : <Circle size={16} className="text-spotify-text/50" />}
-                              <span className="text-white font-medium">{label}</span>
-                              {f.bundled_with && f.bundled_with.length > 0 && (
-                                <span className="text-spotify-text/60 text-xs">
-                                  + {f.bundled_with.join(', ')}
-                                </span>
-                              )}
-                            </div>
-                            {f.description && (
-                              <p className="text-spotify-text/70 text-xs mt-0.5 pl-7">
-                                {f.description}
-                              </p>
-                            )}
-                          </button>
-                          {cap === 'stats' && f.slug === 'curse' && (
-                            <div className="ml-7 mr-2">
-                              <button
-                                onClick={toggleCurseDailyChart}
-                                disabled={!canEdit || busy}
-                                className="w-full px-3 py-2 text-left flex items-center gap-2 rounded-lg bg-spotify-bg/60 hover:bg-white/5 disabled:opacity-60"
-                              >
-                                {data.curse_daily_chart_enabled
-                                  ? <CircleCheck size={16} className="text-spotify-green" />
-                                  : <Circle size={16} className="text-spotify-text/50" />}
-                                <BarChart3 size={16} className="text-gold" />
-                                <span className="flex-1">
-                                  <span className="block text-white text-xs font-medium">
-                                    Ежедневный график матов
-                                  </span>
-                                  <span className="block text-spotify-text/70 text-xs mt-0.5">
-                                    Отправлять после полуночи
-                                  </span>
-                                </span>
-                                <span className="text-xs text-spotify-text">
-                                  {data.curse_daily_chart_enabled ? 'Вкл' : 'Выкл'}
-                                </span>
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      )
-                    })}
-                  </div>
-                </Motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-        )
-      })}
-    </div>
-  )
-}
-
-function AdminsTab({ chatId, data, canEdit, refresh }) {
-  const [adding, setAdding] = useState('')
-  const [busy, setBusy] = useState(false)
-
-  const removeAdmin = async (uid) => {
-    setBusy(true)
-    try {
-      await api.delete(`/api/chats/${chatId}/admins/${uid}`)
-      await refresh()
-    } finally { setBusy(false) }
-  }
-  const addAdmin = async () => {
-    const uid = parseInt(adding, 10)
-    if (!uid) return
-    setBusy(true)
-    try {
-      await api.post(`/api/chats/${chatId}/admins`, { user_id: uid })
-      setAdding('')
-      await refresh()
-    } finally { setBusy(false) }
-  }
-
-  return (
-    <div className="space-y-3">
-      <div className="bg-spotify-dark rounded-xl divide-y divide-white/5">
-        {data.chat_admins.length === 0 && (
-          <div className="px-4 py-3 text-sm text-spotify-text">Чат-админов нет</div>
-        )}
-        {data.chat_admins.map(uid => (
-          <div key={uid} className="flex items-center px-4 py-3">
-            <span className="text-white text-sm">id {uid}</span>
-            {canEdit && (
-              <button
-                onClick={() => removeAdmin(uid)}
-                disabled={busy}
-                className="ml-auto text-xs text-red-400 hover:text-red-300 disabled:opacity-50"
-              >
-                Снять
-              </button>
-            )}
-          </div>
-        ))}
-      </div>
-      {canEdit && (
-        <div className="bg-spotify-dark rounded-xl p-3 flex gap-2">
-          <input
-            value={adding}
-            onChange={e => setAdding(e.target.value)}
-            placeholder="user_id"
-            className="flex-1 bg-spotify-bg text-white text-sm rounded-lg px-3 py-2"
-          />
-          <button
-            onClick={addAdmin}
-            disabled={!adding || busy}
-            className="px-3 py-2 bg-gold text-black rounded-lg text-sm font-medium disabled:opacity-50 hover:bg-gold-2 transition-colors"
-          >
-            Добавить
-          </button>
+  if (info.kind === 'interval') return (
+    <div className="py-4">
+      <p>{info.label} · <span className="text-gold">{info.summary}</span></p>
+      {!disabled && <>
+        <div className="flex flex-wrap gap-1.5 mt-3">
+          {[1, 3, 6, 12, 24, 48, 0].map(h => <button key={h} className={action}
+            onClick={() => change(h * 3600)}>{h ? h + ' ч' : 'Выкл'}</button>)}
         </div>
-      )}
+        <form className="flex gap-2 mt-2" onSubmit={e => {
+          e.preventDefault()
+          change(Number(new FormData(e.currentTarget).get('minutes')) * 60)
+        }}>
+          <input required name="minutes" type="number" min="1" max="525600" aria-label="Интервал в минутах"
+            className={`${field} flex-1`} placeholder="Минуты" />
+          <button className={action}>Применить</button>
+        </form>
+      </>}
     </div>
   )
+  return <div className="flex items-center justify-between py-2">
+    <div>{info.label}<p className="text-xs text-spotify-text">{info.hint}</p></div>
+    <Switch label={info.label} checked={info.value} disabled={disabled} onChange={change} />
+  </div>
+}
+
+function FeaturesTab({ data, chatId, refresh, tab, personal }) {
+  const [search, setSearch] = useState('')
+  const [filter, setFilter] = useState('all')
+  const [expanded, setExpanded] = useState('')
+  const [stack, setStack] = useState([])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [confirm, setConfirm] = useState(null)
+  const auto = tab === 'auto'
+  const system = tab === 'system'
+  const disabled = !data.is_chat_admin || busy
+  const items = data.features.filter(i => system === (i.section === 'system') && (!auto || i.automatic))
+  const visible = items.filter(i => matchesFeature(i, search, filter))
+  const detail = data.features.find(i => i.key === stack.at(-1))
+  const open = key => { setConfirm(null); setStack(s => [...s, key]) }
+  const persist = async payload => {
+    setBusy(true)
+    setError('')
+    try {
+      await api.patch(`/api/chats/${chatId}/settings`, payload)
+      await refresh()
+      setConfirm(null)
+      return true
+    } catch (e) { setError(e.status === 403 ? 'Изменять настройки могут администраторы чата.' : e.message) }
+    finally { setBusy(false) }
+  }
+  const toggle = (item, enabled) => {
+    if (item.confirm && enabled) {
+      setConfirm(item)
+      if (item !== detail) setStack([item.key])
+    } else persist({ change: { feature: item.key, enabled } })
+  }
+  const renderItem = item => (
+    <div key={item.key} className="flex items-center px-2">
+      <button onClick={() => open(item.key)} className="flex items-center gap-2 flex-1 text-left p-2.5 min-w-0">
+        <div className="flex-1">
+          <div className="text-sm font-medium">{item.title}
+            {Object.keys(item.options).length > 0 && <SlidersHorizontal size={13} className="inline ml-2 text-gold" />}
+          </div>
+          <div className="text-xs text-spotify-text mt-1">
+            {auto ? [item.running ? 'Включено' : 'Неактивно', item.summary].filter(Boolean).join(' · ')
+              : item.command ? '/' + item.command : item.description}
+          </div>
+        </div>
+        <ChevronRight size={16} className="text-spotify-text shrink-0" />
+      </button>
+      {!auto && <Switch label={item.title} checked={item.active} disabled={disabled} onChange={v => toggle(item, v)} />}
+    </div>
+  )
+  return <div className="space-y-3">
+    {error && <p role="alert" className="text-red-400 text-sm">{error}</p>}
+    {detail ? (
+      <Motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={`${panel} p-4`}>
+        <button className="text-sm flex items-center gap-2 text-gold mb-4" onClick={() => {
+          setConfirm(null); setStack(s => s.slice(0, -1))
+        }}><ArrowLeft size={16} /> Назад</button>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-bold text-lg">{detail.title}</h2>
+          <Switch label={detail.title} checked={detail.active} disabled={disabled} onChange={v => toggle(detail, v)} />
+        </div>
+        <p className="text-sm text-spotify-text my-2">{detail.description}</p>
+        <div className="text-xs flex flex-wrap gap-2 mb-4 text-spotify-text">
+          {detail.command && <code className="text-gold">/{detail.command}</code>}
+          <span>{detail.active ? 'Включено' : 'Выключено'} · {detail.access}</span>
+        </div>
+        {confirm && <div className="rounded-xl bg-gold-soft p-3 mb-3 text-sm" role="alert">
+          {detail.confirm}
+          <div className="flex gap-2 mt-3">
+            <button disabled={busy} className={`${action} text-gold`} onClick={() => persist({
+              change: { feature: detail.key, enabled: true, confirmed: true },
+            })}>Подтверждаю включение</button>
+            <button disabled={busy} className={action} onClick={() => setConfirm(null)}>Отмена</button>
+          </div>
+        </div>}
+        {detail.summary && !['joke', 'curse'].includes(detail.key) &&
+          <p className="text-sm mb-3 text-spotify-text">{detail.summary}</p>}
+        {!detail.active && Object.values(detail.options).some(o => ['switch', 'interval'].includes(o.kind)) &&
+          <p className="text-sm mb-3 text-spotify-text">Сохранённые параметры начнут действовать после включения.</p>}
+        <div className="text-sm divide-y divide-white/5 border-t border-white/5">
+          {Object.entries(detail.options).map(([key, info]) =>
+            <Option key={key} name={key} info={info} disabled={disabled} open={open} personal={personal}
+              change={value => persist({ option: { feature: detail.key, key, value } })} />)}
+          {detail.command && <details className="py-3">
+            <summary className="cursor-pointer">Как пользоваться</summary>
+            <p className="text-spotify-text mt-2 whitespace-pre-wrap break-words">{detail.guide.join('\n\n')}</p>
+          </details>}
+        </div>
+      </Motion.div>
+    ) : <>
+      {!auto && !system && <>
+        <label className={`${panel} px-4 py-3 flex gap-2 items-center focus-within:ring-1 focus-within:ring-gold`}>
+          <Search size={18} className="text-spotify-text" />
+          <input type="search" value={search} onChange={e => setSearch(e.target.value)}
+            placeholder="Название, команда или описание" aria-label="Найти функцию" className="flex-1 text-sm min-w-0 outline-none" />
+          {search && <button aria-label="Очистить" onClick={() => setSearch('')}><X size={15} /></button>}
+        </label>
+        <div className="flex flex-wrap gap-1">
+          {Object.entries({ all: 'Все', on: 'Вкл', off: 'Выкл', options: 'С настройками' })
+            .map(([k, title]) => <TabButton key={k} active={k === filter} onClick={() => setFilter(k)}>{title}</TabButton>)}
+        </div>
+      </>}
+      {!visible.length && <p className="text-sm text-spotify-text">Ничего не найдено</p>}
+      {auto || system || search || filter !== 'all'
+        ? <div className={`${panel} divide-y divide-white/5`}>{visible.map(renderItem)}</div>
+        : Object.entries(data.sections).map(([section, title]) => {
+          const group = items.filter(i => i.section === section)
+          if (!group.length) return null
+          const Icon = icons[section] || Settings
+          const isOpen = expanded === section
+          return <div key={section} className={panel}>
+            <button className="flex items-center gap-3 p-3 text-left w-full" aria-expanded={isOpen}
+              onClick={() => setExpanded(isOpen ? '' : section)}>
+              <span className="grid place-items-center size-9 rounded-xl text-gold bg-gold-soft"><Icon size={18} /></span>
+              <span className="flex-1 text-sm font-semibold">{title}</span>
+              <span className="text-sm tabular-nums text-spotify-text">{group.filter(i => i.active).length}/{group.length}</span>
+              <ChevronDown size={17} className={`transition-transform text-spotify-text ${isOpen ? 'rotate-180' : ''}`} />
+            </button>
+            {isOpen && <div className="border-t border-white/5 divide-y divide-white/5">
+              {group.map(renderItem)}
+              {data.is_chat_admin && <div className="p-3">
+                {group.some(i => i.confirm) && <p className="mb-2 text-xs text-spotify-text">Функции 18+ включаются отдельно.</p>}
+                <div className="flex gap-2">{[true, false].map(enabled => <button key={String(enabled)} disabled={busy}
+                  className={`${action} flex-1`} onClick={() => persist({ change: { section, enabled } })}>
+                  {enabled ? 'Включить все' : 'Выключить все'}
+                </button>)}</div>
+              </div>}
+            </div>}
+          </div>
+        })}
+    </>}
+    {system && !detail && <RolesTab />}
+  </div>
+}
+
+function AdminsTab({ data, chatId, refresh }) {
+  const [adding, setAdding] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const update = async (id, add) => {
+    setBusy(true)
+    setError('')
+    const path = `/api/chats/${chatId}/admins`
+    try {
+      if (add) await api.post(path, { user_id: id })
+      else await api.delete(path + '/' + id)
+      await refresh()
+      setAdding('')
+    } catch (e) { setError(e.message) }
+    finally { setBusy(false) }
+  }
+  return <div className={`${panel} p-4 space-y-3`}>
+    <h2 className="font-bold">Управляющие ботом</h2>
+    <p className="text-sm text-spotify-text">Администраторы Telegram получают доступ автоматически. Управляющие также могут назначать других участников.</p>
+    {data.chat_admins.map(uid => <div key={uid} className="flex items-center justify-between text-sm">
+      {data.members.find(u => u.id === uid)?.name || uid}
+      <button className={`${action} text-red-400`} disabled={busy} onClick={() => update(uid, false)}>Снять</button>
+    </div>)}
+    <Dropdown value={adding} onChange={setAdding} placeholder="Выберите участника"
+      options={data.members.filter(u => !data.chat_admins.includes(u.id)).map(u => ({ value: u.id, label: u.name }))} />
+    <button className={`${action} text-gold`} disabled={busy || !adding} onClick={() => update(adding, true)}>Назначить</button>
+    {error && <p role="alert" className="text-red-400">{error}</p>}
+  </div>
 }
 
 function RolesTab() {
@@ -517,120 +498,60 @@ function RolesTab() {
 }
 
 export default function SettingsPage() {
-  const { chatId: chatIdParam } = useParams()
+  const { chatId: param } = useParams()
   const navigate = useNavigate()
   const [chats, setChats] = useState([])
-  const [chatId, setChatId] = useState(chatIdParam ? Number(chatIdParam) : null)
-  const [settingsByChat, setSettingsByChat] = useState({})
-  const requestIds = useRef(new Map())
-  const data = settingsByChat[chatId]
-  const [tab, setTab] = useState('features')
-  const [loading, setLoading] = useState(true)
-  const [err, setErr] = useState(null)
-
+  const [error, setError] = useState('')
+  const chatId = Number(param) || chats[0]?.id
   useEffect(() => {
-    api.get('/api/settings/chats')
-      .then(r => {
-        setChats(r.chats || [])
-        setChatId(selected => selected ?? r.chats?.[0]?.id ?? null)
-        setLoading(false)
-      })
-      .catch(e => { setErr(e.message); setLoading(false) })
+    api.get('/api/settings/chats').then(r => setChats(r.chats)).catch(e => setError(e.message))
   }, [])
-
-  const refresh = useCallback(() => {
-    const current = (requestIds.current.get(chatId) ?? 0) + 1
-    requestIds.current.set(chatId, current)
-    return api.get(`/api/chats/${chatId}/settings`).then(settings => {
-      if (requestIds.current.get(chatId) === current) {
-        setSettingsByChat(previous => ({ ...previous, [chatId]: settings }))
-      }
-    })
-  }, [chatId])
-
-  useEffect(() => {
-    if (chatId) {
-      navigate(`/settings/${chatId}`, { replace: true })
-      let active = true
-      refresh().catch(e => { if (active) setErr(e.message) })
-      return () => { active = false }
-    }
-  }, [chatId, refresh, navigate])
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <Loader scale={0.7} />
-      </div>
-    )
-  }
-
-  if (err) {
-    return (
-      <div className="px-4 pt-6">
-        <div className="bg-red-500/10 border border-red-500/20 rounded-xl p-4 text-red-400 text-sm">
-          {err}
-        </div>
-      </div>
-    )
-  }
-
   return (
-    <Motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      className="px-4 pt-6 pb-4 max-w-3xl mx-auto"
-    >
-      <h1 className="text-2xl font-bold text-white mb-1 inline-flex items-center gap-2"><Settings size={22} className="text-gold" /> Настройки</h1>
-      <p className="text-spotify-text text-sm mb-4">
-        Тонкая настройка бота по чатам
-      </p>
-
-      <NotificationsPanel />
-
-      {chats.length > 0 ? (
-        <ChatPicker chats={chats} currentId={chatId} onChange={setChatId} />
-      ) : (
-        <p className="text-spotify-text text-sm py-8 text-center">
-          Нет чатов, в которых ты chat-admin или global-admin
-        </p>
-      )}
-
-      {chatId && data && (
-        <>
-          <div className="flex gap-2 mb-4 flex-wrap">
-            <TabButton active={tab === 'features'} onClick={() => setTab('features')}>
-              <Package size={15} /> Функции
-            </TabButton>
-            <TabButton active={tab === 'admins'} onClick={() => setTab('admins')}>
-              <Users size={15} /> Чат-админы
-            </TabButton>
-            {data.is_global_admin && (
-              <TabButton active={tab === 'roles'} onClick={() => setTab('roles')}>
-                <Drama size={15} /> Роли
-              </TabButton>
-            )}
-          </div>
-
-          {tab === 'features' && (
-            <FeaturesTab
-              chatId={chatId}
-              data={data}
-              canEdit={data.is_chat_admin || data.is_global_admin}
-              refresh={refresh}
-            />
-          )}
-          {tab === 'admins' && (
-            <AdminsTab
-              chatId={chatId}
-              data={data}
-              canEdit={data.is_chat_admin || data.is_global_admin}
-              refresh={refresh}
-            />
-          )}
-          {tab === 'roles' && data.is_global_admin && <RolesTab />}
-        </>
-      )}
+    <Motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
+      className="mx-auto max-w-3xl px-4 pt-6 pb-6 text-white space-y-4">
+      <h1 className="text-2xl font-bold tracking-tight">Настройки</h1>
+      {error && <p role="alert" className="text-red-400">{error}</p>}
+      <Dropdown ariaLabel="Чат" value={chatId} onChange={id => navigate('/settings/' + id, { replace: true })}
+        options={chats.map(c => ({ value: c.id, label: c.name }))} placeholder="Выберите чат" />
+      {chatId && <ChatSettings key={chatId} chatId={chatId} />}
     </Motion.div>
   )
+}
+
+function ChatSettings({ chatId }) {
+  const [data, setData] = useState(null)
+  const [tab, setTab] = useState(() => new URLSearchParams(location.search).has('personal') ? 'personal' : 'features')
+  const [error, setError] = useState('')
+  const requests = useRef(0)
+  const refresh = useCallback(async () => {
+    const current = ++requests.current
+    const response = await api.get(`/api/chats/${chatId}/settings`)
+    if (requests.current === current) setData(response)
+  }, [chatId])
+  useEffect(() => {
+    Promise.resolve().then(refresh).catch(e => setError(e.message))
+  }, [refresh])
+  if (error) return <p role="alert" className="text-red-400">{error}</p>
+  if (!data) return <Loader scale={0.7} />
+  const items = data.features.filter(i => i.section !== 'system')
+  const tabs = [
+    ['features', 'Функции', SlidersHorizontal], ['auto', 'Автоматизация', Zap], ['personal', 'Личные', Bell],
+  ]
+  if (chatId < 0 && data.is_chat_admin) tabs.push(['admins', 'Доступ', Users])
+  if (data.is_global_admin) tabs.push(['system', 'Администрирование', Shield])
+  return <>
+    <nav className="flex flex-wrap gap-1">
+      {tabs.map(([key, title, icon]) => {
+        const Icon = icon
+        return <TabButton key={key} active={tab === key} onClick={() => setTab(key)}><Icon size={16} />{title}</TabButton>
+      })}
+    </nav>
+    {tab === 'features' && <div className="text-sm text-spotify-text flex flex-wrap gap-2 items-center">
+      <CircleCheck size={16} className="text-spotify-green" /> Включено {items.filter(i => i.active).length} из {items.length} функций
+      {!data.is_chat_admin && <span>· Изменять могут администраторы чата</span>}
+    </div>}
+    {tab === 'personal' ? <NotificationsPanel />
+      : tab === 'admins' && data.is_chat_admin ? <AdminsTab data={data} chatId={chatId} refresh={refresh} />
+        : <FeaturesTab key={tab} data={data} chatId={chatId} tab={tab} refresh={refresh} personal={() => setTab('personal')} />}
+  </>
 }

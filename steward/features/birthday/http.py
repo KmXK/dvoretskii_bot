@@ -1,6 +1,8 @@
 """HTTP endpoints for birthday."""
 from aiohttp import web
 
+from steward.api.auth import require_user
+from steward.data.chat_access import can_manage
 from steward.data.models.birthday import Birthday
 from steward.data.repository import Repository
 
@@ -62,6 +64,8 @@ async def handle_birthday_delete(request: web.Request):
     name = str(body.get("name", "")).strip()
     chat_id = int(body.get("chat_id", 0))
 
+    if not await can_manage(repository, request.app.get("bot"), require_user(request), chat_id):
+        raise web.HTTPForbidden()
     to_delete = next(
         (b for b in repository.db.birthdays if b.name == name and b.chat_id == chat_id),
         None,

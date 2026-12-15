@@ -19,9 +19,21 @@ from telegram.ext import ExtBot
 
 logger = logging.getLogger(__name__)
 
+PICTURE_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
 _VIDEO_SUFFIXES = frozenset({".mkv", ".mov", ".mp4", ".webm"})
 _FILE_DOWNLOAD_CHUNK_SIZE = 64 * 1024
 _FILE_DOWNLOAD_TIMEOUT = 30
+
+
+def picture(message):
+    if message is None:
+        return None
+    if getattr(message, "photo", None):
+        return message.photo[-1], "image/jpeg"
+    document = getattr(message, "document", None)
+    if document and document.mime_type in PICTURE_TYPES:
+        return document, document.mime_type
+    return None
 
 
 def media_group_chunks(medias: list) -> list[list]:

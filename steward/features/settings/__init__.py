@@ -1,7 +1,5 @@
-import logging
-
-from steward.features.settings.service import feature_keys, set_enabled
-from steward.data.models.chat_settings import ChatSettings
+from steward.features.catalog import SECTIONS
+from steward.features.settings import curse_options, service
 from steward.data.models.role import Role, UserRole
 from steward.framework import text as tg
 from steward.framework import (
@@ -17,35 +15,6 @@ from steward.framework import (
     wizard,
 )
 
-logger = logging.getLogger(__name__)
-
-
-_CAP_ORDER = [
-    "ai", "transcribe", "rules", "fun", "trackers",
-    "chat_meta", "stats", "downloads", "moderation",
-]
-
-
-def _all_caps_ordered() -> list[str]:
-    from steward.features.registry import CAPABILITIES
-    return [c for c in _CAP_ORDER if c in CAPABILITIES] + [
-        c for c in CAPABILITIES if c not in _CAP_ORDER
-    ]
-
-
-def _cap_label(cap: str) -> str:
-    from steward.features.registry import CAPABILITY_LABELS
-    return CAPABILITY_LABELS.get(cap, cap)
-
-
-def _features_in(cap: str) -> list[type]:
-    from steward.features.registry import features_in_capability
-    return features_in_capability(cap)
-
-
-def _slug(cls: type) -> str:
-    from steward.features.registry import feature_slug
-    return feature_slug(cls)
 
 
 class SettingsFeature(Feature):
@@ -56,8 +25,6 @@ class SettingsFeature(Feature):
     chat_settings_col = collection("chat_settings")
     roles_col = collection("roles")
     user_roles_col = collection("user_roles")
-    users_col = collection("users")
-    chats_col = collection("chats")
 
     # ── Permissions catalogue ────────────────────────────────────────────────
 
@@ -69,71 +36,316 @@ class SettingsFeature(Feature):
                     seen.add(sub.permission)
         return sorted(seen)
 
-    # ── Root ────────────────────────────────────────────────────────────────
+    def button(self, label, action, **kwargs):
+        return Button(label, callback_data=self._cb(action, **kwargs))
 
-    @subcommand("", description="Открыть настройки")
+    def _root_button(self, ctx):
+        return self.button("⏎ Назад", "root", chat_id=ctx.chat_id)
+
+    def _items(self, ctx):
+        return list(service.cards(ctx.repository, ctx.chat_id, ctx.user_id))
+
+    def _item(self, ctx, key):
+        return next((item for item in self._items(ctx) if item["key"] == key), None)
+
+    async def _show(self, ctx, text, rows):
+        send = ctx.edit if ctx.is_callback else ctx.reply
+        await send(text, keyboard=Keyboard(rows), markdown=False)
+
+    @subcommand("", description="Настройки этого чата")
     async def open_(self, ctx: FeatureContext):
-        await self._render_root(ctx)
-
-    async def _render_root(self, ctx: FeatureContext, *, edit: bool = False):
         chat = ctx.update.effective_chat
-        if chat is None:
-            await ctx.reply("Нет данных о чате")
-            return
-
-        is_global = ctx.repository.is_admin(ctx.user_id)
-        is_private = chat.type == "private"
-        settings = ctx.repository.chat_settings_for(chat.id)
-        is_chat_admin = ctx.repository.is_chat_admin(ctx.user_id, chat.id)
-        if is_private:
-            role_label = "owner"
-        elif is_global:
-            role_label = "global-admin"
-        elif is_chat_admin:
-            role_label = "chat-admin"
-        else:
-            role_label = "пользователь"
-
-        from steward.features.registry import CAPABILITIES, ALL_CAPABILITIES
-        total_caps = len(CAPABILITIES)
-        on_caps = len(settings.enabled_capabilities & ALL_CAPABILITIES)
-        if is_private:
-            chat_name = "личный чат"
-        else:
-            chat_name = chat.title or chat.username or str(chat.id)
-        text_lines = [
-            tg.join("⚙ ", tg.bold("Настройки"), " — ", chat_name),
-            "",
-            f"Включено: {on_caps}/{total_caps} функций",
-            f"Вы: {role_label}",
+        name = "Личный чат" if chat.id > 0 else chat.title or chat.username or str(chat.id)
+        items = [i for i in self._items(ctx) if i["section"] != "system"]
+        count = sum(i["active"] for i in items)
+        text = tg.join("⚙️ ", tg.bold("Настройки"), " · ", name, f"\nВключено {count} из {len(items)} функций")
+        rows = [
+            [self.button("🔍 Найти функцию", "search")],
+            [self.button("📦 Функции чата", "caps_tab", chat_id=chat.id)],
+            [self.button("⚡ Автоматические действия", "section", name="auto")],
+            [self.button("👤 Личные настройки", "notify_tab")],
         ]
-        text = tg.join(*text_lines, sep="\n")
-
-        kb_rows: list[list[Button]] = [
-            [Button("📦 Функции", callback_data=self._cb("caps_tab", chat_id=chat.id))],
-        ]
-        if not is_private and (is_chat_admin or is_global):
-            kb_rows.append([
-                Button("👥 Чат-админы", callback_data=self._cb("admins_tab", chat_id=chat.id))
-            ])
-        if is_global:
-            kb_rows.append([Button("🎭 Роли", callback_data=self._cb("roles_tab"))])
-        kb = Keyboard(kb_rows)
-        if edit:
-            await ctx.edit(text, keyboard=kb)
-        else:
-            await ctx.reply(text, keyboard=kb)
-
-    # ── Callback router (simple, since we need static prefix names) ──────────
+        if chat.id < 0 and self._can_manage_chat(ctx, chat.id):
+            rows.append([self.button("👥 Управление доступом", "admins_tab", chat_id=chat.id)])
+        if ctx.repository.is_admin(ctx.user_id):
+            rows.append([self.button("🔐 Администрирование бота", "section", name="system")])
+        await self._show(ctx, text, rows)
 
     @on_callback("settings:root", schema="<chat_id:int>")
-    async def cb_root(self, ctx: FeatureContext, chat_id: int):
-        await self._render_root(ctx, edit=True)
+    async def cb_root(self, ctx, chat_id):
+        await self.open_(ctx)
 
+    @on_callback("settings:search", schema="")
+    async def cb_search(self, ctx):
+        await self.start_wizard("find_setting", ctx)
+
+    @wizard("find_setting", ask("query", "Название, команда или часть описания?"))
+    async def find_setting_done(self, ctx, query: str):
+        await self.search(ctx, query)
+
+    @subcommand("<query:rest>", description="Поиск по названию, команде или описанию")
+    async def search(self, ctx, query: str):
+        items = service.find_cards(self._items(ctx), query)
+        if len(items) == 1:
+            return await self.cb_card(ctx, items[0]["key"], "direct")
+        rows = [[self._card_button(item, "direct")] for item in items]
+        rows.extend([[self.button("🔍 Искать ещё", "search")], [self._root_button(ctx)]])
+        await self._show(ctx, f"Найдено функций: {len(items)}" if items else "Ничего не найдено", rows)
+
+    @on_callback("settings:caps_tab", schema="<chat_id:int>")
+    async def cb_caps_tab(self, ctx, chat_id):
+        items = self._items(ctx)
+        rows = []
+        for name, title in SECTIONS.items():
+            group = [i for i in items if i["section"] == name]
+            if not group or name == "system":
+                continue
+            count = sum(i["active"] for i in group)
+            rows.append([self.button(f"{title} · {count}/{len(group)}", "section", name=name)])
+        rows.append([self._root_button(ctx)])
+        await self._show(ctx, tg.join("📦 ", tg.bold("Функции чата")), rows)
+
+    def _card_button(self, item, origin):
+        auto = origin == "auto"
+        active = item["running" if auto else "active"]
+        label = ("🟢 " if active else "⚪ ") + item["title"]
+        if auto and item["summary"]:
+            label += " · " + item["summary"]
+        elif item["options"]:
+            label += " ⚙"
+        return self.button(label, "card", key=item["key"], origin=origin)
+
+    @on_callback("settings:section", schema="<name:str>")
+    async def cb_section(self, ctx, name):
+        if name != "auto" and name not in SECTIONS:
+            return await ctx.toast("Раздел не найден")
+        if name == "system" and not ctx.repository.is_admin(ctx.user_id):
+            return await ctx.toast("Только администратор бота")
+        auto = name == "auto"
+        items = [i for i in self._items(ctx) if (i["automatic"] if auto else i["section"] == name)]
+        title = "Автоматические действия" if auto else SECTIONS[name]
+        rows = [[self._card_button(i, name)] for i in items]
+        if name == "system":
+            rows.append([self.button("Роли и права", "roles_tab")])
+        elif not auto and self._can_manage_chat(ctx, ctx.chat_id):
+            rows.append([self.button("Включить все", "bulk", name=name, value=1),
+                         self.button("Выключить все", "bulk", name=name, value=0)])
+        rows.append([self._root_button(ctx) if auto or name == "system"
+                     else self.button("⏎ Назад", "caps_tab", chat_id=ctx.chat_id)])
+        notice = "\nФункции 18+ включаются отдельно." if any(i["confirm"] for i in items) else ""
+        await self._show(ctx, tg.join(tg.bold(title), notice), rows)
+
+    @on_callback("settings:bulk", schema="<name:str>|<value:int>")
+    async def cb_bulk(self, ctx, name, value):
+        if not self._can_manage_chat(ctx, ctx.chat_id) or name not in SECTIONS or name == "system":
+            return await ctx.toast("Нет доступа")
+        service.change_group(ctx.repository, ctx.chat_id, name, bool(value))
+        await ctx.repository.save()
+        await self.cb_section(ctx, name)
+
+    @on_callback("settings:card", schema="<key:str>|<origin:str>")
+    async def cb_card(self, ctx, key, origin):
+        item = self._item(ctx, key)
+        if not item:
+            return await ctx.toast("Функция недоступна")
+        active = item["active"]
+        can_edit = self._can_manage_chat(ctx, ctx.chat_id)
+        title = item["title"] + (f"  /{item['command']}" if item["command"] else "")
+        lines = [tg.bold(title), item["description"], "", "🟢 Включено" if active else "⚪ Выключено",
+                 "Доступ · " + item["access"]]
+        if item["summary"] and key not in ("joke", "curse"):
+            lines.append(item["summary"])
+        if not active and any(o["kind"] in ("switch", "interval") for o in item["options"].values()):
+            lines.append("Сохранённые параметры начнут действовать после включения.")
+        if not can_edit:
+            lines.append("Изменения доступны администраторам чата.")
+        if item["confirm"] and not active:
+            lines.append(item["confirm"])
+        rows = []
+        for opt, info in item["options"].items():
+            label = info["label"]
+            if info["kind"] in ("switch", "link", "interval"):
+                label += " · " + (info.get("summary") or ("Вкл" if info["value"] else "Выкл"))
+            if info["kind"] == "personal":
+                label += " · личное"
+            if info.get("hint"):
+                lines.append(info["hint"])
+            if info["kind"] in ("switch", "interval") and not can_edit:
+                lines.append(label)
+            else:
+                rows.append([self.button(label + " ›", "option", key=key, opt=opt, origin=origin)])
+        rows.append([self.button("📖 Как пользоваться", "usage", key=key, origin=origin)])
+        if can_edit:
+            rows.append([self.button("Выключить" if active else "Включить", "set", key=key,
+                                     mode="off" if active else "on", origin=origin)])
+        if origin == "help":
+            from steward.features._special.help import HelpFeature
+            rows.append([HelpFeature([]).cb("help:item").button("⏎ К справке", key=key, page=0)])
+        elif origin == "direct":
+            rows.append([self._root_button(ctx)])
+        else:
+            rows.append([self.button("⏎ Назад", "section", name=origin)])
+        await self._show(ctx, tg.join(*lines, sep="\n"), rows)
+
+    @on_callback("settings:set", schema="<key:str>|<mode:literal[on|off|confirm]>|<origin:str>")
+    async def cb_set(self, ctx, key, mode, origin):
+        item = self._item(ctx, key)
+        if not item or not self._can_manage_chat(ctx, ctx.chat_id):
+            return await ctx.toast("Только администратор чата")
+        if mode == "on" and item["confirm"]:
+            return await self._show(ctx, item["confirm"], [
+                [self.button("Подтверждаю включение", "set", key=key, mode="confirm", origin=origin)],
+                [self.button("Отмена", "card", key=key, origin=origin)]])
+        service.change_feature(ctx.repository, ctx.chat_id, key, mode != "off", confirmed=mode == "confirm",
+                               global_admin=ctx.repository.is_admin(ctx.user_id))
+        await ctx.repository.save()
+        await self.cb_card(ctx, key, origin)
+
+    @on_callback("settings:usage", schema="<key:str>|<origin:str>")
+    async def cb_usage(self, ctx, key, origin):
+        await self.cb_guide(ctx, key, origin, 0)
+
+    @on_callback("settings:guide", schema="<key:str>|<origin:str>|<page:int>")
+    async def cb_guide(self, ctx, key, origin, page):
+        from steward.features.registry import feature_class
+        item = self._item(ctx, key)
+        if not item:
+            return await ctx.toast("Функция недоступна")
+        pages = service.usage_pages(feature_class(key)(), ctx.repository, ctx.chat_id, ctx.user_id, item["description"])
+        page = min(max(0, page), len(pages) - 1)
+        rows = [[self.button(label, "guide", key=key, origin=origin, page=n)
+                 for label, n in (("‹ Ранее", page - 1), ("Далее ›", page + 1)) if 0 <= n < len(pages)]] if len(pages) > 1 else []
+        rows.append([self.button("⏎ Назад", "card", key=key, origin=origin)])
+        await self._show(ctx, pages[page], rows)
+
+    @on_callback("settings:option", schema="<key:str>|<opt:str>|<origin:str>")
+    async def cb_option(self, ctx, key, opt, origin):
+        item = self._item(ctx, key)
+        if not item or opt not in item["options"]:
+            return await ctx.toast("Настройка недоступна")
+        info = item["options"][opt]
+        if info["kind"] == "link":
+            return await self.cb_card(ctx, opt, origin)
+        if info["kind"] == "personal":
+            return await self.cb_notify_tab(ctx)
+        if info["kind"] == "command":
+            return await self.cb_detail(ctx, key, opt, origin, 0)
+        if not self._can_manage_chat(ctx, ctx.chat_id):
+            return await ctx.toast("Только администратор чата")
+        if opt == "interval":
+            back = self.button("⏎ Назад", "card", key=key, origin=origin)
+            choices = [self.button(f"{h} ч", "interval", hours=h, origin=origin) for h in (1, 3, 6, 12, 24, 48)]
+            return await self._show(ctx, "Анекдот после тишины · " + info["summary"], [
+                choices[:3], choices[3:], [self.button("Свой интервал", "custom", origin=origin)],
+                [self.button("Выключить отправку", "interval", hours=0, origin=origin)], [back]])
+        service.change_option(ctx.repository, ctx.chat_id, key, opt, not info["value"])
+        await ctx.repository.save()
+        await self.cb_card(ctx, key, origin)
+
+    @on_callback("settings:detail", schema="<key:str>|<opt:str>|<origin:str>|<page:int>")
+    async def cb_detail(self, ctx, key, opt, origin, page):
+        from steward.helpers.tg_update_helpers import split_long_message
+        item = self._item(ctx, key)
+        if not item or item["options"].get(opt, {}).get("kind") != "command":
+            return await ctx.toast("Настройка недоступна")
+        if not item["active"]:
+            return await ctx.toast("Сначала нужно включить функцию")
+        pages = split_long_message(service.option_detail(ctx.repository, ctx.chat_id, opt, ctx.user_id), 3200)
+        page = min(max(0, page), len(pages) - 1)
+        rows = []
+        if len(pages) > 1:
+            rows.append([self.button(label, "detail", key=key, opt=opt, origin=origin, page=n)
+                         for label, n in (("‹ Ранее", page - 1), ("Далее ›", page + 1)) if 0 <= n < len(pages)])
+        if key == "curse" and self._can_manage_chat(ctx, ctx.chat_id):
+            for op, (label, _) in curse_options.controls(ctx.repository, ctx.user_id, opt).items():
+                rows.append([self.button(label, "shared", opt=opt, op=op, origin=origin)])
+        rows.append([self.button("⏎ Назад", "card", key=key, origin=origin)])
+        await self._show(ctx, pages[page], rows)
+
+    @on_callback("settings:shared", schema="<opt:str>|<op:str>|<origin:str>")
+    async def cb_shared(self, ctx, opt, op, origin):
+        controls = curse_options.controls(ctx.repository, ctx.user_id, opt)
+        if not self._can_manage_chat(ctx, ctx.chat_id) or op not in controls:
+            return await ctx.toast("Нет доступа")
+        await self.start_wizard("shared", ctx, opt=opt, op=op, origin=origin)
+
+    @wizard("shared", ask("raw", lambda state: "Изменение затронет все чаты. " +
+                           curse_options.ACTIONS[state["opt"]][state["op"]][1]))
+    async def shared_done(self, ctx, opt, op, origin, raw):
+        if not self._can_manage_chat(ctx, ctx.chat_id):
+            return await ctx.reply("Нет доступа")
+        try:
+            curse_options.apply(ctx.repository, ctx.user_id, ctx.chat_id, opt, op, raw)
+        except (ValueError, PermissionError) as exc:
+            return await ctx.reply(str(exc), markdown=False)
+        await ctx.repository.save()
+        await self.cb_detail(ctx, "curse", opt, origin, 0)
+
+    @on_callback("settings:interval", schema="<hours:int>|<origin:str>")
+    async def cb_interval(self, ctx, hours, origin):
+        if not self._can_manage_chat(ctx, ctx.chat_id) or hours not in (0, 1, 3, 6, 12, 24, 48):
+            return await ctx.toast("Нет доступа")
+        service.change_option(ctx.repository, ctx.chat_id, "joke", "interval", hours * 3600)
+        await ctx.repository.save()
+        await self.cb_card(ctx, "joke", origin)
+
+    @on_callback("settings:custom", schema="<origin:str>")
+    async def cb_custom(self, ctx, origin):
+        if not self._can_manage_chat(ctx, ctx.chat_id):
+            return await ctx.toast("Только администратор чата")
+        await self.start_wizard("interval", ctx, origin=origin)
+
+    @wizard("interval", ask("duration", "Сколько ждать? Например, 30m или 2h30m."))
+    async def interval_done(self, ctx, duration: str, origin: str):
+        from steward.helpers.duration import parse_duration
+        if not self._can_manage_chat(ctx, ctx.chat_id):
+            return await ctx.reply("Только администратор чата")
+        try:
+            delta = parse_duration(duration.strip())
+            if not delta or not 0 < delta.total_seconds() <= 31536000:
+                raise ValueError()
+            service.change_option(ctx.repository, ctx.chat_id, "joke", "interval", int(delta.total_seconds()))
+        except (ValueError, OverflowError):
+            return await ctx.reply("Нужен интервал от секунды до года.")
+        await ctx.repository.save()
+        await self.cb_card(ctx, "joke", origin)
+
+    _NOTIFY_FIELDS = {"fr": "fr_notifications_enabled", "bills": "bills_notifications_enabled"}
+
+    @on_callback("settings:notify_tab", schema="")
+    async def cb_notify_tab(self, ctx):
+        from steward.helpers.webapp import get_bills_deep_link, get_webapp_deep_link
+        rows = []
+        if ctx.chat_id < 0 and (url := get_webapp_deep_link(ctx.bot, "preferences")):
+            rows.append([Button("Открыть личные настройки", url=url)])
+        else:
+            for key, label in (("fr", "Предложения для бота"), ("bills", "Платежи и счета")):
+                if ctx.chat_id > 0:
+                    label += " · " + ("Вкл" if self._notify_state(ctx, self._NOTIFY_FIELDS[key]) else "Выкл")
+                rows.append([self.button(label, "notify_toggle", key=key)])
+        if url := get_bills_deep_link(ctx.bot, "details"):
+            rows.append([Button("Платёжные реквизиты", url=url)])
+        rows.append([self._root_button(ctx)])
+        await self._show(ctx, "Личные уведомления действуют во всех чатах.\n"
+                        "Тихие часы — /bills notify\nРеквизиты — /bills details в личке.", rows)
+
+    @on_callback("settings:notify_toggle", schema="<key:literal[fr|bills]>")
+    async def cb_notify_toggle(self, ctx, key):
+        user = next((u for u in ctx.repository.db.users if u.id == ctx.user_id), None)
+        if not user:
+            return await ctx.toast("Сначала напиши сообщение")
+        field = self._NOTIFY_FIELDS[key]
+        setattr(user, field, not getattr(user, field))
+        await ctx.repository.save()
+        if ctx.chat_id < 0:
+            return await ctx.toast("Уведомления включены" if getattr(user, field) else "Уведомления выключены")
+        await self.cb_notify_tab(ctx)
+
+    # Legacy chart keyboards sent before cards were introduced.
     @on_callback("settings:chart_toggle", schema="<chat_id:int>")
     async def cb_chart_toggle(self, ctx: FeatureContext, chat_id: int):
         if not self._can_manage_chat(ctx, chat_id):
-            await ctx.toast("Только chat-admin или global-admin")
+            await ctx.toast("Только администратор чата или бота")
             return
         settings = ctx.repository.chat_settings_for(chat_id)
         settings.curse_daily_chart_enabled = not settings.curse_daily_chart_enabled
@@ -173,147 +385,42 @@ class SettingsFeature(Feature):
         ])
         await ctx.edit(text, keyboard=Keyboard(rows))
 
-    _NOTIFY_FIELDS = {
-        "fr": "fr_notifications_enabled",
-        "bills": "bills_notifications_enabled",
-    }
-
-    _NOTIFY_LABELS = {
-        "fr": ("FR-обновления", "DM при смене статуса/приоритета фича-реквеста"),
-        "bills": ("Bills-уведомления", "Платёжки и предложения из /bills"),
-    }
-
-    def _notifications_state(self, ctx: FeatureContext) -> str:
-        states = [self._notify_state(ctx, f) for f in self._NOTIFY_FIELDS.values()]
-        if all(states):
-            return "on"
-        if not any(states):
-            return "off"
-        return "partial"
-
-    def _notifications_summary(self, ctx: FeatureContext) -> str:
-        bits: list[str] = []
-        for key, field in self._NOTIFY_FIELDS.items():
-            label = self._NOTIFY_LABELS[key][0]
-            mark = "✅" if self._notify_state(ctx, field) else "❌"
-            bits.append(f"{mark} {label}")
-        return " · ".join(bits)
-
-    @on_callback("settings:notify_tab", schema="")
-    async def cb_notify_tab(self, ctx: FeatureContext):
-        await self.paginate(ctx, "notify", metadata="")
-
-    @paginated("notify", per_page=50, header="", parse_mode="HTML")
-    def notify_page(self, ctx: FeatureContext, metadata: str):
-        chat = ctx.update.effective_chat
-        chat_id = chat.id if chat else 0
-
-        def render(batch):
-            lines = [tg.join("🔔 ", tg.bold("Уведомления"), " — личные настройки"), ""]
-            for key, field in self._NOTIFY_FIELDS.items():
-                title, desc = self._NOTIFY_LABELS[key]
-                mark = "✅" if self._notify_state(ctx, field) else "❌"
-                lines.append(tg.join(mark, " ", tg.bold(title)))
-                lines.append(tg.join("   ", tg.italic(desc)))
-            lines.append("")
-            lines.append("Тогл — личный, действует во всех чатах.")
-            return tg.join(*lines, sep="\n")
-
-        rows: list[list[Button]] = []
-        for key, field in self._NOTIFY_FIELDS.items():
-            mark = "✅" if self._notify_state(ctx, field) else "❌"
-            title = self._NOTIFY_LABELS[key][0]
-            rows.append([Button(
-                f"{mark} {title}",
-                callback_data=self._cb("notify_toggle", key=key),
-            )])
-        rows.append([
-            Button("⏎ Назад", callback_data=self._cb("caps_tab", chat_id=chat_id)),
-        ])
-        return list(self._NOTIFY_FIELDS), render, Keyboard(rows)
-
-    @on_callback("settings:notify_toggle", schema="<key:literal[fr|bills]>")
-    async def cb_notify_toggle(self, ctx: FeatureContext, key: str):
-        user = next((u for u in ctx.repository.db.users if u.id == ctx.user_id), None)
-        if user is None:
-            await ctx.toast("Сначала напиши что-нибудь в чат")
-            return
-        field = self._NOTIFY_FIELDS.get(key)
-        if not field:
-            await ctx.toast("Неизвестная настройка")
-            return
-        setattr(user, field, not getattr(user, field, True))
-        await ctx.repository.save()
-        await self.paginate(ctx, "notify", metadata="")
-
-    @on_callback("settings:caps_tab", schema="<chat_id:int>")
-    async def cb_caps_tab(self, ctx: FeatureContext, chat_id: int):
-        await self.paginate(ctx, "caps", metadata=str(chat_id))
-
     @on_callback("settings:admins_tab", schema="<chat_id:int>")
     async def cb_admins_tab(self, ctx: FeatureContext, chat_id: int):
         if not self._can_manage_chat(ctx, chat_id):
-            await ctx.toast("Только chat-admin или global-admin")
+            await ctx.toast("Только администратор чата или бота")
             return
         await self.paginate(ctx, "admins", metadata=str(chat_id))
 
     @on_callback("settings:roles_tab", schema="")
     async def cb_roles_tab(self, ctx: FeatureContext):
         if not ctx.repository.is_admin(ctx.user_id):
-            await ctx.toast("Только global-admin")
+            await ctx.toast("Только администратор бота")
             return
         await self.paginate(ctx, "roles", metadata="")
 
+    @on_callback("settings:cap_all_on", schema="<chat_id:int>|<cap:str>")
+    @on_callback("settings:cap_all_off", schema="<chat_id:int>|<cap:str>")
     @on_callback("settings:cap_toggle", schema="<chat_id:int>|<cap:str>")
-    async def cb_cap_toggle(self, ctx: FeatureContext, chat_id: int, cap: str):
-        if not self._can_manage_chat(ctx, chat_id):
-            await ctx.toast("Только chat-admin или global-admin")
-            return
-        settings = ctx.repository.chat_settings_for(chat_id)
-        set_enabled(settings, cap, cap not in settings.enabled_capabilities)
-        await self.chat_settings_col.save()
-        await self.paginate(ctx, "caps", metadata=str(chat_id))
-
     @on_callback("settings:cap_drill", schema="<chat_id:int>|<cap:str>")
-    async def cb_cap_drill(self, ctx: FeatureContext, chat_id: int, cap: str):
-        await self.paginate(ctx, "feats", metadata=f"{chat_id}|{cap}")
+    async def cb_cap_drill(self, ctx, chat_id, cap):
+        await self.cb_caps_tab(ctx, ctx.chat_id)
 
     @on_callback("settings:feat_toggle", schema="<chat_id:int>|<cap:str>|<feat:str>")
-    async def cb_feat_toggle(self, ctx: FeatureContext, chat_id: int, cap: str, feat: str):
-        if not self._can_manage_chat(ctx, chat_id):
-            await ctx.toast("Только chat-admin или global-admin")
-            return
-        settings = ctx.repository.chat_settings_for(chat_id)
-        enabled = cap not in settings.enabled_capabilities or feat in settings.disabled_features
-        set_enabled(settings, cap, enabled, feat)
-        await self.chat_settings_col.save()
-        await self.paginate(ctx, "feats", metadata=f"{chat_id}|{cap}")
-
-    @on_callback("settings:cap_all_on", schema="<chat_id:int>|<cap:str>")
-    async def cb_cap_all_on(self, ctx: FeatureContext, chat_id: int, cap: str):
-        if not self._can_manage_chat(ctx, chat_id):
-            await ctx.toast("Только chat-admin или global-admin")
-            return
-        settings = ctx.repository.chat_settings_for(chat_id)
-        set_enabled(settings, cap, True)
-        await self.chat_settings_col.save()
-        await self.paginate(ctx, "feats", metadata=f"{chat_id}|{cap}")
-
-    @on_callback("settings:cap_all_off", schema="<chat_id:int>|<cap:str>")
-    async def cb_cap_all_off(self, ctx: FeatureContext, chat_id: int, cap: str):
-        if not self._can_manage_chat(ctx, chat_id):
-            await ctx.toast("Только chat-admin или global-admin")
-            return
-        settings = ctx.repository.chat_settings_for(chat_id)
-        settings.disabled_features.update(feature_keys(cap))
-        await self.chat_settings_col.save()
-        await self.paginate(ctx, "feats", metadata=f"{chat_id}|{cap}")
+    async def cb_feat_toggle(self, ctx, chat_id, cap, feat):
+        entry = service.FEATURES.get(feat)
+        if not entry or cap != entry.category or not self._can_manage_chat(ctx, chat_id):
+            return await ctx.toast("Нет доступа")
+        if entry.confirm or entry.section == "system":
+            return await self.cb_card(ctx, feat, "direct")
+        service.change_feature(ctx.repository, chat_id, feat, not service.enabled(ctx.repository, chat_id, feat))
+        await ctx.repository.save()
+        await self.cb_card(ctx, feat, "direct")
 
     @on_callback("settings:admin_toggle", schema="<chat_id:int>|<user_id:int>")
     async def cb_admin_toggle(self, ctx: FeatureContext, chat_id: int, user_id: int):
-        if not self._can_manage_chat(ctx, chat_id):
-            await ctx.toast("Только chat-admin или global-admin")
-            return
+        if chat_id >= 0 or not self._can_manage_chat(ctx, chat_id):
+            return await ctx.toast("Нет доступа")
 
         user = next(
             (user for user in ctx.repository.users_in_chat(chat_id) if user.id == user_id),
@@ -331,142 +438,12 @@ class SettingsFeature(Feature):
         await self.chat_settings_col.save()
         await self.paginate(ctx, "admins", metadata=str(chat_id))
 
-    # ── Paginators ──────────────────────────────────────────────────────────
-
-    @paginated("caps", per_page=50, header="", parse_mode="HTML")
-    def caps_page(self, ctx: FeatureContext, metadata: str):
-        chat_id = int(metadata) if metadata else 0
-        if not self._can_view_chat(ctx, chat_id):
-            return [], (lambda batch: "Нет доступа к настройкам этого чата"), None
-
-        chat = ctx.repository.get_chat(chat_id)
-        chat_name = chat.name if chat else str(chat_id)
-        settings = ctx.repository.chat_settings_for(chat_id)
-        can_manage = self._can_manage_chat(ctx, chat_id)
-
-        items = _all_caps_ordered()
-        icons = {"on": "✅", "off": "❌", "partial": "➖"}
-        notify_state = self._notifications_state(ctx)
-        notify_summary = self._notifications_summary(ctx)
-
-        def render(batch: list[str]) -> str:
-            lines = [tg.join("📦 ", tg.bold("Функции"), " — ", chat_name), ""]
-            for cap in items:
-                state = self._cap_state(settings, cap)
-                feats = self._cap_feature_summary(cap, settings)
-                lines.append(tg.join(icons[state], " ", tg.bold(_cap_label(cap))))
-                if feats:
-                    lines.append(tg.join("   ", tg.italic(feats)))
-            lines.append(tg.join(icons[notify_state], " ", tg.bold("Уведомления"), " ", tg.italic("(личные)")))
-            lines.append(tg.join("   ", tg.italic(notify_summary)))
-            lines.append("")
-            lines.append("Тап по строке — тогл группы. ⚙ — детали.")
-            return tg.join(*lines, sep="\n")
-
-        rows: list[list[Button]] = []
-        for cap in items:
-            state = self._cap_state(settings, cap)
-            text = f"{icons[state]} {_cap_label(cap)}"
-            cb = self._cb("cap_toggle", chat_id=chat_id, cap=cap) if can_manage else "settings:noop"
-            rows.append([
-                Button(text, callback_data=cb),
-                Button("⚙", callback_data=self._cb("cap_drill", chat_id=chat_id, cap=cap)),
-            ])
-        rows.append([
-            Button(
-                f"{icons[notify_state]} Уведомления",
-                callback_data=self._cb("notify_tab"),
-            ),
-            Button("⚙", callback_data=self._cb("notify_tab")),
-        ])
-        rows.append([Button("⏎ Назад", callback_data=self._cb("root", chat_id=chat_id))])
-        extra = Keyboard(rows)
-        return items, render, extra
-
-    @paginated("feats", per_page=50, header="", parse_mode="HTML")
-    def feats_page(self, ctx: FeatureContext, metadata: str):
-        parts = metadata.split("|", 1)
-        chat_id = int(parts[0]) if parts and parts[0] else 0
-        if not self._can_view_chat(ctx, chat_id):
-            return [], (lambda batch: "Нет доступа к настройкам этого чата"), None
-
-        cap = parts[1] if len(parts) > 1 else ""
-        chat = ctx.repository.get_chat(chat_id)
-        chat_name = chat.name if chat else str(chat_id)
-        cap_label = _cap_label(cap)
-        settings = ctx.repository.chat_settings_for(chat_id)
-        can_manage = self._can_manage_chat(ctx, chat_id)
-
-        classes = _features_in(cap)
-        classes.sort(key=lambda c: c.__name__)
-
-        cap_enabled = cap in settings.enabled_capabilities
-        from steward.features.registry import features_in_group
-
-        def render(batch):
-            lines = [tg.join("📦 ", tg.bold(cap_label), " — ", chat_name), ""]
-            for cls in classes:
-                slug = _slug(cls)
-                disabled = slug in settings.disabled_features
-                active = cap_enabled and not disabled
-                icon = "✅" if active else "❌"
-                label = self._feature_button_label(cls)
-                desc = (getattr(cls, "description", "") or "").strip()
-                bundle = features_in_group(cls)
-                parts = [icon, " ", tg.bold(label)]
-                if len(bundle) > 1:
-                    extras = ", ".join(
-                        c.__name__.removesuffix("Feature") for c in bundle[1:]
-                    )
-                    parts.extend((" ", tg.italic(f"(+ {extras})")))
-                if desc:
-                    parts.extend((" — ", desc))
-                lines.append(tg.join(*parts))
-                if cap == "stats" and slug == "curse":
-                    chart_icon = "✅" if settings.curse_daily_chart_enabled else "❌"
-                    lines.append(tg.join("   ", chart_icon, " ", tg.italic("Ежедневный график матов")))
-            if not cap_enabled:
-                lines.append("")
-                lines.append(tg.italic("Группа выключена. Тогл фичи включит её."))
-            return tg.join(*lines, sep="\n")
-
-        rows: list[list[Button]] = []
-        for cls in classes:
-            slug = _slug(cls)
-            disabled = slug in settings.disabled_features
-            active = cap_enabled and not disabled
-            icon = "✅" if active else "❌"
-            label = self._feature_button_label(cls)
-            cb = (
-                self._cb("feat_toggle", chat_id=chat_id, cap=cap, feat=slug)
-                if can_manage else "settings:noop"
-            )
-            row = [Button(f"{icon} {label}", callback_data=cb)]
-            if cap == "stats" and slug == "curse":
-                row.append(
-                    Button(
-                        "⚙",
-                        callback_data=self._cb("curse_options", chat_id=chat_id),
-                    )
-                )
-            rows.append(row)
-        if can_manage:
-            rows.append([
-                Button("Включить все", callback_data=self._cb("cap_all_on", chat_id=chat_id, cap=cap)),
-                Button("Выключить все", callback_data=self._cb("cap_all_off", chat_id=chat_id, cap=cap)),
-            ])
-        rows.append([
-            Button("⏎ Назад", callback_data=self._cb("caps_tab", chat_id=chat_id)),
-        ])
-        extra = Keyboard(rows)
-        return classes, render, extra
-
-    @paginated("admins", per_page=50, header="👥 Чат-админы", parse_mode="HTML")
+    @paginated("admins", per_page=10, header="👥 Управление доступом", parse_mode="HTML")
     def admins_page(self, ctx: FeatureContext, metadata: str):
         chat_id = int(metadata) if metadata else 0
         can_manage = self._can_manage_chat(ctx, chat_id)
         if not can_manage:
-            return [], (lambda batch: "Только chat-admin или global-admin"), None
+            return [], (lambda batch: "Только администратор чата или бота"), None
 
         settings = ctx.repository.chat_settings_for(chat_id)
         members = ctx.repository.users_in_chat(chat_id)
@@ -479,33 +456,29 @@ class SettingsFeature(Feature):
                 return u.first_name
             return str(u.id)
 
+        keyboard = Keyboard([[self._root_button(ctx)]])
+
         def render(batch):
             chat = ctx.repository.get_chat(chat_id)
-            name = chat.name if chat else str(chat_id)
-            lines = [tg.bold(name), ""]
+            title = chat.name if chat else str(chat_id)
+            lines = [tg.bold(title), "Администраторы Telegram управляют ботом автоматически.", ""]
+            keyboard.rows.clear()
             for u in batch:
-                badge = "★ chat-admin" if u.id in settings.chat_admins else ""
-                lines.append(f"• {display(u)} {badge}".rstrip())
+                is_admin = u.id in settings.chat_admins
+                label = ("Снять " if is_admin else "Назначить ") + display(u)
+                lines.append(f"• {display(u)}" + (" ★ управляющий" if is_admin else ""))
+                keyboard.append_row(self.button(label, "admin_toggle", chat_id=chat_id, user_id=u.id))
+            keyboard.append_row(self._root_button(ctx))
             return tg.join(*lines, sep="\n")
 
-        rows: list[list[Button]] = []
-        if can_manage:
-            for u in members[:20]:
-                is_admin = u.id in settings.chat_admins
-                btn_label = ("✖ Снять " if is_admin else "+ Сделать ") + display(u)
-                rows.append([
-                    Button(btn_label, callback_data=self._cb("admin_toggle", chat_id=chat_id, user_id=u.id))
-                ])
-        rows.append([Button("⏎ Назад", callback_data=self._cb("root", chat_id=chat_id))])
-        extra = Keyboard(rows)
-        return members, render, extra
+        return members, render, keyboard
 
-    # ── Roles tab (full editor lives in stage 6 below) ──────────────────────
+    # ── Roles ──────────────────────────────────────────────────────────────
 
     @paginated("roles", per_page=50, header="🎭 Роли", parse_mode="HTML")
     def roles_page(self, ctx: FeatureContext, metadata: str):
         if not ctx.repository.is_admin(ctx.user_id):
-            return [], (lambda batch: "Только global-admin"), None
+            return [], (lambda batch: "Только администратор бота"), None
 
         roles: list[Role] = list(ctx.repository.db.roles)
         roles.sort(key=lambda r: r.id)
@@ -529,21 +502,21 @@ class SettingsFeature(Feature):
                 Button("🗑", callback_data=self._cb("role_delete", role_id=r.id)),
             ])
         rows.append([Button("➕ Создать роль", callback_data=self._cb("role_create"))])
-        rows.append([Button("⏎ Назад", callback_data=self._cb("root", chat_id=0))])
+        rows.append([Button("⏎ Назад", callback_data=self._cb("section", name="system"))])
         extra = Keyboard(rows)
         return roles, render, extra
 
     @on_callback("settings:role_open", schema="<role_id:int>")
     async def cb_role_open(self, ctx: FeatureContext, role_id: int):
         if not ctx.repository.is_admin(ctx.user_id):
-            await ctx.toast("Только global-admin")
+            await ctx.toast("Только администратор бота")
             return
         await self.paginate(ctx, "role_view", metadata=str(role_id))
 
     @paginated("role_view", per_page=100, header="", parse_mode="HTML")
     def role_view_page(self, ctx: FeatureContext, metadata: str):
         if not ctx.repository.is_admin(ctx.user_id):
-            return [], (lambda batch: "Только global-admin"), None
+            return [], (lambda batch: "Только администратор бота"), None
 
         role_id = int(metadata) if metadata else 0
         role = next((r for r in ctx.repository.db.roles if r.id == role_id), None)
@@ -592,7 +565,7 @@ class SettingsFeature(Feature):
     @on_callback("settings:role_perm_toggle", schema="<role_id:int>|<perm:str>")
     async def cb_role_perm_toggle(self, ctx: FeatureContext, role_id: int, perm: str):
         if not ctx.repository.is_admin(ctx.user_id):
-            await ctx.toast("Только global-admin")
+            await ctx.toast("Только администратор бота")
             return
         role = next((r for r in ctx.repository.db.roles if r.id == role_id), None)
         if role is None:
@@ -608,7 +581,7 @@ class SettingsFeature(Feature):
     @on_callback("settings:role_user_remove", schema="<role_id:int>|<user_id:int>")
     async def cb_role_user_remove(self, ctx: FeatureContext, role_id: int, user_id: int):
         if not ctx.repository.is_admin(ctx.user_id):
-            await ctx.toast("Только global-admin")
+            await ctx.toast("Только администратор бота")
             return
         ctx.repository.db.user_roles = [
             ur for ur in ctx.repository.db.user_roles
@@ -620,7 +593,7 @@ class SettingsFeature(Feature):
     @on_callback("settings:role_delete", schema="<role_id:int>")
     async def cb_role_delete(self, ctx: FeatureContext, role_id: int):
         if not ctx.repository.is_admin(ctx.user_id):
-            await ctx.toast("Только global-admin")
+            await ctx.toast("Только администратор бота")
             return
         ctx.repository.db.roles = [r for r in ctx.repository.db.roles if r.id != role_id]
         ctx.repository.db.user_roles = [
@@ -634,7 +607,7 @@ class SettingsFeature(Feature):
     @on_callback("settings:role_create", schema="")
     async def cb_role_create(self, ctx: FeatureContext):
         if not ctx.repository.is_admin(ctx.user_id):
-            await ctx.toast("Только global-admin")
+            await ctx.toast("Только администратор бота")
             return
         await self.start_wizard("role_create", ctx)
 
@@ -644,7 +617,7 @@ class SettingsFeature(Feature):
     )
     async def role_create_done(self, ctx: FeatureContext, name: str):
         if not ctx.repository.is_admin(ctx.user_id):
-            await ctx.reply("Только global-admin")
+            await ctx.reply("Только администратор бота")
             return
         name = (name or "").strip()
         if not name:
@@ -659,7 +632,7 @@ class SettingsFeature(Feature):
     @on_callback("settings:role_rename", schema="<role_id:int>")
     async def cb_role_rename(self, ctx: FeatureContext, role_id: int):
         if not ctx.repository.is_admin(ctx.user_id):
-            await ctx.toast("Только global-admin")
+            await ctx.toast("Только администратор бота")
             return
         await self.start_wizard("role_rename", ctx, role_id=role_id)
 
@@ -679,7 +652,7 @@ class SettingsFeature(Feature):
     @on_callback("settings:role_user_add", schema="<role_id:int>")
     async def cb_role_user_add(self, ctx: FeatureContext, role_id: int):
         if not ctx.repository.is_admin(ctx.user_id):
-            await ctx.toast("Только global-admin")
+            await ctx.toast("Только администратор бота")
             return
         await self.start_wizard("role_user_add", ctx, role_id=role_id)
 
@@ -689,7 +662,7 @@ class SettingsFeature(Feature):
     )
     async def role_user_add_done(self, ctx: FeatureContext, role_id: int, target: str):
         if not ctx.repository.is_admin(ctx.user_id):
-            await ctx.reply("Только global-admin")
+            await ctx.reply("Только администратор бота")
             return
         uid = self._resolve_user(target)
         if uid is None:
@@ -704,48 +677,22 @@ class SettingsFeature(Feature):
 
     # ── Helpers ────────────────────────────────────────────────────────────
 
-    def _cb(self, name: str, **values) -> str:
-        return self.cb(f"settings:{name}")(**values)
+    def _cb(self, action: str, **values) -> str:
+        return self.cb(f"settings:{action}")(**values)
 
     def _notify_state(self, ctx: FeatureContext, field: str) -> bool:
         user = next((u for u in ctx.repository.db.users if u.id == ctx.user_id), None)
         return getattr(user, field, True) if user else True
 
     def _can_manage_chat(self, ctx: FeatureContext, chat_id: int) -> bool:
-        if ctx.repository.is_admin(ctx.user_id):
-            return True
+        if ctx.chat_id != chat_id:
+            return False
         return ctx.repository.is_chat_admin(ctx.user_id, chat_id)
 
     def _can_view_chat(self, ctx: FeatureContext, chat_id: int) -> bool:
-        return self._can_manage_chat(ctx, chat_id) or ctx.repository.user_is_in_chat(
-            ctx.user_id,
-            chat_id,
+        return ctx.chat_id == chat_id and (
+            self._can_manage_chat(ctx, chat_id) or ctx.repository.user_is_in_chat(ctx.user_id, chat_id)
         )
-
-    def _cap_feature_summary(self, cap: str, settings: ChatSettings) -> str:
-        """Compact 'in this group: /a, /b, /c' for the caps overview line."""
-        classes = _features_in(cap)
-        if not classes:
-            return ""
-        names: list[str] = []
-        for cls in classes:
-            settings_label = getattr(cls, "settings_label", None)
-            command = getattr(cls, "command", None)
-            if command:
-                names.append(f"/{command}")
-            elif settings_label:
-                names.append(settings_label)
-            else:
-                names.append(cls.__name__.removesuffix("Feature"))
-        return ", ".join(names)
-
-    def _cap_state(self, settings: ChatSettings, cap: str) -> str:
-        if cap not in settings.enabled_capabilities:
-            return "off"
-        classes = _features_in(cap)
-        if any(_slug(c) in settings.disabled_features for c in classes):
-            return "partial"
-        return "on"
 
     def _feature_button_label(self, cls: type) -> str:
         settings_label = getattr(cls, "settings_label", None)

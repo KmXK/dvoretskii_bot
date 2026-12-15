@@ -111,7 +111,10 @@ class JokeChecker:
         now = datetime.now(timezone.utc)
         db = self._repository.db
 
+        from steward.features.joke import JokeFeature
         for chat_id, threshold in list(db.joke_settings.items()):
+            if not self._repository.is_capability_enabled(chat_id, JokeFeature):
+                continue
             last_msg = db.last_message_at.get(chat_id)
             if last_msg is None:
                 continue
@@ -136,6 +139,8 @@ class JokeChecker:
                 logger.warning("No new jokes available for chat %s", chat_id)
                 continue
 
+            if db.joke_settings.get(chat_id) != threshold or not self._repository.is_capability_enabled(chat_id, JokeFeature):
+                continue
             channel, post_id, text = result
             try:
                 await self._bot.send_message(chat_id, text)

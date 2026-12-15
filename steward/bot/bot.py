@@ -450,14 +450,25 @@ class Bot:
         action: str,
         func: Callable[[], Awaitable[Any]] | None,
     ):
+        from steward.data.chat_access import can_manage, needs_telegram_admin, telegram_admin
+        from steward.features.settings.service import initialize_group
         from steward.helpers.bill_activity import bill_activity_actor
 
         user = context.update.effective_user
+        chat = context.update.effective_chat
+        grant = None
+        if chat and chat.id < 0:
+            initialize_group(self.repository, chat.id)
+            if user and needs_telegram_admin(context.update, action, self.handlers):
+                if await can_manage(self.repository, context.bot, user.id, chat.id):
+                    grant = (user.id, chat.id)
+        admin_token = telegram_admin.set(grant)
         token = bill_activity_actor.set(user.id if user else None)
         try:
             return await self._dispatch_action(context, action, func)
         finally:
             bill_activity_actor.reset(token)
+            telegram_admin.reset(admin_token)
 
     async def _dispatch_action(
         self,
@@ -598,7 +609,10 @@ class Bot:
         if msg is None:
             return
         try:
-            await msg.reply_text("Функция выключена в этом чате. /settings")
+            from steward.features.registry import feature_slug
+            await msg.reply_text("Функция выключена в этом чате.", reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("Настройки функции", callback_data=f"settings:card|{feature_slug(type(handler))}|direct")
+            ]]))
         except BaseException as e:
             logging.exception(e)
 
@@ -618,11 +632,15 @@ class Bot:
             if user.id == user_id and chat_id in (user.chat_ids or []):
                 user.chat_ids.remove(chat_id)
                 changed = True
+        for settings in self.repository.db.chat_settings:
+            if settings.chat_id == chat_id and user_id in settings.chat_admins:
+                settings.chat_admins.discard(user_id)
+                changed = True
         if changed:
             await self.repository.save()
 
     async def _my_chat_member(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
-        from steward.data.models.chat_settings import ChatSettings
+        from steward.features.settings.service import initialize_group
 
         cmu = update.my_chat_member
         if cmu is None:
@@ -637,30 +655,12 @@ class Bot:
         if not bot_joined:
             return
         chat_id = cmu.chat.id
-        adder = cmu.from_user
-        adder_id = adder.id if adder else None
-        adder_username = adder.username if adder else None
-
-        existing = next(
-            (s for s in self.repository.db.chat_settings if s.chat_id == chat_id),
-            None,
-        )
-        if existing is not None:
+        if chat_id >= 0 or not initialize_group(self.repository, chat_id):
             return
-
-        settings = ChatSettings(
-            chat_id=chat_id,
-            enabled_capabilities=set(),
-            chat_admins={adder_id} if adder_id else set(),
-            onboarded=False,
-        )
-        self.repository.db.chat_settings.append(settings)
         await self.repository.save()
-
-        who = f"@{adder_username}" if adder_username else "Админ"
         greeting = (
-            "Привет! Я выключен по умолчанию.\n"
-            f"{who}, ты теперь chat-admin — открой настройки и включи что нужно."
+            "Привет! Обычные команды уже доступны в /help. "
+            "Администраторы группы могут включить автоматические действия и другие функции."
         )
         kb = InlineKeyboardMarkup([[
             InlineKeyboardButton(

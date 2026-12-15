@@ -92,3 +92,7 @@ def features_in_group(primary: type) -> list[type]:
 def is_always_on(feature_cls: type) -> bool:
     entry = _ENTRIES.get(feature_cls)
     return bool(entry and entry.always_on)
+
+
+def feature_class(key: str) -> type[Handler]:
+    return _CLASSES[key]

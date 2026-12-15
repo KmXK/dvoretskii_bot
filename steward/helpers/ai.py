@@ -327,7 +327,7 @@ async def make_openrouter_query(
 async def make_openrouter_stream(
     user_id,
     model,
-    messages: list[tuple[str, str]],
+    messages: list[tuple[str, str | list[dict]]],
     system_prompt: str = "",
     *,
     max_tokens: int | None = None,
@@ -460,7 +460,7 @@ def _clean_nvidia_text(text: str) -> str:
 async def make_nvidia_query(
     user_id,
     model: str,
-    messages: list[tuple[str, str]],
+    messages: list[tuple[str, str | list[dict]]],
     system_prompt: str = "",
     max_tokens: int | None = None,
     temperature: float = 0.2,
@@ -495,7 +495,7 @@ async def make_nvidia_query(
 async def make_nvidia_stream(
     user_id,
     model: str,
-    messages: list[tuple[str, str]],
+    messages: list[tuple[str, str | list[dict]]],
     system_prompt: str = "",
     max_tokens: int = 1024,
     temperature: float = 0.2,
@@ -645,7 +645,7 @@ async def make_text_query(
 async def make_text_stream(
     user_id,
     model: str,
-    messages: list[tuple[str, str]],
+    messages: list[tuple[str, str | list[dict]]],
     system_prompt: str = "",
 ) -> AsyncIterator[str]:
     routes = _text_routes(model)

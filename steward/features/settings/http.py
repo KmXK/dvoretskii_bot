@@ -6,7 +6,9 @@ import logging
 
 from aiohttp import web
 
-from steward.features.settings.service import set_enabled
+from steward.data.chat_access import can_manage
+from steward.features.catalog import SECTIONS
+from steward.features.settings import curse_options, service
 from steward.api.auth import require_user
 from steward.data.models.chat_settings import ChatSettings
 from steward.data.models.role import Role, UserRole
@@ -56,51 +58,45 @@ def _capabilities_meta() -> dict:
     return out
 
 
-def _can_manage_chat(repo: Repository, user_id: int, chat_id: int) -> bool:
-    return repo.is_chat_admin(user_id, chat_id)
-
-
-def _is_member(repo: Repository, user_id: int, chat_id: int) -> bool:
-    return repo.user_is_in_chat(user_id, chat_id)
-
-
-# ── Chat settings ────────────────────────────────────────────────────────────
-
 async def handle_user_chats_for_settings(request: web.Request):
-    """List chats where caller is global-admin or chat-admin, plus their own DM."""
     uid = require_user(request)
-    repo: Repository = request.app["repository"]
-    is_global = repo.is_admin(uid)
-    out = [{
-        "id": uid,
-        "name": "Личный чат с ботом",
-        "is_chat_admin": True,
-        "is_private": True,
-    }]
+    repo = request.app["repository"]
+    out = [{"id": uid, "name": "Личный чат с ботом", "is_chat_admin": True, "is_private": True}]
     for chat in repo.db.chats:
-        settings = _settings_for(repo, chat.id)
-        if not (is_global or uid in settings.chat_admins):
+        if chat.id >= 0:
             continue
-        out.append({
-            "id": chat.id,
-            "name": chat.name,
-            "is_chat_admin": uid in settings.chat_admins,
-            "is_private": False,
-        })
+        admin = repo.is_chat_admin(uid, chat.id)
+        if admin or repo.user_is_in_chat(uid, chat.id):
+            out.append({"id": chat.id, "name": chat.name, "is_chat_admin": admin, "is_private": False})
     return web.json_response({"chats": out})
 
 
 async def handle_chat_settings_get(request: web.Request):
     uid = require_user(request)
-    repo: Repository = request.app["repository"]
+    repo = request.app["repository"]
     chat_id = int(request.match_info["chat_id"])
-    if not (repo.is_admin(uid) or _can_manage_chat(repo, uid, chat_id) or _is_member(repo, uid, chat_id)):
-        return web.json_response({"error": "forbidden"}, status=403)
+    admin = await can_manage(repo, request.app.get("bot"), uid, chat_id)
+    if not (admin or repo.user_is_in_chat(uid, chat_id)):
+        raise web.HTTPForbidden()
     settings = _settings_for(repo, chat_id)
+    items = list(service.cards(repo, chat_id, uid))
+    from steward.features.registry import feature_class
+    for item in items:
+        item["guide"] = service.usage_pages(feature_class(item["key"])(), repo, chat_id, uid, admin=admin)
+        for key, option in item["options"].items():
+            if option["kind"] == "command" and item["active"]:
+                option["detail"] = service.option_detail(repo, chat_id, key, uid)
+                if admin:
+                    option["actions"] = curse_options.controls(repo, uid, key)
+    members = repo.users_in_chat(chat_id) if admin and chat_id < 0 else []
     return web.json_response({
         **_serialize_settings(settings),
         "capabilities": _capabilities_meta(),
-        "is_chat_admin": uid in settings.chat_admins,
+        "sections": {key: title for key, title in SECTIONS.items() if any(i["section"] == key for i in items)},
+        "features": items,
+        "members": [{"id": u.id, "name": f"@{u.username}" if u.username else u.first_name or str(u.id)}
+                    for u in members],
+        "is_chat_admin": admin,
         "is_global_admin": repo.is_admin(uid),
     })
 
@@ -109,21 +105,46 @@ async def handle_chat_settings_patch(request: web.Request):
     uid = require_user(request)
     repo: Repository = request.app["repository"]
     chat_id = int(request.match_info["chat_id"])
-    if not _can_manage_chat(repo, uid, chat_id):
+    if not await can_manage(repo, request.app.get("bot"), uid, chat_id):
         return web.json_response({"error": "forbidden"}, status=403)
     body = await request.json()
     if not isinstance(body, dict):
         return web.json_response({"error": "settings must be an object"}, status=400)
     settings = _settings_for(repo, chat_id)
-    if "change" in body:
-        change = body["change"]
-        if (len(body) != 1 or not isinstance(change, dict) or type(change.get("enabled")) is not bool
-                or not isinstance(change.get("category"), str)
-                or ("feature" in change and not isinstance(change["feature"], str))):
-            return web.json_response({"error": "invalid settings change"}, status=400)
+    if "change" in body or "option" in body:
         try:
-            set_enabled(settings, change["category"], change["enabled"], change.get("feature"))
-        except ValueError as exc:
+            if len(body) != 1:
+                raise ValueError("Ожидается одно изменение")
+            if "option" in body:
+                option = body["option"]
+                if not isinstance(option, dict) or set(option) != {"feature", "key", "value"}:
+                    raise ValueError("Неверная настройка")
+                value = option["value"]
+                if option["feature"] == "curse" and isinstance(value, dict):
+                    curse_options.apply(repo, uid, chat_id, option["key"], value.get("action"), value.get("text"))
+                else:
+                    service.change_option(repo, chat_id, option["feature"], option["key"], value)
+            else:
+                change = body["change"]
+                if not isinstance(change, dict) or type(change.get("enabled")) is not bool:
+                    raise ValueError("Неверное состояние")
+                value = change["enabled"]
+                if "feature" in change:
+                    key = change["feature"]
+                    entry = service.FEATURES.get(key)
+                    if not entry or change.get("category", entry.category) != entry.category:
+                        raise ValueError("Неизвестная функция")
+                    service.change_feature(repo, chat_id, key, value, confirmed=change.get("confirmed"),
+                                           global_admin=repo.is_admin(uid))
+                elif set(change) == {"section", "enabled"}:
+                    service.change_group(repo, chat_id, change["section"], value)
+                elif set(change) == {"category", "enabled"}:
+                    service.change_group(repo, chat_id, change["category"], value, section=False)
+                else:
+                    raise ValueError("Неверная группа")
+        except PermissionError:
+            raise web.HTTPForbidden()
+        except (ValueError, TypeError) as exc:
             return web.json_response({"error": str(exc)}, status=400)
     else:
         # Older Mini Apps send complete sets, and chart preferences remain a scalar PATCH.
@@ -133,11 +154,17 @@ async def handle_chat_settings_patch(request: web.Request):
                 return web.json_response({"error": f"{field} must be a list of strings"}, status=400)
         if "curse_daily_chart_enabled" in body and not isinstance(body["curse_daily_chart_enabled"], bool):
             return web.json_response({"error": "curse_daily_chart_enabled must be boolean"}, status=400)
+        # Legacy set replacements must not grant access to restricted functions.
+        protected = [e for e in service.FEATURES.values() if e.confirm or e.section == "system"]
+        previous = {e.key: service.enabled(repo, chat_id, e.key) for e in protected}
         if "enabled_capabilities" in body:
             settings.enabled_capabilities = set(body["enabled_capabilities"]) & ALL_CAPABILITIES
         if "disabled_features" in body:
             valid = {feature_slug(cls) for classes in CAPABILITIES.values() for cls in classes}
             settings.disabled_features = set(body["disabled_features"]) & valid
+        if "enabled_capabilities" in body or "disabled_features" in body:
+            for entry in protected:
+                service.set_enabled(settings, entry.category, previous[entry.key], entry.key)
         if "curse_daily_chart_enabled" in body:
             settings.curse_daily_chart_enabled = body["curse_daily_chart_enabled"]
     await repo.save()
@@ -148,7 +175,7 @@ async def handle_chat_admin_add(request: web.Request):
     uid = require_user(request)
     repo: Repository = request.app["repository"]
     chat_id = int(request.match_info["chat_id"])
-    if not _can_manage_chat(repo, uid, chat_id):
+    if chat_id >= 0 or not await can_manage(repo, request.app.get("bot"), uid, chat_id):
         return web.json_response({"error": "forbidden"}, status=403)
     body = await request.json()
     target = int(body.get("user_id", 0))
@@ -167,7 +194,7 @@ async def handle_chat_admin_remove(request: web.Request):
     repo: Repository = request.app["repository"]
     chat_id = int(request.match_info["chat_id"])
     target = int(request.match_info["user_id"])
-    if not _can_manage_chat(repo, uid, chat_id):
+    if chat_id >= 0 or not await can_manage(repo, request.app.get("bot"), uid, chat_id):
         return web.json_response({"error": "forbidden"}, status=403)
     settings = _settings_for(repo, chat_id)
     settings.chat_admins.discard(target)
@@ -338,16 +365,16 @@ def _user_for(repo: Repository, uid: int):
 _PREF_FIELDS = ("fr_notifications_enabled", "bills_notifications_enabled")
 
 
-def _serialize_prefs(user) -> dict:
-    return {
-        f: (getattr(user, f, True) if user else True) for f in _PREF_FIELDS
-    }
+def _serialize_prefs(repo, uid) -> dict:
+    user = _user_for(repo, uid)
+    prefs = next((p for p in repo.db.bill_notification_prefs if p.telegram_id == uid), None)
+    return {**{f: getattr(user, f, True) for f in _PREF_FIELDS}, "quiet": [prefs.quiet_start, prefs.quiet_end] if prefs else [0, 24]}
 
 
 async def handle_user_preferences_get(request: web.Request):
     uid = require_user(request)
     repo: Repository = request.app["repository"]
-    return web.json_response(_serialize_prefs(_user_for(repo, uid)))
+    return web.json_response(_serialize_prefs(repo, uid))
 
 
 async def handle_user_preferences_patch(request: web.Request):
@@ -360,11 +387,20 @@ async def handle_user_preferences_patch(request: web.Request):
             status=404,
         )
     body = await request.json()
+    if not isinstance(body, dict) or any(type(body[f]) is not bool for f in _PREF_FIELDS if f in body):
+        raise web.HTTPBadRequest()
+    if "quiet" in body:
+        hours = body["quiet"]
+        if not (isinstance(hours, list) and len(hours) == 2 and all(type(h) is int for h in hours)
+                and 0 <= hours[0] <= 23 and 0 <= hours[1] <= 24):
+            raise web.HTTPBadRequest()
+        prefs = repo.get_bill_notification_prefs(uid)
+        prefs.quiet_start, prefs.quiet_end = hours
     for field in _PREF_FIELDS:
         if field in body:
-            setattr(user, field, bool(body[field]))
+            setattr(user, field, body[field])
     await repo.save()
-    return web.json_response(_serialize_prefs(user))
+    return web.json_response(_serialize_prefs(repo, uid))
 
 
 # ── Registration ────────────────────────────────────────────────────────────
