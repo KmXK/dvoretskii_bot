@@ -5,10 +5,12 @@ import { parcel } from './parcel'
 import { carrier } from './carrier'
 import { coatCoverage, nextView } from './coverage'
 import * as T from 'three'
+import { addSuds } from './fur'
 import { careTools, leaves } from './care'
 import { createPet, dispose, rug, rugs, toy } from './model'
 import { washroom } from './washroom'
 import { garden, tilt } from './garden'
+import { yardBall, changeBall } from './yardBall'
 import homeImage from './home.webp'
 import mint from './mint.webp'
 import moon from './moon.webp'
@@ -231,7 +233,9 @@ export function scene(canvas, callbacks) {
   }
   function setup(next) {
     if (config.mode === 'yard' && next.mode === 'yard' && config.pets === next.pets) {
+      changeBall(item, next.ball)
       config.room = next.room
+      config.ball = next.ball
       return
     }
     // Keep the camera and rug in place for the reward and the photo.
@@ -283,7 +287,7 @@ export function scene(canvas, callbacks) {
     if (mode === 'care') washroom(group, wash, rugs[rugId], images[yardRoom])
     else if (!['box', 'ready', 'carrier'].includes(mode)) {
       if (!yard) rug(group, rugId)
-      item = toy(group, yard ? 1 : toyId)
+      item = yard ? yardBall(group, config.ball) : toy(group, toyId)
       if (!yard) fitToy()
     }
     animals = (yard ? pets : pet ? [pet] : []).map((p, i) => {
@@ -314,6 +318,7 @@ export function scene(canvas, callbacks) {
     })
     debris = dirty && pet ? leaves(animals[0].parts) : null
     progress = {
+      suds: tools ? animals[0].parts.filter((m) => m.userData.part !== 'tail').map(addSuds) : [],
       coverage: tools ? coatCoverage(animals[0].parts) : null,
       ratio: 0,
       stage: 'foam',
@@ -481,7 +486,10 @@ export function scene(canvas, callbacks) {
             if (kind === 'foam') mask.lather()
             else mask.rinse()
           }
-          if (kind === 'sponge') debris.show(false)
+          if (kind === 'sponge') {
+            debris.show(false)
+            for (const bubbles of p.suds) bubbles.visible = false
+          }
           p.stage = kind === 'foam' ? 'sponge' : 'brush'
           p.guided = false
           p.ratio = 0

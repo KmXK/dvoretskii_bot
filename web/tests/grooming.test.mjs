@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Mesh, SphereGeometry, Vector3 } from 'three'
-import { dirt } from '../src/pets/fur.js'
+import { DoubleSide, Mesh, SphereGeometry, Vector3 } from 'three'
+import { addSuds, dirt, furMaterial } from '../src/pets/fur.js'
 import { coatCoverage, nextView } from '../src/pets/coverage.js'
 import { eyelids } from '../src/pets/expression.js'
 
@@ -172,4 +172,23 @@ test('repeated turns expose both sides of a persistent patch without a full spin
   const left = nextView(view, back.angle, back.pitch, back.side)
   assert.ok(right.angle > front.angle && left.angle < front.angle)
   assert.ok(right.pitch < front.pitch && left.pitch < front.pitch)
+})
+
+test('bubble centres stay attached to the coat and share its wash mask', () => {
+  const geometry = new SphereGeometry(1, 64, 32)
+  const mask = dirt('body', true, geometry)
+  const skin = new Mesh(geometry, furMaterial({ kind: 1, coat: 0 }, 'body', mask))
+  const layer = addSuds(skin)
+  assert.equal(layer.parent, skin)
+  assert.equal(layer.material.side, DoubleSide)
+  assert.equal(layer.material.uniforms.dirt.value, mask.texture)
+  const anchors = layer.geometry.attributes.anchor
+  assert.ok(anchors.count > 1000)
+  assert.equal(anchors.count, layer.geometry.instanceCount)
+  for (let i = 0; i < anchors.count; i++) {
+    const point = new Vector3().fromBufferAttribute(anchors, i)
+    assert.ok(Math.abs(point.length() - 1) < 0.01)
+    assert.ok(layer.geometry.boundingSphere.containsPoint(point))
+    assert.ok(anchors.getW(i) > 0 && anchors.getW(i) < 0.1)
+  }
 })

@@ -1,13 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Group } from 'three'
+import { balls, yardBall, changeBall } from '../src/pets/yardBall.js'
 import { ballMotion } from '../src/pets/ball.js'
 import { garden, tilt } from '../src/pets/garden.js'
 
 function playground(count) {
   const animals = Array.from({ length: count }, (_, i) => ({ kind: i % 3, root: new Group(), animate() {} }))
   const ball = new Group()
-  ball.add(new Group(), new Group(), new Group())
+  ball.add(new Group(), new Group())
   const scene = garden(animals, ball)
   scene.resize(7.6, 16.45)
   scene.update(0)
@@ -89,7 +90,7 @@ test('the same throws yield the same positions and facing at 30, 60 and 120 Hz',
       if (i === fps || i === fps * 3) scene.toss(i === fps ? 0.2 : 0.8, 0.64)
       scene.update(1 / fps)
       if ((i + 1) % (fps / 10) === 0) {
-        result.push(...ball.position.toArray(), ...ball.children[2].quaternion.toArray())
+        result.push(...ball.position.toArray(), ...ball.children[1].quaternion.toArray())
         for (const { root } of animals) result.push(root.position.x, root.position.z, root.rotation.y)
       }
     }
@@ -157,4 +158,23 @@ test('the ball stays outside the paw area during play in a crowded yard', () => 
       assert.ok(d > [0.77, 0.59, 0.49][kind] + radius / scale - 0.05)
     }
   }
+})
+
+test('each ball has a distinct surface and switching preserves the throw and spin', () => {
+  const ball = yardBall(new Group(), balls[0].id)
+  const control = yardBall(new Group(), balls[0].id)
+  const physics = [ball, control].map((b) => ballMotion(b))
+  for (const motion of physics) {
+    motion.resize(0.7, 8, 15)
+    motion.toss(-2, -2, 0.75)
+  }
+  const patterns = new Set()
+  for (const { id } of balls) {
+    changeBall(ball, id)
+    patterns.add(Buffer.from(ball.children[1].material.map.image.data).toString('base64'))
+    for (let i = 0; i < 10; i++) for (const motion of physics) motion.step(1 / 120)
+    assert.deepEqual(ball.position, control.position)
+    assert.ok(ball.children[1].quaternion.equals(control.children[1].quaternion))
+  }
+  assert.equal(patterns.size, balls.length)
 })

@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { MeshSurfaceSampler } from 'three/addons/math/MeshSurfaceSampler.js'
 
 // Base, second colour, markings (blaze, spots, mask, tabby, blanket).
 export const coats = [
@@ -169,10 +170,24 @@ const vertexShader = `
   uniform float time,stepSize,liftPhase,secret,turn,sniff,curl;
   uniform int kind,part;
   uniform vec4 contact;
+  #ifdef SUDS
+    uniform highp sampler3D dirt;
+    uniform vec3 origin,extent;
+    attribute vec4 anchor;
+    attribute vec3 outward;
+    varying float density;
+  #endif
   void main(){
-    p=position;
-    coord=uv;
-    n=normalize(normalMatrix*normal);
+    #ifdef SUDS
+      p=anchor.xyz;
+      coord=position.xy;
+      vec3 direction=outward;
+    #else
+      p=position;
+      coord=uv;
+      vec3 direction=normal;
+    #endif
+    n=normalize(normalMatrix*direction);
     vec3 v=p;
     if(part==1 && kind==0){
       // The texture stays in rest space as the nose and whisker pads twitch.
@@ -216,10 +231,79 @@ const vertexShader = `
     if(contact.w>0.){
       vec3 delta=(modelMatrix*vec4(v,1.)).xyz-contact.xyz;
       pressure=1.-smoothstep(.0,contact.w*contact.w,dot(delta,delta));
-      v-=normal*(part==1?.018:.034)*pressure;
+      v-=direction*(part==1?.018:.034)*pressure;
     }
-    gl_Position=projectionMatrix*modelViewMatrix*vec4(v,1.);
+    #ifdef SUDS
+      // The centre bends with the same ear, paw or tuft as the fur beneath.
+      float layer=texture(dirt,(p-origin)/extent).g;
+      density=smoothstep(.04,.77,layer)*(1.-.72*pressure);
+      float r=anchor.w*density;
+      vec4 center=modelViewMatrix*vec4(v+direction*(.014+r*.54),1.);
+      center.xy+=coord*r;
+      gl_Position=projectionMatrix*center;
+    #else
+      gl_Position=projectionMatrix*modelViewMatrix*vec4(v,1.);
+    #endif
   }`
+
+// A single batch of camera-facing bubbles per body part. Sample once and
+// let the wash mask grow or shrink each one, including during the rinse.
+export function addSuds(mesh) {
+  const sampler = new MeshSurfaceSampler(mesh).build()
+  const count = Math.ceil(sampler.distribution.at(-1) * 335)
+  const anchor = new Float32Array(count * 4),
+    outward = new Float32Array(count * 3)
+  const point = new T.Vector3(),
+    axis = new T.Vector3()
+  for (let i = 0; i < count; i++) {
+    sampler.sample(point, axis)
+    const cluster = 0.5 + 0.5 * Math.sin(13 * point.x + 5 * point.z) * Math.cos(14 * point.y - 8 * point.z)
+    point.toArray(anchor, i * 4)
+    anchor[i * 4 + 3] = (0.011 + 0.043 * Math.random() ** 2) * (0.68 + 0.73 * cluster)
+    axis.toArray(outward, i * 3)
+  }
+  const quad = new T.PlaneGeometry(2, 2)
+  const geo = new T.InstancedBufferGeometry()
+  geo.setIndex(quad.index)
+  geo.setAttribute('position', quad.attributes.position)
+  geo.setAttribute('anchor', new T.InstancedBufferAttribute(anchor, 4))
+  geo.setAttribute('outward', new T.InstancedBufferAttribute(outward, 3))
+  geo.instanceCount = count
+  if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere()
+  geo.boundingSphere = mesh.geometry.boundingSphere.clone()
+  geo.boundingSphere.radius += 0.2
+  const material = new T.ShaderMaterial({
+    defines: { SUDS: 1 },
+    // The quads always face the camera, even on a mirrored ear where
+    // Three.js reverses the winding order of the parent mesh.
+    side: T.DoubleSide,
+    forceSinglePass: true,
+    uniforms: mesh.material.uniforms,
+    vertexShader,
+    transparent: true,
+    depthWrite: false,
+    fragmentShader: `
+      varying vec2 coord;
+      varying vec3 n;
+      varying float density;
+      uniform vec3 foamColor;
+      void main(){
+        float d=dot(coord,coord);
+        if(d>1.) discard;
+        vec3 bubble=vec3(coord,sqrt(1.-d));
+        float shine=pow(max(0.,dot(bubble,vec3(-.38,.54,.75))),28.);
+        float rim=smoothstep(.42,.95,d);
+        vec3 colour=mix(vec3(.94,.97,1.),foamColor,.16);
+        colour*=.93+.09*coord.y+.07*n.y-.08*rim;
+        colour+=.14*rim+shine*.34;
+        float alpha=(.42+.36*rim+shine*.54)*density*(1.-smoothstep(.85,1.,d));
+        gl_FragColor=vec4(colour,alpha);
+      }`,
+  })
+  const bubbles = new T.Mesh(geo, material)
+  mesh.add(bubbles)
+  return bubbles
+}
 
 const fragmentShader = `
   varying vec3 n,p;
@@ -368,9 +452,10 @@ const fragmentShader = `
     float clods=noise(crumb*18.)*.072+noise(crumb*43.)*.044;
     c=mix(c,vec3(.299,.198,.135)+clods,soil);
     if(mask.g>0.){
-      float froth=noise(crumb*12.)*.65+noise(crumb*27.)*.35;
-      vec3 foam=mix(foamColor,vec3(1.),smoothstep(.2,.8,froth)*.8);
-      c=mix(c,foam,mask.g*(.92+.08*froth));
+      float froth=noise(crumb*8.)*.55+noise(crumb*31.)*.28+noise(crumb*86.)*.17;
+      vec3 foam=mix(vec3(.94,.974,1.),foamColor,.24);
+      float edge=smoothstep(.12,.94,mask.g+.39*(froth-.5));
+      c=mix(c,foam*(.825+.25*froth),edge);
     }
     float wet=smoothstep(.04,.77,mask.a)*(1.-soil)*(1.-mask.g);
     c*=1.-wet*(.335+.049*noise(strand*vec2(57.,9.)));

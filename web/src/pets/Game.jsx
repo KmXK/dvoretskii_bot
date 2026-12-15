@@ -31,6 +31,8 @@ import Art from './icons'
 import Shop from './Shop'
 import ShareCard from './ShareCard'
 import { Album, Weather } from './Home'
+import { useWeather } from './weather'
+import { balls } from './yardBall'
 import './game.css'
 import './home.css'
 
@@ -226,10 +228,29 @@ export default function Game({ read, write, exit, telegram, invite }) {
     timer = useRef(),
     sparks = useRef(),
     busyRef = useRef(false)
-  const yard = mode === 'yard',
+  const sky = useWeather(!!home?.pets.length)
+  const entering = mode === 'yard' && sky === null
+  const sceneMode = entering ? 'home' : mode
+  const yard = sceneMode === 'yard',
     care = mode === 'care',
     editing = mode === 'edit'
-  const [winter, setWinter] = useState(false)
+  const winter = sky && (sky.type === 'Снег' || sky.temp <= 0)
+  const [ball, setBall] = useState(() => {
+    try {
+      const saved = localStorage.getItem('paws-yard-ball')
+      return balls.some((b) => b.id === saved) ? saved : balls[0].id
+    } catch {
+      return balls[0].id
+    }
+  })
+  function chooseBall(id) {
+    setBall(id)
+    try {
+      localStorage.setItem('paws-yard-ball', id)
+    } catch {
+      /* Storage is optional in private webviews. */
+    }
+  }
   const [leaving, setLeaving] = useState(false)
   const [revealing, setRevealing] = useState(false)
   const [rescueCarrier, setRescueCarrier] = useState(false)
@@ -435,10 +456,8 @@ export default function Game({ read, write, exit, telegram, invite }) {
     setMode('edit')
   }
   function open(id) {
-    if (id === 'yard') {
-      setMode(id)
-      showTip('Коснись земли, чтобы бросить мяч')
-    } else if (id === 'room') {
+    if (id === 'yard') setMode(id)
+    else if (id === 'room') {
       setPick({ category: 'room', item: home.room })
       setMode('studio')
     } else setPanel(id)
@@ -507,14 +526,15 @@ export default function Game({ read, write, exit, telegram, invite }) {
     const option = (id, defaultValue) => (pick?.category === id ? pick.item : defaultValue)
     stage.current.setup({
       room,
-      mode: box ? (home.clean ? 'ready' : 'box') : mode,
+      mode: box ? (home.clean ? 'ready' : 'box') : sceneMode,
+      ball,
       pet: kind == null ? null : { kind, coat, ears: earStyle, bow: option('bow', bow) },
       pets: home.pets,
       styles: { foam: home.foam, sponge: home.sponge, brush: home.brush },
       rugId: option('rug', decor.rug),
       toyId: option('toy', decor.toy),
     })
-  }, [mode, box, kind, coat, earStyle, bow, home, pick, room, decor])
+  }, [sceneMode, ball, box, kind, coat, earStyle, bow, home, pick, room, decor])
   useLayoutEffect(() => {
     stage.current?.update({
       reading: panel === 'album',
@@ -543,7 +563,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
         <canvas
           style={{
             visibility: pet || (home && box) ? 'visible' : 'hidden',
-            pointerEvents: box ? 'none' : undefined,
+            pointerEvents: box || entering ? 'none' : undefined,
           }}
           ref={canvas}
           aria-label="Питомцы в 3D"
@@ -568,7 +588,14 @@ export default function Game({ read, write, exit, telegram, invite }) {
           <span className="paw-load">Открываем домик…</span>
         ) : (
           <>
-            {yard && <Weather setWinter={setWinter} />}
+            {entering && (
+              <div className="paw-wait" role="status">
+                <span>
+                  <PawPrint size={22} /> Выходим во двор…
+                </span>
+              </div>
+            )}
+            {yard && <Weather sky={sky} />}
             {box && !pet && (
               <button aria-label="Посылка" className="paw-unwrap" disabled={busy} onClick={unwrap} />
             )}
@@ -611,7 +638,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
                 >
                   {sound ? <Volume2 /> : <VolumeX />}
                 </button>
-                {pet && !box && !carrier && (
+                {pet && !box && !carrier && !entering && (
                   <button className="paw-round" aria-label="Фото" onClick={() => snap()}>
                     <Camera />
                   </button>
@@ -744,9 +771,22 @@ export default function Game({ read, write, exit, telegram, invite }) {
               </section>
             )}
             {yard && (
-              <footer>
-                <button className="paw-cta" onClick={reset}>
-                  <House size={21} />В домик
+              <footer className="paw-yard">
+                <div role="group" aria-label="Мячики">
+                  {balls.map(({ id, name }) => (
+                    <button
+                      key={id}
+                      aria-label={name}
+                      title={name}
+                      aria-pressed={ball === id}
+                      onClick={() => chooseBall(id)}
+                    >
+                      <Art name={id} size={38} />
+                    </button>
+                  ))}
+                </div>
+                <button className="paw-cta" onClick={reset} aria-label="В домик">
+                  <House size={23} />
                 </button>
               </footer>
             )}

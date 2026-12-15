@@ -34,6 +34,39 @@ export default function Art({ name, size = 42, variant = 0 }) {
         <path d="M12 17q2-5 8-6" stroke={ivory} strokeWidth="3" />
       </>
     ),
+    football: (
+      <>
+        <circle cx="24" cy="24" r="19" fill={ivory} />
+        <g stroke="#38374b" fill="#38374b" strokeWidth="1.5">
+          <path d="m23 15 8 6-3 9H18l-3-9Z M16 7l7 3 7-4 Q24 4 16 7 M6 18l5 8-3 6 Q4 27 6 18 M42 17l-6 7 4 8Q44 25 42 17 M16 41l7-5 8 5 Q23 45 16 41" />
+          <path d="M23 15V8m8 13 6 4m-22-4-5 5m8 4-2 10m12-10 3 10" fill="none" />
+        </g>
+      </>
+    ),
+    tennis: (
+      <>
+        <circle cx="24" cy="24" r="19" fill="#bcdf48" />
+        <path d="M8 16q20 2 14-9m4 35q-8-16 15-12" stroke={ivory} strokeWidth="3.5" />
+      </>
+    ),
+    beach: (
+      <>
+        <circle cx="24" cy="24" r="19" fill={ivory} />
+        <g strokeWidth="1.25">
+          <path d="M19 17Q21 8 32 7Q25 4 17 6Q14 11 19 17Z" fill={pink} />
+          <path d="M19 17Q11 12 6 19Q3 30 12 39Q8 23 19 17Z" fill={mint} />
+          <path d="M19 17Q36 11 43 23Q44 32 36 39Q37 24 19 17Z" fill={blue} />
+          <path d="M19 17Q14 36 21 43Q29 44 34 40Q23 34 19 17Z" fill={yellow} />
+        </g>
+        <ellipse cx="19" cy="17" rx="4" ry="3" fill={ivory} />
+      </>
+    ),
+    basket: (
+      <g transform="rotate(22 24 24)">
+        <circle cx="24" cy="24" r="19" fill="#ff914a" />
+        <path d="M24 5v38M5 24h38M12 10q13 14 0 28M36 10q-13 14 0 28" strokeWidth="2.6" />
+      </g>
+    ),
     carrot: (
       <>
         <path d="M24 17q-3-15 4-13 4 1 3 8 6-12 11-6 3 4-7 11 7-1 8 3 0 7-14 3Z" fill="#8dca72" />

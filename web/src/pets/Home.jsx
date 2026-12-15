@@ -85,59 +85,7 @@ export function Album({ home, stage, close, history }) {
   )
 }
 
-let last
-async function forecast(signal) {
-  if (last && Date.now() - last.time < 900000) return last
-  const response = await fetch(
-    'https://api.open-meteo.com/v1/forecast?latitude=53.9&longitude=27.56&current=temperature_2m,weather_code,is_day',
-    { signal, referrerPolicy: 'no-referrer' },
-  )
-  const { current } = await response.json()
-  const { weather_code: c, temperature_2m: t, is_day } = current
-  if (!Number.isFinite(t) || !Number.isInteger(c)) throw Error()
-  const type =
-    c >= 95
-      ? 'Гроза'
-      : (c >= 71 && c <= 77) || c === 85 || c === 86
-        ? 'Снег'
-        : c >= 51
-          ? 'Дождь'
-          : c >= 45
-            ? 'Туман'
-            : c > 1
-              ? 'Облачно'
-              : 'Ясно'
-  last = { time: Date.now(), temp: Math.round(t), night: !is_day, type }
-  return last
-}
-export function Weather({ setWinter }) {
-  const [sky, setSky] = useState(null)
-  useEffect(() => {
-    let live = true,
-      controller
-    async function refresh() {
-      controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), 9000)
-      try {
-        const data = await forecast(controller.signal)
-        if (live) {
-          setSky(data)
-          setWinter(data.type === 'Снег' || data.temp <= 0)
-        }
-      } catch {
-        if (live) setSky(false)
-      } finally {
-        clearTimeout(timer)
-      }
-    }
-    refresh()
-    const id = setInterval(refresh, 900000)
-    return () => {
-      live = false
-      controller.abort()
-      clearInterval(id)
-    }
-  }, [setWinter])
+export function Weather({ sky }) {
   const snow = sky?.type === 'Снег'
   return (
     <>
@@ -157,8 +105,7 @@ export function Weather({ setWinter }) {
         </div>
       )}
       <a className="paw-daily weather" href="https://open-meteo.com/" target="_blank" rel="noreferrer">
-        Минск · {sky ? sky.temp + '° · ' + sky.type : sky === null ? '…' : 'нет данных'}{' '}
-        <small>Open-Meteo</small>
+        Минск · {sky ? sky.temp + '° · ' + sky.type : 'нет данных'} <small>Open-Meteo</small>
       </a>
     </>
   )

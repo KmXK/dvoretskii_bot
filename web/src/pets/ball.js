@@ -2,6 +2,7 @@ import { MathUtils, Vector3 } from 'three'
 
 // Simulate in world space. Only the steering code uses the projected lawn.
 export function ballMotion(ball) {
+  const [shadow, shell] = ball.children
   const p = ball.position
   const velocity = new Vector3()
   const normal = new Vector3()
@@ -44,7 +45,7 @@ export function ballMotion(ball) {
     p.z += velocity.z * dt
     axis.set(velocity.z, 0, -velocity.x)
     const speed = axis.length()
-    if (speed > 0) ball.children[2].rotateOnWorldAxis(axis.divideScalar(speed), (dt * speed) / radius)
+    if (speed > 0) shell.rotateOnWorldAxis(axis.divideScalar(speed), (dt * speed) / radius)
   }
 
   // Closest point on a horizontal capsule. The low capsule fills the space
@@ -96,7 +97,6 @@ export function ballMotion(ball) {
       p.y = radius
       velocity.y = Math.max(0, velocity.y)
     }
-    const shadow = ball.children[0]
     shadow.position.y = (0.04 - p.y) / ball.scale.y
     shadow.scale.setScalar(1 + Math.min(0.46, (p.y - radius) * 0.28))
   }

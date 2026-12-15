@@ -14,7 +14,7 @@ export function careTools(parent, camera, styles) {
     brush = new T.Group()
   const foam = new T.Group()
   root.add(pad, brush, foam)
-  function piece(group, geometry, color, x, y, z) {
+  function piece(group, geometry, color, x, y, z, count) {
     const material = new T.MeshStandardMaterial({
       color,
       roughness: 0.72,
@@ -23,7 +23,7 @@ export function careTools(parent, camera, styles) {
       depthTest: false,
       depthWrite: false,
     })
-    const m = new T.Mesh(geometry, material)
+    const m = count ? new T.InstancedMesh(geometry, material, count) : new T.Mesh(geometry, material)
     group.add(m)
     m.position.set(x, y, z)
     m.renderOrder = 10 + group.children.length
@@ -57,6 +57,7 @@ export function careTools(parent, camera, styles) {
     for (const y of [-0.06, 0.11]) {
       oval(pad, sponge.dark, x, y, 0.28, 0.027, 0.024, 0.006)
     }
+  const foamTint = new T.Color(soap.light).lerp(new T.Color(0xffffff), 0.58)
   for (const [x, y, r, z = 0.07] of [
     [-0.17, 0.04, 0.13],
     [0.16, -0.03, 0.15],
@@ -66,9 +67,23 @@ export function careTools(parent, camera, styles) {
     [-0.24, 0.21, 0.038],
     [0, 0, 0.165, 0.15],
   ]) {
-    const bubble = oval(foam, soap.light, x, y, z, r, r, r)
+    const bubble = oval(foam, foamTint, x, y, z, r, r, r)
+    bubble.material.opacity = 0.83
     bubble.material.roughness = 0.16
     oval(foam, 0xffffff, x - r * 0.27, y + r * 0.48, z + r * 0.83, r * 0.19, r * 0.15, r * 0.09)
+  }
+  const tiny = piece(foam, new T.SphereGeometry(1, 12, 8), 0xffffff, 0, 0, 0, 36)
+  tiny.material.opacity = 0.76
+  tiny.material.roughness = 0.12
+  const transform = new T.Matrix4(),
+    tint = new T.Color(soap.light)
+  for (let i = 0; i < tiny.count; i++) {
+    const a = i * 2.4
+    const d = 0.12 + (0.15 * (i % 7)) / 6
+    const r = 0.016 + (0.028 * (i % 5)) / 4
+    transform.makeScale(r, r, r).setPosition(d * Math.cos(a), d * Math.sin(a) * 0.78, 0.28 - 0.26 * d)
+    tiny.setMatrixAt(i, transform)
+    tiny.setColorAt(i, i % 3 ? foamTint : tint)
   }
   // Pale bristles beneath the wooden back and a tapered handle.
   oval(brush, 0xffe6b2, 0, 0, 0.024, 0.142, 0.188, 0.06)

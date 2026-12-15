@@ -489,6 +489,7 @@ export function createPet(parent, pet, dirty = false, small = false) {
 
 export function dispose(root) {
   root.traverse((m) => {
+    if (m.isInstancedMesh) m.dispose()
     if (!m.geometry?.userData.template) m.geometry?.dispose()
     m.material?.uniforms?.dirt?.value.dispose()
     m.material?.map?.dispose()
