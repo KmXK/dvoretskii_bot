@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { direction } from './fur'
+import { careTools, leaves } from './care'
 import { createPet, dispose, rug, toy } from './model'
 import { garden, tilt } from './garden'
 import homeImage from './home.webp'
@@ -85,7 +85,9 @@ export function scene(canvas, callbacks) {
     jump = 0,
     progress,
     hint,
-    yardMotion
+    yardMotion,
+    tools,
+    debris
   const now = () => performance.now() / 1000
   function resize() {
     const w = canvas.clientWidth,
@@ -145,8 +147,10 @@ export function scene(canvas, callbacks) {
       group.traverse((m) => {
         if (m.material?.uniforms?.dirt) m.material.uniforms.warm.value = 1
       })
+    debris = dirty ? leaves(animals[0].parts) : null
+    tools = mode === 'care' ? careTools(group, camera) : null
     progress = {
-      total: animals[0].parts.reduce((sum, m) => sum + (m.userData.mask?.cells.length ?? 0), 0),
+      total: animals[0].parts.reduce((sum, m) => sum + (m.userData.mask?.total ?? 0), 0),
       cleaned: 0,
       washed: false,
       brushed: 0,
@@ -170,6 +174,7 @@ export function scene(canvas, callbacks) {
     } else {
       angle += T.MathUtils.clamp((target - angle) * (1 - Math.exp(-dt * 12)), -dt * 5.2, dt * 5.2)
       const animal = animals[0]
+      if (tools) for (const m of animal.parts) m.userData.mask.fade(dt)
       animal.root.rotation.y = angle
       const side = Math.abs(Math.sin(angle))
       const footprint = [3.26, 3.21, 3.55][config.pet.kind]
@@ -204,13 +209,19 @@ export function scene(canvas, callbacks) {
   function clean(hit, kind, point, t) {
     const p = progress
     if (p.finished) return
-    const { part, mask } = hit.object.userData
-    let uv = hit.uv
-    if (part === 'body') {
-      const point = hit.object.worldToLocal(hit.point.clone())
-      uv = new T.Vector2(Math.atan2(point.z, -point.x) / (2 * Math.PI), Math.min(1, point.y / 1.8))
+    const { part } = hit.object.userData
+    const radius = kind === 'foam' ? 0.416 : kind === 'brush' ? 0.291 : 0.314
+    const stroke = () => {
+      debris.sweep(hit.point, radius)
+      let polished = false
+      for (const m of animals[0].parts) {
+        const local = m.worldToLocal(hit.point.clone())
+        const result = m.userData.mask.stroke(local, radius, kind)
+        if (kind === 'brush') polished ||= result > 0
+        else p.cleaned += result
+      }
+      return polished
     }
-    const normal = direction(uv)
     const isSweet = part === ['ear', 'body', 'head'][config.pet.kind]
     if (kind === 'hand') {
       if (isSweet && ++p.strokes[3] >= 4 && !p.secret) {
@@ -220,36 +231,39 @@ export function scene(canvas, callbacks) {
       }
     } else if (!p.washed && (kind === 'sponge' || kind === 'foam')) {
       p.strokes[kind === 'foam' ? 1 : 0]++
-      p.cleaned += mask.wipe(normal, kind === 'foam')
-      if (p.cleaned >= p.total * 0.7 && p.strokes[0] + p.strokes[1] >= 8) {
-        for (const m of animals[0].parts) m.userData.mask.reset(false)
+      stroke()
+      if (p.cleaned >= p.total * 0.79 && p.strokes[0] + p.strokes[1] >= 8) {
+        for (const m of animals[0].parts) m.userData.mask.rinse()
+        debris.show(false)
         p.washed = true
         hint = false
         callbacks.tool('brush')
         callbacks.tip('Осталось расчесать шерстку')
-        target = Math.round(angle / (Math.PI * 2)) * Math.PI * 2 - 0.115
       } else if (!hint && p.cleaned / p.total > 0.39) {
         hint = true
         callbacks.tip('Проведи по коврику, чтобы повернуть')
       }
     } else if (kind === 'brush') {
-      if (p.washed) {
-        p.strokes[2]++
-        p.brushed = Math.min(1, p.strokes[2] / 70)
-        if (p.brushed === 1) {
-          p.finished = true
-          celebrate()
-          target = Math.round(angle / (Math.PI * 2)) * Math.PI * 2 - 0.115
-          callbacks.done(p.strokes)
+      if (!stroke()) {
+        if (!p.washed && !hint) {
+          callbacks.tip('Сначала смой грязь на этом месте')
+          hint = true
         }
-      } else if (!hint) {
-        hint = true
-        callbacks.tip('Сначала смой грязь')
+        return
+      }
+      p.strokes[2]++
+      p.brushed = Math.min(p.washed ? 56 : 42, p.brushed + 1)
+      if (p.washed && p.brushed === 56) {
+        p.finished = true
+        tools.hide()
+        celebrate()
+        target = Math.round(angle / (Math.PI * 2)) * Math.PI * 2 - 0.115
+        callbacks.done(p.strokes)
       }
     }
     callbacks.change({
       washed: p.washed,
-      percent: Math.min(100, Math.floor(100 * (p.washed ? p.brushed : p.cleaned / (0.7 * p.total)))),
+      percent: Math.min(100, Math.floor(100 * (p.washed ? p.brushed / 56 : p.cleaned / (0.79 * p.total)))),
       secret: p.secret,
     })
     effect(kind, point, t)
@@ -265,6 +279,13 @@ export function scene(canvas, callbacks) {
     if (kind === 'hand' || kind === 'brush') love = t + 0.6
     if (config.sound) music.play(kind)
     if (t - lastSpark > 0.077) {
+      if (kind === 'brush')
+        for (let i = 0; i < 2; i++) {
+          callbacks.spark(kind, {
+            x: point.x + Math.random() * 79 - 39,
+            y: point.y + Math.random() * 54 - 25,
+          })
+        }
       callbacks.spark(kind, point)
       lastSpark = t
     }
@@ -280,7 +301,10 @@ export function scene(canvas, callbacks) {
     if (!first && Math.hypot(point.x - last.x, point.y - last.y) < 5) return
     const h = hit(x, y)
     if (first) config.rotating = !h && config.mode !== 'yard'
-    if (config.mode === 'care' && !config.rotating) callbacks.cursor(point)
+    if (tools && !config.rotating && !progress.finished) {
+      tools.place(h, config.tool, first ? 0 : point.x - last.x, first ? 0 : point.y - last.y)
+      callbacks.cursor(config.tool === 'hand' ? point : null)
+    }
     if (config.mode === 'yard') {
       if (first) {
         if (h) {
@@ -312,6 +336,7 @@ export function scene(canvas, callbacks) {
   function up(e) {
     if (pointer === e.pointerId) {
       pointer = null
+      tools?.hide()
       callbacks.cursor(null)
     }
   }
@@ -321,6 +346,7 @@ export function scene(canvas, callbacks) {
 
   // Composite WebGL over the exact same crop used for the room.
   async function photo(pair = false) {
+    tools?.hide()
     const original = group
     const img = images[config.room]
     await img.decode()
@@ -339,6 +365,7 @@ export function scene(canvas, callbacks) {
       ctx.rect(0, 0, w, h)
       ctx.clip()
       ctx.drawImage(img, (w - img.width * scale) * 0.5, 0, img.width * scale, img.height * scale)
+      if (pair) debris?.show(!i)
       if (pair) for (const m of animals[0].parts) m.userData.mask.reset(!i)
       draw(now())
       ctx.drawImage(canvas, 0, 0, w, h)

@@ -69,9 +69,9 @@ export default function Art({ name, size = 42 }) {
     ),
     sponge: (
       <g transform="rotate(-25 24 24)">
-        <rect x="4" y="15" width="39" height="23" rx="7" fill="#f3a342" />
-        <rect x="4" y="10" width="39" height="22" rx="7" fill={yellow} />
-        <path stroke="#e59936" strokeWidth="4" d="M12 18h1m8 7h1m8-10h1m5 9h1" />
+        <rect x="4" y="15" width="39" height="23" rx="7" fill="#71bc99" />
+        <rect x="4" y="10" width="39" height="22" rx="7" fill="#afe2bb" />
+        <path stroke="#71bc99" strokeWidth="4" d="M12 18h1m8 7h1m8-10h1m5 9h1" />
       </g>
     ),
     foam: (

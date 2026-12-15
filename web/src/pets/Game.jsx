@@ -306,7 +306,6 @@ export default function Game({ read, write, exit, telegram, invite }) {
       setMode('care')
       setTool('sponge')
       setProgress(empty)
-      showTip('Проведи по коврику, чтобы повернуть')
     })
   }
   async function snap(pair = false, link = null) {
@@ -430,7 +429,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
       <main>
         <canvas ref={canvas} aria-label="Питомцы в 3D" />
         <div className="paw-sparks" ref={sparks} />
-        {care && (
+        {care && tool === 'hand' && (
           <div className="paw-cursor" ref={cursorRef} hidden>
             <Art name={tool} size={49} />
           </div>

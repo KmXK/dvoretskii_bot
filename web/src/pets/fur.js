@@ -22,70 +22,127 @@ export const coats = [
   ['Мята', '#bcdfd7', '#67aca4', 1],
 ]
 
-const W = 128,
-  H = 64
-const normals = Array.from({ length: W * H }, (_, i) => {
-  const phi = (((i % W) + 0.5) * 2 * Math.PI) / W,
-    theta = Math.PI * (1 - (Math.floor(i / W) + 0.5) / H)
-  return new T.Vector3(-Math.cos(phi) * Math.sin(theta), Math.cos(theta), Math.sin(phi) * Math.sin(theta))
-})
-
-// A texel represents a direction on a unit sphere. Painting by dot product
-// keeps a stroke continuous over both the UV seam and poles.
-export function dirt(part, dirty) {
-  const data = new Uint8Array(W * H * 4)
-  const texture = new T.DataTexture(data, W, H)
+// A small volume per mesh follows the local surface, including folded
+// paws and the two sides of an ear. Only exposed surface cells score.
+export function dirt(part, dirty, skin) {
+  const size = dirty ? 40 : 1
+  const data = new Uint8Array(size ** 3 * 4)
+  const texture = new T.Data3DTexture(data, size, size, size)
   texture.magFilter = texture.minFilter = T.LinearFilter
-  const cells = []
-  if (dirty)
-    normals.forEach(({ x, y, z }, i) => {
-      const wave =
-        0.07 * (Math.cos(15 * x + 5 * y) + Math.sin(13 * y + 7 * z) + Math.sin(21 * z - 15 * x)) +
-        Math.random() * 0.1
-      const stain =
-        part === 'head'
-          ? Math.max(y + 0.2 * x - 0.24, Math.abs(x) - 0.68, -z - 0.35)
-          : part === 'body'
-            ? Math.max(-z - 0.24, Math.abs(x) - 0.58, z - 0.53, -y - 0.65)
-            : part === 'ear'
-              ? -y + 0.24
-              : -1
-      if (stain + wave > 0) {
-        data[4 * i] = 220 + Math.random() * 35
-        cells.push(i)
-      }
-    })
+  const origin = new T.Vector3(),
+    extent = new T.Vector3(1, 1, 1)
+  const cells = new Set()
+  const at = (x, y, z) => 4 * (x + size * (y + size * z))
+  const grid = (v) => T.MathUtils.clamp(Math.floor(v * size), 0, size - 1)
+  if (dirty) {
+    skin.computeBoundingBox()
+    const box = skin.boundingBox.clone().expandByScalar(0.04)
+    origin.copy(box.min)
+    box.getSize(extent)
+    const p = new T.Vector3()
+    for (let i = 0; i < skin.attributes.position.count; i++) {
+      p.fromBufferAttribute(skin.attributes.position, i)
+      if (skin.attributes.normal.getY(i) < -0.62 || (part === 'body' && p.y < 0.06)) continue
+      p.sub(origin).divide(extent)
+      cells.add(at(grid(p.x), grid(p.y), grid(p.z)))
+    }
+    for (let z = 0; z < size; z++)
+      for (let y = 0; y < size; y++)
+        for (let x = 0; x < size; x++) {
+          const i = at(x, y, z)
+          const wave =
+            0.048 * Math.sin(0.63 * x + 0.52 * y) +
+            0.027 * Math.cos(y * 1.53 - z * 0.75) +
+            0.023 * Math.sin(z * 0.77 - x * 0.85)
+          const face = part === 'head' && z / size > 0.69 + wave && y / size < 0.66 + wave
+          if (face || part === 'tail') {
+            cells.delete(i)
+            continue
+          }
+          data[i] = 226 + Math.random() * 29
+        }
+  }
   const initial = data.slice()
   texture.needsUpdate = true
+  let bubbles = false,
+    rinsing = false
   return {
     texture,
-    cells,
-    initial,
+    origin,
+    extent,
+    total: cells.size,
     reset(full) {
+      rinsing = bubbles = false
       if (full) data.set(initial)
       else data.fill(0)
       texture.needsUpdate = true
     },
-    wipe(direction, foam) {
-      let removed = 0
-      for (const i of cells) {
-        const d = normals[i].dot(direction),
-          k = i * 4
-        if (d < (foam ? 0.66 : 0.8)) continue
-        if (data[k]) removed++
-        data[k] = 0
-        data[k + 1] = foam ? 240 : 0
+    rinse() {
+      rinsing = true
+    },
+    fade(dt) {
+      if (!dt) return
+      if (rinsing) {
+        rinsing = false
+        const delta = Math.ceil(dt * 430)
+        for (let i = 0; i < data.length; i += 4)
+          if (data[i]) {
+            data[i] = Math.max(0, data[i] - delta)
+            rinsing ||= data[i] > 0
+          }
+        texture.needsUpdate = true
       }
+      if (!bubbles) return
+      bubbles = false
+      const amount = Math.max(1, Math.round(dt * 195))
+      for (let i = 1; i < data.length; i += 4)
+        if (data[i]) {
+          data[i] = Math.max(0, data[i] - amount)
+          bubbles ||= data[i] > 0
+        }
       texture.needsUpdate = true
-      return removed
+    },
+    stroke(point, radius, tool) {
+      const center = point.clone().sub(origin).divide(extent)
+      const reach = new T.Vector3(radius, radius, radius).divide(extent)
+      const lo = center.clone().sub(reach),
+        hi = center.clone().add(reach)
+      if (lo.x > 1 || lo.y > 1 || lo.z > 1 || hi.x < 0 || hi.y < 0 || hi.z < 0) return 0
+      const brush = tool === 'brush',
+        foam = tool === 'foam'
+      let count = 0,
+        touched = false
+      for (let z = grid(lo.z); z <= grid(hi.z); z++) {
+        const dz = ((z + 0.5) / size - center.z) / reach.z
+        for (let y = grid(lo.y); y <= grid(hi.y); y++) {
+          const dy = ((y + 0.5) / size - center.y) / reach.y
+          for (let x = grid(lo.x); x <= grid(hi.x); x++) {
+            const dx = ((x + 0.5) / size - center.x) / reach.x
+            const d = dx * dx + dy * dy + dz * dz
+            if (d >= 1) continue
+            const i = at(x, y, z)
+            const strength = Math.min(1, (1 - d) * 2.65)
+            if (brush) {
+              if (data[i] > 72) continue
+              count++
+              data[i + 1] = 0
+              data[i + 3] = 0
+              data[i + 2] = Math.max(data[i + 2], 255 * strength)
+            } else {
+              if (data[i] > 72 && 255 * (1 - strength) < 73 && cells.has(i)) count++
+              data[i + 3] = Math.max(data[i + 3], strength * 255)
+              data[i] = Math.min(data[i], 255 * (1 - strength))
+              data[i + 1] = foam ? Math.max(data[i + 1], 255 * strength) : 0
+              bubbles ||= foam
+            }
+            touched = true
+          }
+        }
+      }
+      if (touched) texture.needsUpdate = true
+      return count
     },
   }
-}
-
-export function direction(uv) {
-  const phi = 2 * Math.PI * uv.x,
-    theta = Math.PI * (1 - uv.y)
-  return new T.Vector3(-Math.cos(phi) * Math.sin(theta), Math.cos(theta), Math.sin(phi) * Math.sin(theta))
 }
 
 const vertexShader = `
@@ -132,7 +189,8 @@ const fragmentShader = `
   uniform int part,pattern,kind;
   uniform float warm,fluff;
   uniform bool pointed;
-  uniform sampler2D dirt;
+  uniform highp sampler3D dirt;
+  uniform vec3 origin,extent;
   float hash(vec2 p){
     vec3 p3=fract(p.xyx*.1031);
     p3+=dot(p3,p3.yzx+33.33);
@@ -183,7 +241,7 @@ const fragmentShader = `
       if(kind==0){
         occlusion-=.09*spot(vec2((x-.517)*9.,(z-.105)*4.));
         occlusion-=.092*spot(vec2((x-.408)*8.,(y-.099)*14.))*smoothstep(.2,.3,z);
-        float face=smoothstep(.57,.694,z);
+        float face=smoothstep(.495,.63,z);
         float philtrum=spot(vec2(x*68.,(y+.365)*15.));
         float wing=(y+.302-x*.475);
         float nostril=spot(vec2((x-.057)*12.,wing*77.));
@@ -207,6 +265,11 @@ const fragmentShader = `
       occlusion-=.104*spot(vec2((z-.53)*3.3,(y-.843)*2.65));
       c=mix(c,cream,(pattern==1||pattern==4?.91:.39)*(1.-smoothstep(.09,.26,y)));
       occlusion-=.15*(1.-smoothstep(.015,.083,y));
+      if(kind==0){
+        float flank=spot(vec2((z+.55)*2.12,(y-.57)*2.62))*smoothstep(.48,.79,x);
+        occlusion+=.096*flank-.115*spot(vec2((z+.085)*7.,(y-.429)*3.94))*smoothstep(.46,.69,x);
+        c=mix(c,cream,.21*spot(vec2((z+.39)*2.33,(y-.116)*6.))*smoothstep(.39,.57,x));
+      }
       float toe=abs(x-(kind==0?.306:kind==1?.36:.277));
       float cleft=spot(vec2((toe-(kind==2?.048:.071))*65.,(y-.087)*13.));
       occlusion-=.13*cleft*smoothstep(kind==0?.98:.52,kind==0?1.13:.64,z);
@@ -216,11 +279,15 @@ const fragmentShader = `
       if(pointed)c=mix(c,vec3(.93,.622,.527),.81*smoothstep(.851,.958,sin(a)+wave)*smoothstep(-.105,.18,y));
       occlusion-=.13*smoothstep(.38,1.23,-y);
     }
-    // Reproject from rest position so a brush crosses folded legs and the UV seam.
-    vec2 sampleUv=part==2?vec2(fract(atan(p.z,-p.x)/6.283185),clamp(y/1.8,0.,1.)):coord;
-    vec2 mask=texture2D(dirt,sampleUv).rg;
-    c=mix(c,vec3(.365,.254,.178)+noise(strand*19.)*.052,mask.r);
-    c=mix(c,vec3(.98,.995,1.),mask.g);
+    vec4 mask=texture(dirt,(p-origin)/extent);
+    float soil=smoothstep(.18,.79,mask.r+.48*(noise(strand*32.)-.5)+.2*(noise(strand*73.)-.5));
+    float clods=noise(strand*26.)*.094+noise(strand*64.)*.038;
+    c=mix(c,vec3(.29,.194,.134)+clods,soil);
+    c=mix(c,vec3(.953,.99,1.),mask.g*(.68+.32*noise(strand*29.)));
+    float wet=mask.a*(1.-soil)*(1.-mask.g);
+    c*=1.-wet*(.116+.09*noise(strand*vec2(57.,9.)));
+    float silk=mask.b*(1.-soil)*(1.-wet);
+    c+=silk*(vec3(.055,.041,.021)+.056*noise(strand*vec2(119.,11.)));
     vec3 lit=c*(.858+.197*L)+vec3(.068,.056,.037)*smoothstep(.33,1.,L);
     lit+=vec3(.107,.067,.039)*max(0.,-N.y)+vec3(.068,.051,.035)*rim;
     lit*=occlusion;
@@ -245,6 +312,8 @@ export function furMaterial(pet, part, mask, fluff = 0) {
     kind: pet.kind,
     pointed: pet.kind === 2 ? !pet.ears : !!pet.ears,
     dirt: mask.texture,
+    origin: mask.origin,
+    extent: mask.extent,
     fluff,
     time: 0,
     stepSize: 0,
