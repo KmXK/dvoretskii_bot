@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { ballMotion } from './ball.js'
 
 // Work in projected ground coordinates so two animals never aim for the
 // same patch of screen, including on wide displays.
@@ -22,9 +23,9 @@ export function garden(animals, ball) {
     pace: 1 + 0.16 * Math.cos(i * 17),
     rank: -1,
   }))
+  const motion = ballMotion(ball)
   const destination = vec(),
-    origin = vec(),
-    here = vec(),
+    aim = vec(),
     force = vec(),
     delta = vec(),
     wander = vec()
@@ -33,9 +34,7 @@ export function garden(animals, ball) {
     scale,
     age = 10,
     elapsed = 0,
-    flight = 1,
-    startHeight = 0,
-    rolling = 0
+    flight = 1
   function resize(w, h) {
     if (W === w && H === h) return
     W = w
@@ -60,16 +59,14 @@ export function garden(animals, ball) {
       a.pet.root.rotation.y = -a.at.x * 0.28
       a.rank = -1
     }
-    destination.set(W * 0.235, H * 0.137)
-    origin.copy(destination)
-    ball.scale.setScalar(Math.min(0.96, scale * 1.35))
+    motion.resize(scale, W, H / tilt)
     age = 10
   }
   function toss(x, y) {
-    origin.set(ball.position.x, ball.position.z * tilt)
+    aim.set(ball.position.x, ball.position.z * tilt)
     destination.set(W * (clamp(x, 0.092, 0.908) - 0.5), H * (clamp(y, 0.464, 0.832) - 0.634))
-    flight = 0.48 + Math.min(0.38, origin.distanceTo(destination) * 0.089)
-    startHeight = ball.position.y
+    flight = 0.48 + Math.min(0.38, aim.distanceTo(destination) * 0.089)
+    motion.toss(destination.x, destination.y / tilt, flight)
     age = 0
     const order = [...runners].sort(
       (a, b) => a.at.distanceToSquared(destination) - b.at.distanceToSquared(destination),
@@ -102,7 +99,7 @@ export function garden(animals, ball) {
       available.sort((a, b) => a.at.distanceToSquared(spot) - b.at.distanceToSquared(spot))
       const runner = available.shift()
       runner.rank = rank
-      runner.approach = spot
+      runner.offset = spot.sub(destination)
     }
   }
   function update(dt) {
@@ -113,21 +110,9 @@ export function garden(animals, ball) {
   function advance(dt) {
     elapsed += dt
     age += dt
-    const k = Math.min(1, age / flight),
-      bounce = Math.max(0, age - flight)
-    const blend = 1 - (1 - k) ** 1.43
-    here.copy(origin).lerp(destination, blend)
-    const height = ball.scale.y * 0.268
-    ball.position.set(
-      here.x,
-      T.MathUtils.lerp(startHeight, height, k) +
-        4 * k * (1 - k) * Math.max(0, H * 0.083 - (startHeight - height) * 0.5) +
-        Math.abs(Math.sin(bounce * 10)) * Math.exp(-bounce * 6) * 0.52,
-      here.y / tilt,
-    )
-    rolling += dt * 8 * Math.exp(-age * 2.6)
-    ball.children[2].rotation.z = rolling
-    ball.children[0].position.y = (0.04 - ball.position.y) / ball.scale.y
+    motion.step(dt)
+    aim.set(ball.position.x, ball.position.z * tilt)
+    if (age < flight) aim.lerp(destination, 1 - T.MathUtils.smoothstep(age / flight, 0.48, 1))
     for (const a of runners) {
       const t = elapsed * a.pace,
         phase = a.i * 2.39
@@ -141,7 +126,10 @@ export function garden(animals, ball) {
       wander.set(Math.sin(direction) * range, Math.cos(direction) * range * tilt)
       a.goal.copy(a.home).add(wander)
       if (chasing) {
-        a.goal.lerp(a.approach, clamp((5.4 - age) * 1.13, 0, 1))
+        // One pet can reach and nudge the ball. The others flank it.
+        delta.copy(aim)
+        if (a.rank > 0) delta.add(a.offset)
+        a.goal.lerp(delta, clamp((5.4 - age) * 1.13, 0, 1))
       }
       a.goal.x = clamp(a.goal.x, -W * 0.49 + 1.68 * scale, W * 0.49 - 1.68 * scale)
       a.goal.y = clamp(a.goal.y, -H * 0.218 + scale * 1.6, H * 0.232 - scale * 0.89)
@@ -160,9 +148,10 @@ export function garden(animals, ball) {
       // Steering is calculated on the ground, not the foreshortened
       // screen. A pet can brake and pivot, but never translate sideways.
       const root = a.pet.root
-      const limit = W * 0.49 - 1.48 * scale
+      // Leave a ball diameter between the longest pet and the fence.
+      const limit = W * 0.49 - 2.2 * scale
       const low = H * -0.218 + scale * 1.45,
-        high = H * 0.232 - scale * 0.74
+        high = H * 0.232 - scale * 2.2 * tilt
       // Project avoidance along fences instead of aiming through them.
       force.x = clamp(force.x, (-limit - a.at.x) * 3, (limit - a.at.x) * 3)
       force.y = clamp(force.y, (low - a.at.y) * 3, (high - a.at.y) * 3)
@@ -174,9 +163,7 @@ export function garden(animals, ball) {
       const arrived = distance < (a.walking ? (chasing ? 0.59 : 0.33) : 0.8) && demand < 2.6
       a.walking = !arrived && demand > (a.walking ? 0.33 : 0.94)
       const bearing = Math.atan2(force.x, force.y)
-      const look = chasing
-        ? Math.atan2(destination.x - a.at.x, (destination.y - a.at.y) / tilt)
-        : -a.at.x * 0.18
+      const look = chasing ? Math.atan2(aim.x - a.at.x, (aim.y - a.at.y) / tilt) : -a.at.x * 0.18
       const heading = a.walking ? bearing : look
       let error = yaw(root.rotation.y, heading)
       if (Math.abs(error) > 2.94 && a.turn * error < 0) error -= Math.sign(error) * 2 * Math.PI
@@ -203,6 +190,7 @@ export function garden(animals, ball) {
       a.phase += dt * cadence
       a.pet.animate(t + phase, 0, 0, Math.sin(a.phase) * stride, 0, dt, Math.cos(a.phase) * stride, a.turn)
     }
+    motion.contacts(runners, scale)
   }
   return { resize, toss, update }
 }

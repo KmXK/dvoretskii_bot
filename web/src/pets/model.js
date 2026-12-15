@@ -101,34 +101,34 @@ function shadow(parent, x = 0, z = 0, w = 3.1, d = 3.8) {
 function eye(head, face, s, kind, small) {
   const rabbit = kind === 0,
     dog = kind === 1
-  const x = s * [0.39, 0.323, 0.307][kind],
-    y = rabbit ? 0.079 : 0.008
+  const x = s * [0.39, 0.323, 0.318][kind],
+    y = rabbit ? 0.079 : dog ? 0.008 : -0.04
   const cast = new T.Raycaster(new T.Vector3(x, y, 2), new T.Vector3(0, 0, -1))
   const contact = cast.intersectObject(face, false)[0]
   const socket = group(head, x, y, contact.point.z)
   socket.rotation.order = 'YXZ'
-  socket.rotation.y = s * (rabbit ? 1.555 : 0.493)
+  socket.rotation.y = s * (rabbit ? 1.555 : dog ? 0.493 : 0.344)
   socket.rotation.z = s * (rabbit ? 0.175 : 0.12)
-  const open = group(socket, 0, 0, rabbit ? -0.036 : 0)
-  const w = rabbit ? 0.073 : dog ? 0.124 : 0.14,
-    h = rabbit ? 0.094 : dog ? 0.125 : 0.133
+  const open = group(socket, 0, 0, rabbit ? -0.036 : dog ? 0 : 0.014)
+  const w = rabbit ? 0.073 : dog ? 0.124 : 0.153,
+    h = rabbit ? 0.094 : dog ? 0.125 : 0.151
   oval(open, '#321f1b', 0, 0, -0.013, w * 1.1, h * 1.08, 0.048)
-  oval(open, rabbit ? '#1c1010' : dog ? '#774328' : '#9a934c', 0, 0, 0.001, w, h, 0.051, 0.035)
+  oval(open, rabbit ? '#1c1010' : dog ? '#774328' : '#84603e', 0, 0, 0.001, w, h, 0.051, 0.035)
   const gaze = rabbit ? open : group(open)
-  if (!rabbit) oval(gaze, '#170f11', 0, 0.009, 0.018, dog ? 0.097 : 0.086, 0.104, 0.046, 0.048)
-  if (!small) {
+  if (!rabbit) oval(gaze, '#170f11', 0, 0.009, 0.018, dog ? 0.097 : 0.114, dog ? 0.104 : 0.125, 0.046, 0.048)
+  if (!small || kind === 2) {
     oval(
       gaze,
       rabbit ? '#fff2db' : '#fff4de',
       -0.032,
       0.033,
       rabbit ? 0.05 : 0.062,
-      rabbit ? 0.008 : 0.026,
-      rabbit ? 0.007 : 0.024,
+      rabbit ? 0.008 : small ? 0.032 : 0.026,
+      rabbit ? 0.007 : small ? 0.031 : 0.024,
       0.004,
       -1,
     )
-    if (!rabbit) oval(gaze, '#e5bf96', 0.038, -0.05, 0.053, 0.009, 0.009, 0.005, -1)
+    if (!rabbit && !small) oval(gaze, '#e5bf96', 0.038, -0.05, 0.053, 0.009, 0.009, 0.005, -1)
   }
   const closed = line(
     socket,
@@ -138,11 +138,11 @@ function eye(head, face, s, kind, small) {
       [0, rabbit ? -0.021 : 0.038, 0.031],
       [w, 0.005, rabbit ? 0 : 0.026],
     ],
-    rabbit ? 0.005 : 0.012,
+    rabbit ? 0.005 : dog ? 0.012 : 0.009,
   )
   return (blink, look) => {
     if (!rabbit) {
-      gaze.position.x = 0.013 * look - s * 0.014
+      gaze.position.x = (dog ? 0.013 : 0.009) * look - s * (dog ? 0.014 : 0.008)
       open.position.y = 0.019 * blink
     }
     open.scale.y = Math.max(0.015, 1 - blink)
@@ -154,14 +154,14 @@ function eye(head, face, s, kind, small) {
 function muzzle(head, face, kind, small) {
   const rabbit = kind === 0,
     dog = kind === 1
-  const y = [-0.274, -0.247, -0.22][kind]
+  const y = [-0.274, -0.247, -0.201][kind]
   const ray = new T.Raycaster(new T.Vector3(0, y, 2), new T.Vector3(0, 0, -1))
   const z = ray.intersectObject(face, false)[0].point.z
   const nose = group(head, 0, y, z)
   if (!rabbit) {
     const snout = oval(
       nose,
-      dog ? '#302221' : '#ae6460',
+      dog ? '#302221' : '#bf706d',
       0,
       0,
       0.02,
@@ -180,22 +180,22 @@ function muzzle(head, face, kind, small) {
   // Drape the lip along the muzzle, including the raised cheek pads.
   const lip = (x, dy) => {
     ray.ray.origin.set(x, y + dy, 2)
-    return [x, dy, ray.intersectObject(face, false)[0].point.z - z + 0.018]
+    return [x, dy, ray.intersectObject(face, false)[0].point.z - z + (dog ? 0.018 : 0.011)]
   }
-  const corner = dog ? -0.145 : -0.1
+  const corner = dog ? -0.145 : -0.077
   if (!rabbit) line(nose, '#583333', [lip(0, -0.02), lip(0, corner * 0.6), lip(0, corner)], 0.008)
   for (const s of [-1, 1]) {
     if (!rabbit)
       line(
         nose,
-        '#63332a',
+        dog ? '#63332a' : '#884d3d',
         [
           lip(0, corner),
-          lip(s * 0.049, corner - 0.026),
-          lip(s * 0.098, corner - 0.031),
-          lip(s * 0.163, corner + 0.009),
+          lip(s * 0.049, corner - (dog ? 0.026 : 0.014)),
+          lip(s * (dog ? 0.098 : 0.081), corner - (dog ? 0.031 : 0.015)),
+          lip(s * (dog ? 0.163 : 0.12), corner + 0.004),
         ],
-        0.011,
+        dog ? 0.011 : 0.006,
       )
     if (kind === 2 && !small)
       for (let j = 0; j < 3; j++)
@@ -203,11 +203,11 @@ function muzzle(head, face, kind, small) {
           head,
           '#e7d5be',
           [
-            [s * 0.21, -0.265 - j * 0.043, 0.716],
-            [s * 0.51, -0.246 - j * 0.063, 0.69],
-            [s * 0.863, -0.235 - j * 0.104, 0.561],
+            [s * 0.175, -0.219 - j * 0.04, 0.74],
+            [s * 0.43, -0.18 - j * 0.063, 0.71],
+            [s * (0.79 - 0.056 * j), -0.18 - j * 0.111, 0.608],
           ],
-          0.0033,
+          0.0026,
         )
   }
   const tongue = dog ? oval(nose, '#ed8988', ...lip(0, corner), 0.076, 0.096, 0.034) : null
@@ -279,7 +279,7 @@ export function createPet(parent, pet, dirty = false, small = false) {
   const head = group(pose, 0, baseHeight, [0.865, 0.511, 0.729][kind])
   if (rabbit) head.scale.set(0.966, 1.014, 0.918)
   if (dog) head.scale.set(0.938, 0.973, 0.892)
-  if (cat) head.scale.set(0.792, 0.863, 0.771)
+  if (cat) head.scale.set(0.884, 0.938, 0.829)
   const face = fur(head, 'head', heads[kind])
   const sniff = muzzle(head, face, kind, small)
   for (const s of [-1, 1]) {
@@ -445,7 +445,7 @@ export function createPet(parent, pet, dirty = false, small = false) {
     for (const layer of [...parts, ...hairs])
       layer.material.uniforms.finish.value = T.MathUtils.smoothstep(ratio, 0, 1)
   }
-  return { root, parts, animate, head, furDetail, stroke, finishCoat, celebrate }
+  return { kind, root, parts, animate, head, furDetail, stroke, finishCoat, celebrate }
 }
 
 export function dispose(root) {

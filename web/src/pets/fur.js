@@ -291,8 +291,13 @@ const fragmentShader = `
       }
       if(pattern==5)c=mix(c,accent,smoothstep(.18,.31,y+wave-.19*z));
       c=mix(c,cream,(kind==0?.58:1.)*clamp(.27*cheek+.31*muzzle+.1*bridge,0.,.86));
-      float eyeX=kind==0?.399:kind==1?.322:.303;
-      float eyeY=y-(kind==0?.077:.008)-(x-eyeX)*(kind==0?.55:.18);
+      if(kind==2){
+        float pads=spot(vec2((x-.149)*4.3,(y+.282)*6.7))*smoothstep(.431,.63,z);
+        c=mix(c,cream,.52*pads);
+        occlusion-=.135*spot(vec2(x*8.,(y+.207)*18.))*smoothstep(.42,.64,z);
+      }
+      float eyeX=kind==0?.399:kind==1?.322:.318;
+      float eyeY=y-(kind==0?.077:kind==1?.008:-.04)-(x-eyeX)*(kind==0?.55:.18);
       float socket=spot(vec2((x-eyeX)*7.,eyeY*8.))*smoothstep(.15,.295,z);
       occlusion-=.205*socket+.12*smoothstep(.437,.62,x);
       occlusion-=.17*spot(vec2(p.x*19.,(y+(kind==0?.365:.406))*11.))*smoothstep(.46,.79,z);
