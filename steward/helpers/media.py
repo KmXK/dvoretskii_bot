@@ -47,6 +47,23 @@ def is_video_file(path: str | Path) -> bool:
     return Path(path).suffix.lower() in _VIDEO_SUFFIXES
 
 
+def video_attachment(message):
+    """Ordinary Telegram video or a video sent as a file, excluding GIF animations."""
+    video = getattr(message, "video", None)
+    if isinstance(getattr(video, "file_id", None), str):
+        return video
+    document = getattr(message, "document", None)
+    animation = getattr(message, "animation", None)
+    if not isinstance(getattr(document, "file_id", None), str) or isinstance(getattr(animation, "file_id", None), str):
+        return None
+    mime = (document.mime_type or "").lower()
+    if mime.startswith("video/") or (
+        mime in ("", "application/octet-stream") and is_video_file(document.file_name or "")
+    ):
+        return document
+    return None
+
+
 def _strip_file_url(file_path: str) -> str:
     if not (file_path.startswith("http://") or file_path.startswith("https://")):
         return file_path
@@ -197,6 +214,7 @@ async def ffprobe_duration(path: Path) -> float:
     proc = await asyncio.create_subprocess_exec(
         "ffprobe",
         "-v", "error",
+        "-protocol_whitelist", "file",
         "-show_entries", "format=duration",
         "-of", "csv=p=0",
         str(path),

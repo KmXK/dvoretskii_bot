@@ -12,7 +12,7 @@ from steward.helpers.ai_context import (
     execute_ai_request_streaming,
     register_ai_handler,
 )
-from steward.helpers.ai_images import ImageAction, ImageRequest, direct_photo
+from steward.helpers.ai_images import ImageAction, ImageRequest, direct_photo, direct_video
 from steward.helpers.chat_history import read_history
 from steward.helpers.tg_streaming import stream_reply
 from steward.helpers.tg_update_helpers import local_reply
@@ -96,6 +96,6 @@ class AIFeature(Feature):
 
     @subcommand("", description="Без аргументов")
     async def empty(self, ctx: FeatureContext):
-        if self.agent and direct_photo(ctx.message) and await self.agent.respond(ctx, ""):
+        if self.agent and (direct_photo(ctx.message) or direct_video(ctx.message)) and await self.agent.respond(ctx, ""):
             return
         await ask_streaming(ctx, ctx.message.text or "")

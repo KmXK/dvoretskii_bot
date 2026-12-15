@@ -11,13 +11,16 @@ from typing import Literal
 from PIL import Image, ImageOps
 from telethon.tl.types import MessageMediaDocument, MessageMediaPhoto
 
-from steward.helpers.media import PICTURE_TYPES, fetch_tg_file_to, picture
+from steward.helpers.media import PICTURE_TYPES, fetch_tg_file_to, picture, video_attachment
 from steward.helpers.openai_provider import configured_keys, generate_image
 from steward.helpers.tg_update_helpers import local_reply
+from steward.helpers.video_frames import video_collage
+from steward.helpers.video_trim import fetch_video_to
 
 logger = logging.getLogger(__name__)
 MAX_IMAGES = 3
 MAX_BYTES = 8 * 1024 * 1024
+_VIDEO_SLOTS = asyncio.Semaphore(2)
 
 
 def history_picture(message) -> bool:
@@ -122,13 +125,33 @@ def same_topic(current, other):
     return topic == other_topic or other.id == topic
 
 
-def direct_photo(message):
-    if picture(message):
+def _direct_media(message, attachment):
+    if attachment(message):
         return message
     reply = local_reply(message)
-    if picture(reply) and same_topic(message, reply):
+    if reply and same_topic(message, reply) and attachment(reply):
         return reply
     return None
+
+
+def direct_photo(message):
+    return _direct_media(message, picture)
+
+
+def direct_video(message):
+    return _direct_media(message, video_attachment)
+
+
+async def load_video_frames(ctx, message) -> tuple[bytes, int] | None:
+    try:
+        async with asyncio.timeout(22), _VIDEO_SLOTS:
+            with TemporaryDirectory(prefix="dialogue_video_") as directory:
+                path = Path(directory) / "clip"
+                await fetch_video_to(ctx.bot, ctx.client, message, path)
+                return await video_collage(path, timestamps=True)
+    except Exception as exc:
+        logger.warning("Cannot read dialogue video (%s)", type(exc).__name__)
+        return None
 
 
 async def draw(progress, request: ImageRequest, sources: EditSources):

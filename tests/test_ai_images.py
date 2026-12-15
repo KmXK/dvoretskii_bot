@@ -556,3 +556,113 @@ async def test_json_planner_gets_text_proposal_for_creation_on_yes(agent, monkey
     assert await agent.chat(ctx)
     assert "Нарисовать открытку с маяком?" in str(plan.await_args.args[2])
     generate.assert_awaited_once_with("Открытка с маяком", None)
+
+
+def _attach_video(msg, *, document=False, caption=None):
+    msg.text, msg.caption = None, caption
+    media = SimpleNamespace(file_id="clip-id", file_size=4096, mime_type="video/mp4")
+    msg.video = None if document else media
+    msg.document = media if document else None
+    msg.animation = None
+
+
+@pytest.mark.parametrize("caption, document, chat", [
+    ("Дворецкий, что здесь?", False, CHAT_ID),
+    ("/ai@testbot что здесь?", True, CHAT_ID),
+    ("что здесь?", False, DEFAULT_USER_ID),
+    (None, False, CHAT_ID),
+    (None, True, CHAT_ID),
+])
+async def test_video_reaches_agent_as_one_timestamped_sheet(agent, monkeypatch, tmp_path, caption, document, chat):
+    from steward.helpers import video_trim
+    from tests.test_voice_video_agent import _clip
+
+    path = tmp_path / "scenes.mp4"
+    await _clip(path)
+    destinations = []
+
+    async def download(bot, file_id, dest, *, max_bytes):
+        assert file_id == "clip-id"
+        assert max_bytes == 50 * 1024 * 1024
+        destinations.append(dest)
+        dest.write_bytes(path.read_bytes())
+
+    monkeypatch.setattr(video_trim, "fetch_tg_file_to", download)
+    ctx = context("Дворецкий, что здесь?", chat)
+    ctx.client = None
+    source = ctx.message
+    if not caption:
+        source = ctx.message.reply_to_message = context("").message
+        source.id = 40
+        source.forward_origin = SimpleNamespace(type="hidden_user", sender_user_name="Автор")
+    _attach_video(source, document=document, caption=caption)
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        return streamed(completion("Три сцены"))
+
+    mock_responses(monkeypatch, respond)
+    await Bot([agent], ctx.repository, MagicMock())._dispatch_action(ctx, "chat", None)
+    assert get_reply_text(ctx.message.reply_text) == "Три сцены"
+    (dest,) = destinations
+    assert not dest.parent.exists()
+    (payload,) = requests
+    label, image, question = payload["input"][-1]["content"]
+    assert f"Кадры видео из сообщения {source.id} " in label["text"]
+    assert question["text"].endswith("что здесь?")
+    assert "clip-id" not in str(payload)
+    assert image["type"] == "input_image"
+    data = base64.b64decode(image["image_url"].split(",")[1])
+    with Image.open(BytesIO(data)) as sheet:
+        assert sheet.format == "JPEG" and sheet.size == (3 * 512, 540)
+        for i, channel in enumerate([0, 2, 1]):
+            x = i * 512
+            pixel = sheet.getpixel((x + 80, 80))
+            assert pixel[channel] == max(pixel)
+            assert sheet.crop((x, 512, x + 120, 540)).convert("L").getextrema()[1] > 200
+
+
+@pytest.mark.parametrize("kind", ["unaddressed", "forwarded_caption", "animation", "disabled", "foreign", "topic"])
+async def test_video_not_loaded_outside_explicit_request(agent, monkeypatch, kind):
+    ctx = context("Дворецкий, что здесь?")
+    ctx.client = None
+    load = AsyncMock(return_value=None)
+    monkeypatch.setattr(ai_context, "load_video_frames", load)
+    if kind in {"foreign", "topic"}:
+        reply = ctx.message.reply_to_message = context("").message
+        reply.id = 40
+        _attach_video(reply)
+        if kind == "foreign":
+            reply.chat.id = CHAT_ID - 10
+        else:
+            reply.is_topic_message, reply.message_thread_id = True, 22
+        await ai_context.prepare_dialogue(ctx, "что здесь?")
+    else:
+        _attach_video(ctx.message, document=kind == "animation",
+                      caption="смотрите" if kind == "unaddressed" else "Дворецкий, что здесь?")
+        if kind == "forwarded_caption":
+            ctx.message.forward_origin = SimpleNamespace(type="hidden_user", sender_user_name="Автор")
+        if kind == "animation":
+            ctx.message.animation = ctx.message.document
+        if kind == "disabled":
+            ctx.repository.chat_settings_for(CHAT_ID).enabled_capabilities.discard("ai")
+        await Bot([agent], ctx.repository, MagicMock())._dispatch_action(ctx, "chat", None)
+    load.assert_not_awaited()
+
+
+async def test_oversized_video_is_marked_unavailable_before_download(monkeypatch):
+    from steward.helpers import video_trim
+
+    ctx = context("Дворецкий, что в конце?")
+    ctx.client = None
+    source = ctx.message.reply_to_message = context("").message
+    source.id = 40
+    _attach_video(source)
+    source.video.file_size = 51 * 1024 * 1024
+    fetch = AsyncMock()
+    monkeypatch.setattr(video_trim, "fetch_tg_file_to", fetch)
+    messages, _ = await ai_context.prepare_dialogue(ctx, "что в конце?")
+    assert "Кадры видео из сообщения 40 недоступны" in messages[-2][1]
+    assert messages[-1][1].endswith("что в конце?")
+    fetch.assert_not_awaited()

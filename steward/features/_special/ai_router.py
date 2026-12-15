@@ -20,13 +20,13 @@ from steward.helpers.ai import Model, get_prompt, make_text_query, uses_openai_f
 from steward.helpers.ai_address import BUTLER_ADDRESS, is_direct_request
 from steward.helpers.ai_context import prepare_dialogue, remember_ai_reply
 from steward.helpers.ai_images import (
-    EditSources, ImageRequest, can_request_image, direct_photo, draw, same_topic,
+    EditSources, ImageRequest, can_request_image, direct_photo, direct_video, draw, same_topic,
 )
 from steward.helpers.ai_mentions import send_mention_response
 from steward.helpers.analytics_chart import ChartReport
 from steward.helpers.chat_history import message_link, request_time
 from steward.helpers.limiter import Duration, check_limit
-from steward.helpers.media import picture
+from steward.helpers.media import picture, video_attachment
 from steward.helpers.openai_provider import FunctionSession, function_schema
 from steward.helpers.tg_streaming import reply_progress
 from steward.helpers.tg_update_helpers import get_from_user, local_reply
@@ -90,8 +90,8 @@ class AiRouterHandler(Feature):
         if question is not None:
             return await deliver_stats(ctx, question)
         text = ctx.message.text or ctx.message.caption or ""
-        photo = picture(ctx.message)
-        if photo and not ctx.message.text:
+        media = picture(ctx.message) or video_attachment(ctx.message)
+        if media and not ctx.message.text:
             if ctx.message.forward_origin:
                 return False
             if text.startswith("/"):
@@ -104,7 +104,7 @@ class AiRouterHandler(Feature):
             return await self.respond(ctx, text[address.end():].strip())
 
         # Commands, sessions, personas and other message handlers have first refusal.
-        question = (text if photo else ctx.message.text or "").strip()
+        question = (text if media else ctx.message.text or "").strip()
         if not question or question.startswith("/") or not is_direct_request(ctx.message):
             return False
         if not ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature):
@@ -112,6 +112,9 @@ class AiRouterHandler(Feature):
         return await self.respond(ctx, question)
 
     async def respond(self, ctx: FeatureContext, question: str) -> bool:
+        video = direct_video(ctx.message)
+        if not question and video:
+            question = "Что происходит на видео?"
         if not question and direct_photo(ctx.message):
             question = "Что на фото?"
         if not question:
@@ -131,10 +134,10 @@ class AiRouterHandler(Feature):
                 return await feature.summarize(ctx)
             if await feature.start_reminder(ctx, question, source=local_reply(ctx.message)):
                 return True
-        if not ctx.message.text and not picture(ctx.message):
+        if not ctx.message.text and not picture(ctx.message) and not video_attachment(ctx.message):
             return False
 
-        if direct_photo(ctx.message) and not ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature):
+        if (video or direct_photo(ctx.message)) and not ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature):
             await ctx.reply("Функция выключена в этом чате. /settings", markdown=False)
             return True
 

@@ -9,7 +9,7 @@ from telegram.error import BadRequest
 from telegram.ext import ExtBot
 from telethon import TelegramClient
 
-from steward.helpers.media import fetch_tg_file_to, ffprobe_duration, run_ffmpeg
+from steward.helpers.media import fetch_tg_file_to, ffprobe_duration, run_ffmpeg, video_attachment
 
 _TIME = r"(?:[0-9]+:[0-5]?[0-9](?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?)"
 _TIME_RANGE = re.compile(rf"({_TIME})(?:\s*-\s*|\s+)({_TIME})")
@@ -124,12 +124,12 @@ async def fetch_video_to(
     message: Message,
     destination: Path,
 ) -> None:
-    video = message.video
+    video = video_attachment(message)
     if video is None:
         raise ValueError("В сообщении нет видео.")
 
-    if video.file_size is not None and video.file_size > _VIDEO_MAX_BYTES:
-        raise ValueError("Для обрезки подходит видео размером до 50 МБ.")
+    if (getattr(video, "file_size", None) or 0) > _VIDEO_MAX_BYTES:
+        raise ValueError("Подходит видео размером до 50 МБ.")
 
     try:
         await fetch_tg_file_to(bot, video.file_id, destination, max_bytes=_VIDEO_MAX_BYTES)
@@ -138,21 +138,24 @@ async def fetch_video_to(
         if "file is too big" not in str(error).lower():
             raise
 
-    if not client.is_connected():
+    if client is None or not client.is_connected():
         raise ValueError("Скачивание больших видео временно недоступно. Попробуй позже.")
 
     async with asyncio.timeout(120):
         source = await client.get_messages(message.chat_id, ids=message.message_id)
-        if source is None or source.video is None:
-            raise ValueError("Не удалось найти исходное видео для обрезки.")
+        if source is None or (source.video is None and not (message.document and source.document)):
+            raise ValueError("Не удалось найти исходное видео.")
+        size = getattr(source.file, "size", None)
+        if isinstance(size, int) and size > _VIDEO_MAX_BYTES:
+            raise ValueError("Подходит видео размером до 50 МБ.")
 
         await source.download_media(file=str(destination))
 
     if not destination.is_file():
-        raise RuntimeError("Не удалось скачать видео для обрезки")
+        raise RuntimeError("Не удалось скачать видео")
 
     if destination.stat().st_size > _VIDEO_MAX_BYTES:
-        raise ValueError("Для обрезки подходит видео размером до 50 МБ.")
+        raise ValueError("Подходит видео размером до 50 МБ.")
 
 
 async def trim_audio(source: Path, output: Path, start: float, end: float) -> None:

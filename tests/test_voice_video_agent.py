@@ -13,7 +13,7 @@ from steward.features import ai, voice_video
 from steward.features._special import ai_router
 from steward.features.voice_video import visual
 from steward.framework.types import from_chat_context
-from steward.helpers import ai_context, ai_images, openai_provider
+from steward.helpers import ai_context, ai_images, openai_provider, video_frames
 from steward.helpers.media import run_ffmpeg
 from tests.conftest import CHAT_ID, get_reply_text, make_text_context
 from tests.test_ai_model import completion, mock_responses, streamed
@@ -129,7 +129,7 @@ def test_bounded_distinct_frames(tmp_path, colors, count):
         path = tmp_path / f"{i}.jpg"
         Image.new("RGB", (32, 32), (color,) * 3).save(path)
         paths.append(path)
-    assert visual._collage(paths)[1] == count
+    assert video_frames._collage(paths)[1] == count
 
 
 async def test_no_frames_without_permission_or_when_extraction_fails(monkeypatch, tmp_path):
@@ -142,8 +142,8 @@ async def test_no_frames_without_permission_or_when_extraction_fails(monkeypatch
         assert messages[-1][1].endswith("вопрос")
         assert '"кадров": 0' in messages[-2][1]
         assert loader.await_count == int(enabled)
-    monkeypatch.setattr(visual, "ffprobe_duration", AsyncMock(side_effect=RuntimeError()))
-    assert await visual.video_collage(tmp_path / "broken") is None
+    monkeypatch.setattr(video_frames, "ffprobe_duration", AsyncMock(side_effect=RuntimeError()))
+    assert await video_frames.video_collage(tmp_path / "broken") is None
 
 
 async def test_frames_reserve_one_slot_outside_edit_sources(monkeypatch):

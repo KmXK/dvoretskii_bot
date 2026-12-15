@@ -15,7 +15,6 @@ from steward.features.voice_video.transcription import (
     create_transcription_reply,
     transcribe_voice,
 )
-from steward.features.voice_video.visual import video_collage
 from steward.framework import (
     Button,
     Feature,
@@ -31,6 +30,7 @@ from steward.helpers.ai_images import same_topic
 from steward.helpers.curse_processing import process_transcribed_curse_text
 from steward.helpers.message_origin import resolve_message_author
 from steward.helpers.tg_update_helpers import local_reply
+from steward.helpers.video_frames import video_collage
 
 logger = logging.getLogger(__name__)
 
