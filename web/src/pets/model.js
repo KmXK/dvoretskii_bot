@@ -316,6 +316,21 @@ export function createPet(parent, pet, dirty = false, small = false) {
   }
   bowOn(head, pet)
   const coatLayers = [body, ...body.children]
+  const cheeks = [face, ...face.children]
+  const flaps = ears.map((pivot) => {
+    const ear = pivot.children[0]
+    return [ear, ...ear.children]
+  })
+  let earSide = 0,
+    lean = 0,
+    touchedUntil = 0
+  function stroke(mesh, time) {
+    if (!rabbit || tall) return
+    if (mesh.userData.part === 'ear') {
+      earSide = Math.sign(mesh.scale.x)
+      touchedUntil = time + 0.24
+    }
+  }
   let affection = 0,
     relaxed = 0
   function animate(t, love = 0, secret = 0, step = 0, jump = 0, dt = 0.033, lift = 0, turning = 0) {
@@ -325,12 +340,24 @@ export function createPet(parent, pet, dirty = false, small = false) {
     const blinkPhase = t * 1.32 + 0.41 * Math.sin(t * 0.92)
     const blink = Math.max(affection, Math.pow(Math.max(0, Math.sin(blinkPhase)), 199))
     const breathing = Math.sin(t * 2.7)
+    const pressure = earSide * T.MathUtils.smoothstep(touchedUntil - t, 0, 0.2)
+    lean += (pressure - lean) * (1 - Math.exp(-dt * 9))
+    if (rabbit) {
+      const twitch =
+        Math.sin(17 * t + 0.55 * Math.sin(t * 5)) * (0.5 + 0.5 * Math.sin(3.2 * t)) * (1 - 0.64 * affection)
+      for (const layer of cheeks) {
+        const u = layer.material.uniforms
+        u.sniff.value = twitch
+        u.lids.value = blink
+      }
+    }
     pose.position.y = jump * 0.282 + (rabbit ? 0.166 * Math.max(0, lift) ** 2 : 0)
     body.scale.y = 1 + 0.009 * breathing + (rabbit ? 0 : 0.021 * step ** 2)
-    head.rotation.z = 0.022 * Math.sin(t * 1.76) + affection * 0.054 - 0.025 * turning
+    head.rotation.z = 0.022 * Math.sin(t * 1.76) + affection * 0.054 - 0.025 * turning + 0.094 * lean
     head.rotation.x =
       (rabbit ? 0.019 : -0.023) + 0.021 * Math.sin(t * 2.72) + affection * (rabbit ? 0.244 : 0.133)
-    head.rotation.y = (rabbit ? 0.092 : 0.059) * Math.sin(t * 1.24) + 0.118 * secret + 0.084 * turning
+    head.rotation.y =
+      (rabbit ? 0.092 : 0.059) * Math.sin(t * 1.24) + 0.118 * secret + 0.084 * turning + 0.135 * lean
     if (rabbit) head.position.z = 0.748 + 0.051 * affection
     head.position.y =
       baseHeight - (rabbit ? 0.106 : 0.061) * affection + 0.015 * breathing + 0.029 * step ** 2
@@ -348,10 +375,16 @@ export function createPet(parent, pet, dirty = false, small = false) {
       const lop = rabbit && !tall
       const swing = lop ? 0.049 : 0.025
       const flick = lop ? Math.max(0, Math.sin(t * 0.91 + i * 3.1)) ** 38 : 0
+      const liftEar = Math.max(0, s * lean)
+      if (lop)
+        for (const layer of flaps[i])
+          layer.material.uniforms.curl.value = 0.45 * flick + 0.35 * relaxed + 0.66 * liftEar
       ears[i].rotation.z =
         s *
           (swing * Math.sin(t * 2.5 + i * 2.75) +
-            (lop ? 0.072 + 0.19 * flick + relaxed * 0.255 : affection * (tall ? -0.21 : 0.239)) +
+            (lop
+              ? 0.074 + 0.19 * flick + relaxed * 0.203 + 0.168 * liftEar
+              : affection * (tall ? -0.21 : 0.239)) +
             jump * 0.286 +
             step * (rabbit ? 0.122 : 0.053)) -
         turning * 0.024
@@ -367,7 +400,7 @@ export function createPet(parent, pet, dirty = false, small = false) {
     // The base shader keeps the grain, markings and every wash mask.
     for (const layer of hairs) layer.visible = full
   }
-  return { root, parts, animate, head, furDetail }
+  return { root, parts, animate, head, furDetail, stroke }
 }
 
 export function dispose(root) {

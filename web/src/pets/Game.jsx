@@ -10,6 +10,8 @@ import {
   House,
   Plus,
   Rotate3D,
+  RotateCcw,
+  Timer,
   Share2,
   Sparkles,
   Volume2,
@@ -233,16 +235,19 @@ export default function Game({ read, write, exit, telegram, invite }) {
   const yard = mode === 'yard',
     care = mode === 'care',
     editing = mode === 'edit'
-  const incoming = mode === 'invitation' || (care && session.invited)
-  const pet = incoming
-    ? home.invitation.pet
-    : editing
-      ? draft
-      : mode === 'album'
-        ? visit.pet
-        : care && session.daily
-          ? home.guest
-          : home?.pets[slot]
+  const freshResult = panel === 'result' && session?.elapsed != null
+  const pet =
+    mode === 'invitation'
+      ? home.invitation.pet
+      : care && session.invited
+        ? session.guest
+        : editing
+          ? draft
+          : mode === 'album'
+            ? visit.pet
+            : care && session.daily
+              ? home.guest
+              : home?.pets[slot]
   const showTip = (msg) => {
     clearTimeout(timer.current)
     setTip(msg)
@@ -276,6 +281,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
     const el = document.createElement('span')
     el.textContent = kind === 'hand' ? '♥' : kind === 'brush' ? '✦' : ''
     el.className = 'paw-fx ' + kind
+    if (point.delay) el.style.animationDelay = point.delay + 'ms'
     el.style.left = point.x + 'px'
     el.style.top = point.y + 'px'
     sparks.current.append(el)
@@ -299,9 +305,9 @@ export default function Game({ read, write, exit, telegram, invite }) {
     }
   }
   function begin(daily) {
-    const invited = mode === 'invitation'
+    const invited = mode === 'invitation' || (freshResult && session.invited)
     send('begin', { daily, invite: invited ? invite : null }, ({ token }) => {
-      setSession({ daily, token, invited })
+      setSession({ daily, token, invited, guest: invited ? pet : null, start: performance.now() })
       setPanel('')
       setMode('care')
       setTool('sponge')
@@ -334,14 +340,17 @@ export default function Game({ read, write, exit, telegram, invite }) {
     const bounds = canvas.current.getBoundingClientRect()
     for (let i = 0; i < 16; i++) {
       const a = (i / 16) * 2 * Math.PI
-      spark(i % 3 ? 'brush' : 'hand', {
+      spark('brush', {
+        delay: 90 * ((i * 7) % 16),
         x: bounds.width * (0.5 + 0.32 * Math.cos(a)),
         y: bounds.height * (0.5 + 0.14 * Math.sin(a)),
       })
     }
+    const elapsed = (performance.now() - session.start) / 1000
     const token = session.token
     setTip('')
     send('finish', { token, strokes }, (data) => {
+      setSession({ ...session, elapsed })
       setVisit(data.album[0])
       setMode('album')
       setPanel('result')
@@ -426,9 +435,9 @@ export default function Game({ read, write, exit, telegram, invite }) {
   const daily = home && home.paid !== home.day
   return (
     <div className="paws" style={{ '--image': 'url(' + backgrounds[room] + ')' }}>
-      <main className={care ? 'paw-wash' : ''}>
+      <main className={care ? 'paw-wash' : freshResult ? 'paw-finished' : ''}>
         <canvas ref={canvas} aria-label="Питомцы в 3D" />
-        <div className="paw-sparks" ref={sparks} />
+        <div className="paw-sparks" aria-hidden="true" ref={sparks} />
         {care && tool === 'hand' && (
           <div className="paw-cursor" ref={cursorRef} hidden>
             <Art name={tool} size={49} />
@@ -475,6 +484,12 @@ export default function Game({ read, write, exit, telegram, invite }) {
                 </button>
               </div>
             </header>
+            {freshResult && !photo && (
+              <div className="paw-praise" role="status">
+                <Sparkles size={17} />{' '}
+                {['Шёрстка пахнет солнышком!', 'Лапки так и блестят!', 'Теперь можно мурчать!'][pet.kind]}
+              </div>
+            )}
             {mode === 'home' && (
               <>
                 <button className="paw-daily" onClick={() => open('daily')}>
@@ -587,24 +602,27 @@ export default function Game({ read, write, exit, telegram, invite }) {
                 <section
                   className="paw-sheet"
                   role="dialog"
-                  aria-modal="true"
+                  aria-label={freshResult ? 'Результат ухода' : undefined}
+                  aria-modal={freshResult ? undefined : true}
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <div className="paw-row">
-                    <h2>
-                      {
+                  {!freshResult && (
+                    <div className="paw-row">
+                      <h2>
                         {
-                          pets: 'Мои питомцы',
-                          album: 'Альбом',
-                          daily: 'Гость дня',
-                          result: pet.name + ' · чистюля!',
-                        }[panel]
-                      }
-                    </h2>
-                    <button aria-label="Закрыть" onClick={reset}>
-                      <X />
-                    </button>
-                  </div>
+                          {
+                            pets: 'Мои питомцы',
+                            album: 'Альбом',
+                            daily: 'Гость дня',
+                            result: pet.name + ' · чистюля!',
+                          }[panel]
+                        }
+                      </h2>
+                      <button aria-label="Закрыть" onClick={reset}>
+                        <X />
+                      </button>
+                    </div>
+                  )}
                   {panel === 'pets' && (
                     <>
                       {home.pets.length < 12 && (
@@ -687,17 +705,30 @@ export default function Game({ read, write, exit, telegram, invite }) {
                     ))}
                   {panel === 'result' && (
                     <>
-                      <p>
-                        {visit.secret
-                          ? ['Ушки расслаблены', 'Лапка в твоей руке', 'Мурчит от счастья'][pet.kind] + ' ♥ '
-                          : ''}
-                        {home.reward > 0 && home.album[0] === visit ? '+' + home.reward + ' 🐵' : ''}
-                      </p>
+                      <div className="paw-summary">
+                        {freshResult && (
+                          <span>
+                            <Timer size={16} />
+                            {session.elapsed.toFixed(1).replace('.', ',')} с
+                          </span>
+                        )}
+                        {visit.secret && (
+                          <span>
+                            {['Ушки расслаблены', 'Лапка в твоей руке', 'Мурчит от счастья'][pet.kind]} ♥
+                          </span>
+                        )}
+                        {freshResult && home.reward > 0 && <span>+{home.reward} 🐵</span>}
+                      </div>
                       <div className="paw-row">
                         <button onClick={() => snap(true)}>
                           <Camera size={19} />
                           До и после
                         </button>
+                        {freshResult && (
+                          <button disabled={busy} onClick={() => begin(session.daily)}>
+                            <RotateCcw size={17} /> Ещё раз
+                          </button>
+                        )}
                         {(visit.daily || visit.invited) && home.pets.length < 12 ? (
                           <button onClick={() => edit(home.pets.length, pet)}>Взять домой</button>
                         ) : (

@@ -218,6 +218,7 @@ export function scene(canvas, callbacks) {
       angle += T.MathUtils.clamp((target - angle) * (1 - Math.exp(-dt * 12)), -dt * 5.2, dt * 5.2)
       const animal = animals[0]
       if (tools) {
+        tools.animate(dt)
         for (const m of animal.parts) m.userData.mask.fade(dt)
         pitch += (desiredPitch - pitch) * (1 - Math.exp(-dt * 12))
         orbit.position.set(0, focus + 8 * Math.sin(pitch), 8 * Math.cos(pitch))
@@ -384,6 +385,7 @@ export function scene(canvas, callbacks) {
         if (tools) desiredPitch = T.MathUtils.clamp(desiredPitch + (point.y - last.y) * 0.005, -0.056, 0.89)
       }
     } else if (h) {
+      animals[0].stroke(h.object, t)
       if (config.mode === 'care') {
         // Sample long swipes between pointer events even on a slow device.
         if (last && config.tool !== 'hand') {

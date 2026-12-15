@@ -43,10 +43,14 @@ export function careTools(parent, camera) {
     axis = new T.Quaternion(),
     roll = new T.Quaternion()
   const z = new T.Vector3(0, 0, 1)
+  let strokeAngle = 0
   return {
     dispose: () => dispose(root),
     hide() {
       root.visible = false
+    },
+    animate(dt) {
+      if (root.visible) root.quaternion.slerp(axis, 1 - Math.exp(-dt * 21))
     },
     place(hit, tool, dx, dy) {
       if (!hit || tool === 'hand') {
@@ -58,16 +62,22 @@ export function careTools(parent, camera) {
       cloth.material.color.setHex(tool === 'foam' ? 0xd1efff : 0xafe2bb)
       normal.copy(hit.normal ?? hit.face.normal).transformDirection(hit.object.matrixWorld)
       face.copy(z).applyQuaternion(camera.quaternion)
-      normal.lerp(face, 0.47).normalize()
+      normal.lerp(face, brush.visible ? 0.29 : 0.39).normalize()
       axis.setFromUnitVectors(face, normal).multiply(camera.quaternion)
-      roll.setFromAxisAngle(
-        z,
-        (brush.visible ? 0.5 : -0.16) + T.MathUtils.clamp((dx + dy * 0.2) * 0.019, -0.48, 0.48),
-      )
+      // Let the handle trail the stroke. Rectangular cloth stays flatter.
+      if (!root.visible) strokeAngle = brush.visible ? 0.54 : -0.16
+      if (dx || dy) {
+        const heading = Math.atan2(dx, -dy)
+        const delta = heading - strokeAngle
+        if (brush.visible)
+          strokeAngle +=
+            Math.atan2(Math.sin(delta), Math.cos(delta)) * Math.min(0.25, Math.hypot(dx, dy) / 65)
+        else strokeAngle = -0.16 + 0.31 * Math.sin(heading)
+      }
+      roll.setFromAxisAngle(z, strokeAngle)
       axis.multiply(roll)
       root.position.copy(hit.point)
-      if (root.visible) root.quaternion.slerp(axis, 0.32)
-      else root.quaternion.copy(axis)
+      if (!root.visible) root.quaternion.copy(axis)
       root.visible = true
     },
   }

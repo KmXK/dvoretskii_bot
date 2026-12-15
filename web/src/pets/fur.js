@@ -155,13 +155,26 @@ export function dirt(part, dirty, skin) {
 const vertexShader = `
   varying vec2 coord;
   varying vec3 n,p;
-  uniform float time,stepSize,liftPhase,secret,turn;
+  uniform float time,stepSize,liftPhase,secret,turn,sniff,curl;
   uniform int kind,part;
   void main(){
     p=position;
     coord=uv;
     n=normalize(normalMatrix*normal);
     vec3 v=p;
+    if(part==1 && kind==0){
+      // The texture stays in rest space as the nose and whisker pads twitch.
+      vec2 d=(p.xy+vec2(0.,.29))*vec2(5.,8.);
+      float nose=exp(-dot(d,d))*smoothstep(.42,.64,p.z);
+      v.y+=.018*nose*sniff;
+      v.z+=.011*nose*sniff;
+      v.x+=.048*p.x*nose*sniff;
+    }
+    if(part==3 && curl!=0.){
+      float tip=smoothstep(.6,1.25,-p.y);
+      v.x+=.035*tip*curl;
+      v.y+=.055*tip*curl;
+    }
     if(part==2){
       float leg=1.-smoothstep(.1,kind==0?.45:.76,p.y);
       float front=smoothstep(-.19,.19,p.z)*2.-1.;
@@ -194,7 +207,7 @@ const fragmentShader = `
   varying vec2 coord;
   uniform vec3 base,accent;
   uniform int part,pattern,kind;
-  uniform float warm,fluff;
+  uniform float warm,fluff,lids;
   uniform bool pointed;
   uniform highp sampler3D dirt;
   uniform vec3 origin,extent;
@@ -217,8 +230,23 @@ const fragmentShader = `
     float a=coord.x*6.283185;
     float u=cos(a)*(.65+.35*sin(coord.y*3.14159));
     vec2 strand=vec2(u+.034*sin(9.*coord.y+4.*u),coord.y);
-    if(part==2)strand=vec2(y*.92+.27*p.x+.071*sin(z*5.+y*4.),z*.51);
-    float nap=(noise(strand*vec2(136.,49.))-.5)*.045+(noise(strand*vec2(263.,97.))-.5)*.034;
+    if(part==2){
+      // Fan out from the spine, turn down the chest and follow the forelegs.
+      float front=smoothstep(-.1,.95,z);
+      float side=1.-front;
+      strand=vec2(mix(z*.61-.39*y,x+.22*z,front)+.15*x*side,y*.84+.32*z);
+      strand.x+=.032*sin(6.*z+5.*y)+.027*sin(6.*p.x-3.*y);
+    }
+    if(part==3)strand=vec2(z+.24*p.x+.018*sin(y*5.),y*.56);
+    float tuft=noise(strand*vec2(22.,14.))-.5;
+    strand.x+=.014*tuft;
+    float nap=(noise(strand*vec2(155.,45.))-.5)*.058+(noise(strand*vec2(248.,71.))-.5)*.042;
+    if(part==1 && kind==0){
+      // Crossfade the two growth directions without folding the coordinates.
+      vec2 pad=vec2(y-.28*x+.09*z+.016*tuft,x+.23*z);
+      float fan=(noise(pad*vec2(156.,51.))-.5)*.064;
+      nap=mix(nap,fan,smoothstep(.01,.38,-y)*smoothstep(.085,.29,x));
+    }
     float grain=(hash(floor((p.xy+p.z*.38)*261.))-.5)*.017;
     float wave=.02*sin(18.*y+6.*z)+.015*cos(27.*x-4.*y)+nap;
     vec3 cream=vec3(1.,.876,.716);
@@ -248,6 +276,11 @@ const fragmentShader = `
       if(kind==0){
         occlusion-=.09*spot(vec2((x-.517)*9.,(z-.105)*4.));
         occlusion-=.092*spot(vec2((x-.408)*8.,(y-.099)*14.))*smoothstep(.2,.3,z);
+        // A short soft crease and a pale lower lid emerge when the eyes close.
+        float lid=eyeY-.022-abs(x-.39)*.2;
+        float falloff=smoothstep(.21,.41,z)*spot(vec2((x-.394)*11.,0.));
+        occlusion+=falloff*lids*(.23*exp(-180.*lid*lid)-.29*exp(-2900.*(lid-.024)*(lid-.024)));
+        c=mix(c,cream,.28*falloff*exp(-140.*(eyeY+.087)*(eyeY+.087)));
         float face=smoothstep(.495,.63,z);
         float philtrum=spot(vec2(x*68.,(y+.343)*23.));
         float wing=(y+.302-x*.475);
@@ -255,7 +288,9 @@ const fragmentShader = `
         float nose=spot(vec2(x*10.,(y+.294)*19.));
         c=mix(c,vec3(.385,.182,.123),face*clamp(nostril*.72+philtrum*.63+.29*nose,0.,1.));
         occlusion-=.13*face*spot(vec2((x-.046)*14.,wing*24.));
-        c+=face*.144*spot(vec2((x-.171)*6.8,(y+.337)*7.));
+        float jaw=y+.467-.48*x*x;
+        occlusion-=.16*face*spot(vec2((x-.17)*5.5,jaw*17.));
+        c+=face*.119*spot(vec2((x-.171)*6.8,(y+.337)*7.));
       }
     }
     if(part==2){
@@ -273,6 +308,10 @@ const fragmentShader = `
       c=mix(c,cream,(pattern==1||pattern==4?.91:.39)*(1.-smoothstep(.09,.26,y)));
       occlusion-=.15*(1.-smoothstep(.015,.083,y));
       if(kind==0){
+        // Contact shadow below the chin and warm pale socks.
+        occlusion-=.22*spot(vec2(x*1.78,(y-.702)*6.))*smoothstep(.66,.93,z);
+        c=mix(c,cream,.22*(1.-smoothstep(.14,.41,y)));
+        occlusion-=.16*spot(vec2((abs(x-.306)-.071)*76.,(y-.147)*11.))*smoothstep(.89,1.08,z);
         float flank=spot(vec2((z+.55)*2.12,(y-.57)*2.62))*smoothstep(.48,.79,x);
         occlusion+=.096*flank-.115*spot(vec2((z+.085)*7.,(y-.429)*3.94))*smoothstep(.46,.69,x);
         c=mix(c,cream,.21*spot(vec2((z+.39)*2.33,(y-.116)*6.))*smoothstep(.39,.57,x));
@@ -282,7 +321,7 @@ const fragmentShader = `
       occlusion-=.13*cleft*smoothstep(kind==0?.98:.52,kind==0?1.13:.64,z);
     }
     if(part==3){
-      c=mix(c,accent,pattern==0?.48:.67);
+      c=mix(c,accent,pattern==0?(kind==0?.30:.48):.67);
       if(pointed)c=mix(c,vec3(.93,.622,.527),.81*smoothstep(.851,.958,sin(a)+wave)*smoothstep(-.105,.18,y));
       occlusion-=.13*smoothstep(.38,1.23,-y);
     }
@@ -302,7 +341,7 @@ const fragmentShader = `
     if(part==1&&kind==0)lit+=vec3(.045,.018,.009)*spot(vec2(p.x*3.,(y-.33)*3.));
     // Warm back-scatter on the silhouette and variation along the coat.
     float soft=noise(strand*vec2(34.,12.))-.5;
-    lit+=(nap+grain+fluff*.018+.029*soft)*(1.-.7*soil);
+    lit+=(nap+grain+fluff*.017+.018*soft+.023*tuft)*(1.-.7*soil);
     lit+=vec3(.11,.076,.045)*rim*smoothstep(-.4,.74,N.y);
     if(part==1&&kind!=0)lit+=vec3(.026,.013,.005)*spot(vec2((x-.3)*4.,(y+.19)*6.));
     lit=mix(lit,lit*vec3(1.,.875,.865)+vec3(.061,.039,.08)*rim,warm);
@@ -323,6 +362,9 @@ export function furMaterial(pet, part, mask, fluff = 0) {
     origin: mask.origin,
     extent: mask.extent,
     fluff,
+    sniff: 0,
+    lids: 0,
+    curl: 0,
     time: 0,
     stepSize: 0,
     liftPhase: 0,

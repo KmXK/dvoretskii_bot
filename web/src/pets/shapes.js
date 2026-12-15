@@ -159,14 +159,14 @@ export function surface(profile, part, kind, small, high = false) {
       const brow = bell((X - eyeX) / 0.18) * bell((height - 0.151) / 0.085)
       const pad = bell((X - 0.182) / 0.19) * bell((y + 0.304) / 0.167)
       const philtrum = bell(X / 0.052) * bell((y + 0.409) / 0.114)
-      z += s * (0.038 * brow - 0.057 * socket + (rabbit ? 0.099 : 0.067) * pad - 0.042 * philtrum)
+      z += s * (0.038 * brow - 0.057 * socket + (rabbit ? 0.112 : 0.067) * pad - 0.042 * philtrum)
       if (rabbit) {
         z -= s * bell((y + 0.19) / 0.29) * (1 - bell(X / 0.32)) * 0.105
-        x *= 1 - 0.101 * bell((y + 0.036) / 0.17)
+        x *= 1 - Math.min(1, s * 2.7) * 0.139 * bell((y + 0.024) / 0.18)
       } else
         z -= Math.min(1, s * 4) * bell((y + 0.34) / 0.214) * (dog ? 0.221 : 0.106) * (1 - bell(X / 0.299))
       x *= 1 - 0.057 * socket
-      dy -= (rabbit ? 0.038 : 0.043) * pad * s
+      dy -= (rabbit ? 0.067 : 0.043) * pad * s
     }
     if (part === 'ear') {
       if ((kind === 0 && high) || (kind === 2 && !high) || (kind === 1 && high)) {
