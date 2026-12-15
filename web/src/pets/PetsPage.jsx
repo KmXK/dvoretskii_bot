@@ -31,6 +31,7 @@ export default function PetsPage() {
       read={read}
       write={write}
       exit={() => navigate('/')}
+      restart={() => (invite ? navigate('/pets', { replace: true }) : location.reload())}
       telegram={
         mode === 'miniapp' && webApp?.isVersionAtLeast?.('8.0') && webApp?.shareMessage ? share : null
       }

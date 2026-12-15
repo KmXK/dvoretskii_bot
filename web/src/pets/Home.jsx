@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, History, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, History, Medal, PawPrint, X } from 'lucide-react'
 import { book } from './book'
 import { coats, grades } from './fur'
 
@@ -30,7 +30,7 @@ export function Album({ home, stage, close, history }) {
             История ухода
           </button>
           <b>
-            {home.completed ? '🏅 ' : null}
+            {home.completed && <Medal size={17} aria-hidden="true" />}
             {home.seen.length} / 54
           </b>
           <button aria-label="Закрыть" onClick={shut}>
@@ -72,7 +72,11 @@ export function Album({ home, stage, close, history }) {
             </button>
           </div>
         </article>
-        {home.completed && <center>🐾 Хранитель чистых лапок</center>}
+        {home.completed && (
+          <div className="paw-achievement">
+            <PawPrint size={17} aria-hidden="true" /> Хранитель чистых лапок
+          </div>
+        )}
         <small>
           {home.tiers.map(([weight], i) => (
             <span key={i}>

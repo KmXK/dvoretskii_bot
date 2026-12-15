@@ -183,7 +183,14 @@
   padding: 6px;
   box-shadow: var(--lift);
 }
-.scrapbook center {
+.scrapbook .paw-row b,
+.scrapbook .paw-achievement {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.scrapbook .paw-achievement {
   margin-top: 16px;
 }
 .scrapbook section > small {

@@ -511,7 +511,8 @@ export function scene(canvas, callbacks) {
           if (config.sound) music.play('happy')
           if (config.pet.kind !== 0) desiredPitch = 0.272
           target = Math.round(angle / (Math.PI * 2)) * Math.PI * 2 - 0.045
-          callbacks.done(p.strokes)
+          // A long session can exceed the server's per-tool telemetry limit.
+          callbacks.done(p.strokes.map((count) => Math.min(count, 10000)))
         }
       } else if (!hint && !p.rotated && p.ratio > 0.52) {
         hint = true

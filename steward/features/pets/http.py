@@ -9,13 +9,14 @@ from time import monotonic, time
 
 from aiohttp import web
 from PIL import Image, UnidentifiedImageError
-from telegram import InlineQueryResultCachedPhoto, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import InlineQueryResultCachedPhoto
 from telegram.error import TelegramError
 
 from steward.api.auth import require_user
 from steward.data.models.pets import Pet, PetHome, Visit
 from steward.data.models.reward import Reward
 from steward.data.models.user import User
+from steward.framework import Button, Keyboard
 from steward.framework.collection import ListCollection
 from steward.framework.share import prepare_share, upload_share_image
 from . import links
@@ -303,7 +304,8 @@ async def share(request):
         file_id = await upload_share_image(bot, uid, jpeg)
         result = InlineQueryResultCachedPhoto(
             id=secrets.token_urlsafe(16), photo_file_id=file_id, caption=links.caption(card),
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Поиграть" if card else "В домик", url=link)]]))
+            reply_markup=Keyboard.row(Button("Поиграть" if card else "В домик", url=link)).to_markup(),
+        )
         prepared = await prepare_share(bot, uid, result)
     except TelegramError:
         raise web.HTTPBadGateway(text="Не удалось подготовить фото для Telegram")

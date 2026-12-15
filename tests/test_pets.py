@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from unittest.mock import Mock
 
 import pytest
@@ -99,6 +99,26 @@ async def test_daily_reward_free_play_and_replays(client, monkeypatch):
     assert (await act(client, "finish", **fresh, strokes=[10, 8, 28, 4]))["balance"] == 150
 
 
+async def test_every_daily_story_and_reward(client, monkeypatch):
+    day = date(2026, 12, 15)
+    tick = 0
+    monkeypatch.setattr(http, "today", lambda: day)
+    monkeypatch.setattr(http, "monotonic", lambda: tick)
+    stories = set()
+    for _ in http.GUESTS:
+        h = await state(client, 2)
+        guest = h["guest"]
+        stories.add((guest["name"], h["story"]))
+        session = await act(client, "begin", uid=2, daily=True)
+        tick += 4
+        result = await act(client, "finish", uid=2, **session, strokes=[8, 8, 28, 4])
+        assert result["reward"] == 25
+        assert result["album"][0]["pet"] == guest
+        assert not result["pets"] and not result["delivery"]
+        day += timedelta(days=1)
+    assert stories == set(http.GUESTS)
+
+
 async def test_album_keeps_original_pet_and_decor(client, monkeypatch):
     await act(client, "decorate", category="room", item=2, price=30)
     await act(client, "decorate", category="rug", item=1)
@@ -193,6 +213,12 @@ async def test_telegram_card_has_playable_link(monkeypatch):
         result = mock_prepare.await_args.args[2]
         assert result.reply_markup.inline_keyboard[0][0].url == snapshot["url"]
         assert "Булочка" in result.caption
+        assert result.reply_markup.inline_keyboard[0][0].text == "Поиграть"
+
+        response = await c.post("/api/pets/share", cookies=auth(1), data=stream.getvalue())
+        assert (await response.json())["id"] == "prepared"
+        button = mock_prepare.await_args.args[2].reply_markup.inline_keyboard[0][0]
+        assert button.text == "В домик" and button.url.endswith("?startapp=pets")
 
 
 @pytest.mark.parametrize("keep", [True, False])

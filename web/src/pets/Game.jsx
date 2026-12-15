@@ -205,7 +205,7 @@ function Studio({ home, slot, pick, setPick, busy, apply }) {
   )
 }
 
-export default function Game({ read, write, exit, telegram, invite }) {
+export default function Game({ read, write, exit, telegram, invite, restart }) {
   const [home, setHome] = useState(null),
     [slot, setSlot] = useState(0),
     [mode, setMode] = useState('home')
@@ -321,7 +321,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
       const data = await write({ action, slot, revision: home.revision, day: home.day, ...fields })
       if (action !== 'begin' && action !== 'invite') setHome(data)
       then?.(data)
-      if (data.achievement) showTip('🏅 ' + data.achievement)
+      if (data.achievement) showTip(data.achievement)
     } catch (e) {
       if (action === 'finish') reset()
       if (e.status === 409) setError(e.message)
@@ -485,7 +485,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
           data = { ...claim, invitation: data.invitation }
         }
         if (live) {
-          if (data.achievement) showTip('🏅 ' + data.achievement)
+          if (data.achievement) showTip(data.achievement)
           setHome(data)
           setSlot(data.favorite)
           if (data.invitation) setMode('invitation')
@@ -577,10 +577,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
         {error ? (
           <section className="paw-sheet">
             <p>{error}</p>
-            <button
-              className="paw-cta"
-              onClick={() => (invite ? location.replace(location.pathname) : location.reload())}
-            >
+            <button className="paw-cta" onClick={restart}>
               Открыть заново
             </button>
           </section>
