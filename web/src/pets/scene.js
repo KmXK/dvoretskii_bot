@@ -156,6 +156,7 @@ export function scene(canvas, callbacks) {
     group = new T.Group()
     world.add(group)
     camera = next.mode === 'care' ? orbit : still
+    orbit.zoom = 1
     pitch = desiredPitch = 0.328
     resize()
     const { mode, pets, pet, rugId, toyId } = config
@@ -222,6 +223,11 @@ export function scene(canvas, callbacks) {
         if (dt > 0 && progress.finished && progress.dry < 1) {
           progress.dry = Math.min(1, progress.dry + dt / 0.64)
           animal.finishCoat(progress.dry)
+          // Ease back for the leap so the lop ears clear the sides of the frame.
+          if (config.pet.kind === 0) {
+            orbit.zoom = 1 - 0.124 * T.MathUtils.smoothstep(progress.dry, 0, 1)
+            orbit.updateProjectionMatrix()
+          }
         }
         for (const m of animal.parts) m.userData.mask.fade(dt)
         pitch += (desiredPitch - pitch) * (1 - Math.exp(-dt * 12))
@@ -232,12 +238,13 @@ export function scene(canvas, callbacks) {
       const side = Math.abs(Math.sin(angle))
       const footprint = [tools ? 3.06 : 3.26, 3.21, 3.55][config.pet.kind]
       animal.root.scale.setScalar(Math.min(1, width / (2.78 + (footprint - 2.78) * side)))
+      const flight = T.MathUtils.clamp((jump - t) * 1.6, 0, 1)
       animal.animate(
         t,
         T.MathUtils.clamp((love - t) * 3, 0, 1),
         T.MathUtils.clamp((secret - t) * 2, 0, 1),
         0,
-        Math.sin(Math.PI * T.MathUtils.clamp((jump - t) * 1.6, 0, 1)),
+        4 * flight * (1 - flight),
         dt,
       )
     }
@@ -319,8 +326,8 @@ export function scene(canvas, callbacks) {
       if (p.washed && p.brushed >= p.brushGoal && p.strokes[2] >= 28) {
         p.finished = true
         tools.hide()
-        // Let the ears settle and face the camera without a jump cut.
-        love = t + 0.48
+        // Lift off once the camera has returned to the front.
+        if (config.pet.kind === 0) jump = t + 1.22
         if (config.sound) music.play('happy')
         desiredPitch = 0.185
         target = Math.round(angle / (Math.PI * 2)) * Math.PI * 2 - 0.045
@@ -367,7 +374,13 @@ export function scene(canvas, callbacks) {
     const first = !last,
       t = now()
     if (!first && Math.hypot(point.x - last.x, point.y - last.y) < 5) return
-    const h = hit(x, y)
+    let h = hit(x, y)
+    if (first && !h && config.mode === 'care') {
+      // A fingertip can straddle the silhouette. Start an orbit only on clear ground.
+      const dx = 10 / rect.width,
+        dy = 10 / rect.height
+      h = hit(x, y + dy) ?? hit(x, y - dy) ?? hit(x - dx, y) ?? hit(x + dx, y)
+    }
     if (first) config.rotating = !h && config.mode !== 'yard'
     if (tools && !config.rotating && !progress.finished) {
       tools.place(h, config.tool, first ? 0 : point.x - last.x, first ? 0 : point.y - last.y)

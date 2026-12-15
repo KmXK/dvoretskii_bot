@@ -295,9 +295,9 @@ const fragmentShader = `
         float nose=spot(vec2(x*10.,(y+.294)*19.));
         c=mix(c,vec3(.385,.182,.123),face*clamp(nostril*.72+philtrum*.63+.29*nose,0.,1.));
         occlusion-=.13*face*spot(vec2((x-.046)*14.,wing*24.));
-        float jaw=y+.467-.48*x*x;
-        occlusion-=.16*face*spot(vec2((x-.17)*5.5,jaw*17.));
-        c+=face*.119*spot(vec2((x-.171)*6.8,(y+.337)*7.));
+        float jaw=y+.419+.071*sin(min(3.14,x*7.6));
+        occlusion-=.24*face*spot(vec2((x-.184)*5.1,jaw*21.));
+        c+=face*.125*spot(vec2((x-.171)*6.8,(y+.337)*7.));
       }
     }
     if(part==2){
@@ -319,12 +319,14 @@ const fragmentShader = `
         occlusion-=.22*spot(vec2(x*1.78,(y-.702)*6.))*smoothstep(.66,.93,z);
         c=mix(c,cream,.22*(1.-smoothstep(.14,.41,y)));
         occlusion-=.16*spot(vec2((abs(x-.306)-.071)*76.,(y-.147)*11.))*smoothstep(.89,1.08,z);
+        float digits=spot(vec2((abs(x-.608)-.061)*74.,(y-.14)*12.));
+        occlusion-=.23*digits*spot(vec2((z-.132)*10.,0.));
         float haunch=smoothstep(.43,.75,x);
         float thigh=spot(vec2((z+.51)*2.66,(y-.62)*2.74));
-        float crease=z+.142+1.24*(y-.52)*(y-.52);
+        float crease=z+.041+1.44*(y-.463)*(y-.463);
         float fold=spot(vec2(crease*7.,(y-.535)*2.8));
-        occlusion+=haunch*(.112*thigh-.165*fold);
-        occlusion-=.15*spot(vec2((z+.44)*3.,(y-.265)*12.))*haunch;
+        occlusion+=haunch*(.093*thigh-.19*fold);
+        occlusion-=.108*spot(vec2((z+.44)*3.,(y-.265)*12.))*haunch;
         c=mix(c,cream,.21*spot(vec2((z+.39)*2.33,(y-.116)*6.))*smoothstep(.39,.57,x));
       }
       float toe=abs(x-(kind==0?.306:kind==1?.36:.277));
@@ -352,6 +354,10 @@ const fragmentShader = `
     if(part==1&&kind==0)lit+=vec3(.045,.018,.009)*spot(vec2(p.x*3.,(y-.33)*3.));
     // Warm back-scatter on the silhouette and variation along the coat.
     float soft=noise(strand*vec2(34.,12.))-.5;
+    if(kind==0){
+      float down=noise((p.xy+.47*p.z)*vec2(23.,17.)+tuft*.4)-.5;
+      nap=nap*.68+down*.042;
+    }
     lit+=(nap+grain+fluff*.017+.018*soft+.023*tuft)*(1.-.7*soil);
     lit+=vec3(.11,.076,.045)*rim*smoothstep(-.4,.74,N.y);
     if(part==1&&kind!=0)lit+=vec3(.026,.013,.005)*spot(vec2((x-.3)*4.,(y+.19)*6.));

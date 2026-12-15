@@ -87,9 +87,10 @@ function shadow(parent, x = 0, z = 0, w = 3.1, d = 3.8) {
   const mat = new T.ShaderMaterial({
     transparent: true,
     depthWrite: false,
+    uniforms: { contact: { value: 1 } },
     vertexShader: `varying vec2 v;void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader: `varying vec2 v;void main(){float r=length(v-.5)*2.;
-    gl_FragColor=vec4(.31,.14,.066,.46*(1.-smoothstep(.2,.94,r)));}`,
+    fragmentShader: `uniform float contact;varying vec2 v;void main(){float r=length(v-.5)*2.;
+    gl_FragColor=vec4(.31,.14,.066,.46*contact*(1.-smoothstep(.2,.94,r)));}`,
   })
   const m = mesh(parent, geo, mat, x, 0.018, z)
   m.rotation.x = -Math.PI / 2
@@ -105,11 +106,11 @@ function eye(head, face, s, kind, small) {
   const contact = cast.intersectObject(face, false)[0]
   const socket = group(head, x, y, contact.point.z)
   socket.rotation.order = 'YXZ'
-  socket.rotation.y = s * (rabbit ? 1.425 : 0.493)
+  socket.rotation.y = s * (rabbit ? 1.32 : 0.493)
   socket.rotation.z = s * (rabbit ? 0.031 : 0.12)
   const open = group(socket, 0, 0, rabbit ? -0.019 : 0)
   const w = rabbit ? 0.089 : dog ? 0.124 : 0.14,
-    h = rabbit ? 0.078 : dog ? 0.125 : 0.133
+    h = rabbit ? 0.068 : dog ? 0.125 : 0.133
   oval(open, '#321f1b', 0, 0, -0.013, w * 1.1, h * 1.08, 0.048)
   oval(open, rabbit ? '#1c1010' : dog ? '#774328' : '#9a934c', 0, 0, 0.001, w, h, 0.051, 0.035)
   if (!rabbit) oval(open, '#170f11', 0, 0.016, 0.018, dog ? 0.1 : 0.096, 0.108, 0.046, 0.048)
@@ -252,7 +253,8 @@ export function createPet(parent, pet, dirty = false, small = false) {
   const hairs = [],
     parts = [],
     ears = [],
-    eyes = []
+    eyes = [],
+    pawShadows = []
   function fur(g, part, profile, x = 0, y = 0, z = 0, style = '') {
     const key = [kind, part, style, small].join('.')
     const skin = geometry(key, () =>
@@ -270,9 +272,9 @@ export function createPet(parent, pet, dirty = false, small = false) {
   }
   shadow(root, 0, -0.13, rabbit ? 3 : 2.55, 3.98)
   const body = fur(pose, 'body')
-  const baseHeight = [1.216, 1.827, 1.846][kind]
+  const baseHeight = [1.198, 1.827, 1.846][kind]
   const head = group(pose, 0, baseHeight, [0.748, 0.511, 0.729][kind])
-  if (rabbit) head.scale.set(0.938, 0.963, 0.929)
+  if (rabbit) head.scale.set(0.976, 0.973, 0.91)
   if (dog) head.scale.set(0.938, 0.973, 0.892)
   if (cat) head.scale.set(0.792, 0.863, 0.771)
   const face = fur(head, 'head', heads[kind])
@@ -289,12 +291,14 @@ export function createPet(parent, pet, dirty = false, small = false) {
     ear.scale.x = s
     if (rabbit && !tall) {
       ear.scale.y = 1.016
-      ear.scale.z = 1.182
+      ear.scale.z = 1.117
     }
     ears.push(attach)
     if (!small) {
-      shadow(root, s * [0.314, 0.344, 0.284][kind], [0.862, 0.584, 0.532][kind], 0.82, 0.94)
-      shadow(root, s * [0.563, 0.558, 0.298][kind], [-0.403, -0.263, -0.766][kind], 0.86, 1.21)
+      pawShadows.push(
+        shadow(root, s * [0.314, 0.344, 0.284][kind], [0.862, 0.584, 0.532][kind], 0.82, 0.94),
+        shadow(root, s * [0.563, 0.558, 0.298][kind], [-0.403, -0.263, -0.766][kind], 0.86, 1.21),
+      )
     }
   }
   if (rabbit) {
@@ -310,7 +314,7 @@ export function createPet(parent, pet, dirty = false, small = false) {
       ],
       0,
       0.43,
-      -1.165,
+      -1.12,
     )
     puff.rotation.x = -0.45
   }
@@ -351,11 +355,12 @@ export function createPet(parent, pet, dirty = false, small = false) {
         u.lids.value = blink
       }
     }
+    for (const patch of pawShadows) patch.material.uniforms.contact.value = 1 - jump * 0.88
     pose.position.y = jump * 0.282 + (rabbit ? 0.166 * Math.max(0, lift) ** 2 : 0)
     body.scale.y = 1 + 0.009 * breathing + (rabbit ? 0 : 0.021 * step ** 2)
     head.rotation.z = 0.022 * Math.sin(t * 1.76) + affection * 0.054 - 0.025 * turning + 0.094 * lean
     head.rotation.x =
-      (rabbit ? 0.019 : -0.023) + 0.021 * Math.sin(t * 2.72) + affection * (rabbit ? 0.244 : 0.133)
+      (rabbit ? 0.075 : -0.023) + 0.021 * Math.sin(t * 2.72) + affection * (rabbit ? 0.194 : 0.133)
     head.rotation.y =
       (rabbit ? 0.092 : 0.059) * Math.sin(t * 1.24) + 0.118 * secret + 0.084 * turning + 0.135 * lean
     if (rabbit) head.position.z = 0.748 + 0.051 * affection
@@ -383,9 +388,9 @@ export function createPet(parent, pet, dirty = false, small = false) {
         s *
           (swing * Math.sin(t * 2.5 + i * 2.75) +
             (lop
-              ? 0.074 + 0.19 * flick + relaxed * 0.203 + 0.168 * liftEar
+              ? 0.121 + 0.19 * flick + relaxed * 0.203 + 0.168 * liftEar
               : affection * (tall ? -0.21 : 0.239)) +
-            jump * 0.286 +
+            jump * (lop ? 0.177 : 0.286) +
             step * (rabbit ? 0.122 : 0.053)) -
         turning * 0.024
       ears[i].rotation.x =
