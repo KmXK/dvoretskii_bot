@@ -603,3 +603,49 @@ async def test_gpt_followup_renders_real_activity_as_one_photo_without_more_mode
     photo = ctx.message.reply_photo.await_args.kwargs
     assert photo["photo"].startswith(b"\x89PNG") and "TikTok" in photo["caption"]
     assert ctx.repository.db.ai_messages[f"{DEFAULT_USER_ID}_43"].explicit_dialogue
+
+
+async def test_followup_about_that_night_sends_hourly_png_for_the_current_chat(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from steward.metrics.base import MetricSample, MetricSeries
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setattr("steward.features._special.ai_router.check_limit", lambda *a, **kw: None)
+    now = datetime(2026, 12, 15, 17, 30, tzinfo=timezone(timedelta(hours=3)))
+    monkeypatch.setattr("steward.features.stats.activity._now_msk", lambda: now)
+    ctx = agent_context("а можешь график нарисовать сообщений за ту ночь?", CHAT_ID)
+    ctx.message.date = now
+    ctx.repository.chat_settings_for(CHAT_ID).enabled_capabilities.update({"ai", "stats"})
+    previous = make_text_context("В этой беседе за 14 декабря с 00:00 до 06:00 по Минску").message
+    previous.id, previous.from_user.id = 39, ctx.bot.id
+    ctx.message.reply_to_message = previous
+    ctx.message.reply_photo.return_value.id = 43
+    ctx.metrics.query = AsyncMock(return_value=[MetricSample({}, 21)])
+    points = [(now.replace(day=14, hour=i, minute=0).timestamp(), i) for i in range(1, 7)]
+    ctx.metrics.query_range = AsyncMock(return_value=[MetricSeries({}, points)])
+    handlers = application_handlers(None)
+    for h in handlers:
+        h.repository = ctx.repository
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        return streamed(function_call("activity", {
+            "scope": "chat", "metric": "messages", "source": "all", "period": "yesterday 00:00..06:00",
+            "group_by": "hour", "by_member": False, "chart": "auto",
+        }))
+
+    mock_responses(monkeypatch, respond)
+    assert await handlers[-2].respond(ctx, ctx.message.text)
+    (request,) = requests
+    tools = {t["name"]: t for t in request["tools"]}
+    assert "hour" in tools["activity"]["parameters"]["properties"]["group_by"]["enum"]
+    assert "render_image" not in tools
+    assert "14 декабря" in str(request["input"]) and "ту ночь" in str(request["input"])
+    assert f'chat_id="{CHAT_ID}"' in ctx.metrics.query_range.await_args.args[0]
+    ctx.message.reply_text.assert_not_awaited()
+    ctx.message.reply_photo.assert_awaited_once()
+    photo = ctx.message.reply_photo.await_args.kwargs
+    assert photo["photo"].startswith(b"\x89PNG")
+    assert "14 декабря" in photo["caption"] and "00:00–06:00" in photo["caption"] and "21" in photo["caption"]
+    assert "t.me/" not in photo["caption"]

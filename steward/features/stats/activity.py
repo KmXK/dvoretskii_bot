@@ -7,6 +7,7 @@ from typing import Literal
 
 from steward.features.catalog import ENTRIES
 from steward.features.stats.service import STATS_BY_NAME, _MSK, _display_value, _now_msk
+from steward.helpers.chat_history import history_window, hourly_message_counts
 from steward.metrics.activity import active_users_query
 from steward.metrics.base import MetricQueryError
 from steward.metrics.catalog import DOWNLOAD_SOURCES, METRIC_META
@@ -31,6 +32,10 @@ _DIMENSIONS = {
 }
 
 
+def _timed_period(period):
+    return ":" in period or bool(re.fullmatch(r"[1-9][0-9]{0,4}[hm]", period))
+
+
 def _window(period, now):
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
     month = today.replace(day=1)
@@ -42,6 +47,13 @@ def _window(period, now):
         "month": (month, now), "last_month": ((month - day).replace(day=1), month),
         "year": (month.replace(month=1), now), "alltime": (now - 540 * day, now),
     }
+    if period == "today":
+        return today, now
+    if _timed_period(period):
+        start, end = history_window(period, now)
+        if start < now - 540 * day:
+            raise ValueError("Укажи период в пределах 540 дней")
+        return start, end or now
     if period in windows:
         return windows[period]
     rolling = re.fullmatch(r"(previous_)?([1-9][0-9]{0,2})d", period)
@@ -105,36 +117,81 @@ async def _read(metrics, query, label=None):
     return _display_value(values[None]) if values else None
 
 
-async def _days(metrics, selector, start, end):
-    """Query complete Minsk days together and clip the two partial edges."""
-    if end - start > timedelta(days=90):
-        raise ValueError("Разбивка по дням ограничена 90 сутками")
-    day = timedelta(days=1)
-    first = start.replace(hour=0, minute=0, second=0)
-    last = end.replace(hour=0, minute=0, second=0)
-    days = {}
+def _bucket(stamp, hourly):
+    return stamp.replace(hour=stamp.hour if hourly else 0, minute=0, second=0, microsecond=0)
+
+
+def _key(stamp, hourly):
+    return stamp.strftime("%Y-%m-%d %H:%M" if hourly else "%Y-%m-%d")
+
+
+async def _series(metrics, selector, start, end, hourly):
+    """Query complete buckets together, clipping the first and last to the requested range."""
+    step = timedelta(hours=1) if hourly else timedelta(days=1)
+    first, last = _bucket(start, hourly), _bucket(end, hourly)
+    values = {}
     if first < start:
-        stop = min(first + day, end)
-        days[first.date().isoformat()] = await _read(metrics, f"sum(increase({selector}{_span(start, stop)}))")
-        first += day
+        stop = min(first + step, end)
+        values[_key(start, hourly)] = await _read(metrics, f"sum(increase({selector}{_span(start, stop)}))")
+        first += step
     if first < last:
-        # VM aligns long ranges to UTC steps. Shift evaluation back to Minsk midnight.
-        shift = timedelta(hours=3)
-        points = {int((first + (i + 1) * day + shift).timestamp()): (first + i * day).date().isoformat()
-                  for i in range((last - first).days)}
-        days.update(dict.fromkeys(points.values()))
+        # Minsk hours align with UTC hours. Shift only daily evaluations to Minsk midnight.
+        shift = timedelta() if hourly else timedelta(hours=3)
+        window = "[1h]" if hourly else "[1d] offset 3h"
+        points = {int((first + (i + 1) * step + shift).timestamp()): _key(first + i * step, hourly)
+                  for i in range((last - first) // step)}
+        values.update(dict.fromkeys(points.values()))
         series = await metrics.query_range(
-            f"sum(increase({selector}[1d] offset 3h))", min(points), max(points), 86400, strict=True,
+            f"sum(increase({selector}{window}))", min(points), max(points), int(step.total_seconds()), strict=True,
         )
         if len(series) > 1 or (series and series[0].labels):
             raise MetricQueryError("Unexpected time series")
         for ts, value in series[0].points if series else ():
             if ts not in points or not isfinite(value) or value < 0:
-                raise MetricQueryError("Invalid daily value")
-            days[points.pop(ts)] = _display_value(value)
+                raise MetricQueryError("Invalid time bucket")
+            values[points.pop(ts)] = _display_value(value)
     if first <= last < end:
-        days[last.date().isoformat()] = await _read(metrics, f"sum(increase({selector}{_span(last, end)}))")
-    return days
+        values[_key(last, hourly)] = await _read(metrics, f"sum(increase({selector}{_span(last, end)}))")
+    return values
+
+
+async def _timeline(ctx, data, selector, start, end, group_by, chart):
+    hourly = group_by == "hour"
+    if hourly and end - start > timedelta(hours=72):
+        raise ValueError("Разбивка по часам ограничена 72 часами")
+    if not hourly and end - start > timedelta(days=90):
+        raise ValueError("Разбивка по дням ограничена 90 сутками")
+    metric = data["metric"]
+    fallback = hourly and data["scope"] == "chat" and metric == "messages"
+    try:
+        values = await _series(ctx.metrics, selector, start, end, hourly)
+    except MetricQueryError:
+        if not fallback:
+            raise
+        values = None
+    if fallback and (values is None or all(v is None for v in values.values())):
+        counts = await hourly_message_counts(ctx, start, end)
+        if counts:
+            cursor = start
+            values = {}
+            while cursor < end:
+                hour = _bucket(cursor, True)
+                values[_key(cursor, True)] = counts.get(hour, 0)
+                cursor = hour + timedelta(hours=1)
+            data.update(hours=values, messages=sum(values.values()), history=True)
+            return
+    if values is None:
+        raise MetricQueryError("Hourly metrics unavailable")
+    data["hours" if hourly else "days"] = values
+    if chart:
+        # Independent total, unaffected by rounding or missing buckets.
+        try:
+            data[metric] = await _read(ctx.metrics, f"sum(increase({selector}{_span(start, end)}))")
+        except MetricQueryError:
+            if not hourly or not any(v is not None for v in values.values()):
+                raise
+            # A separate total can fail even though the hourly series is available.
+            data[metric] = None
 
 
 async def activity(ctx, scope, period, by_member, metric, source, group_by, *, chart=False):
@@ -144,9 +201,15 @@ async def activity(ctx, scope, period, by_member, metric, source, group_by, *, c
         metric = "downloads"
     if metric == "summary" and group_by != "none":
         raise ValueError("Для разбивки выбери конкретную метрику")
-    start, end = _window(period, _now_msk().replace(microsecond=0))
+    stamp = getattr(getattr(ctx, "message", None), "date", None)
+    now = stamp.astimezone(_MSK) if isinstance(stamp, datetime) else _now_msk()
+    start, end = _window(period, now.replace(microsecond=0))
     if start >= end:
         raise ValueError("В выбранном периоде пока нет наблюдений")
+    if chart and group_by == "day" and end - start <= timedelta(hours=24):
+        # A day-only chart of a single night would collapse the whole interval to one bar.
+        if _timed_period(period) or period in ("day", "today", "yesterday"):
+            group_by = "hour"
     span = _span(start, end)
     data = {"scope": scope, "period": period}
     if chart or metric != "summary":
@@ -161,11 +224,8 @@ async def activity(ctx, scope, period, by_member, metric, source, group_by, *, c
             values = await _read(ctx.metrics, f"sum by (user_id) ({expr})", "user_id")
             for uid, value in values.items():
                 members[uid][key] = _display_value(value)
-        elif group_by == "day":
-            data["days"] = await _days(ctx.metrics, selector, start, end)
-            if chart:
-                # The period total is independent of rounding and gaps in daily observations.
-                data[key] = await _read(ctx.metrics, f"sum({expr})")
+        elif group_by in ("day", "hour"):
+            await _timeline(ctx, data, selector, start, end, group_by, chart)
         elif group_by != "none":
             if group_by not in _DIMENSIONS or name not in _DIMENSIONS[group_by][1]:
                 raise ValueError("Для показателя нет такой разбивки")

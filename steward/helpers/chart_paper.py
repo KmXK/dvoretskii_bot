@@ -104,7 +104,8 @@ class Paper:
         x = PAD
         if partial:
             self.stripes(x, 899, 36, 32)
-            x += self.text(x + 54, 913, "Часть дня", 32, color=MUTED) + 110
+            legend = "Часть часа" if ":" in str(items[0][0]) else "Часть дня"
+            x += self.text(x + 54, 913, legend, 32, color=MUTED) + 110
         if any(v is None for _, v in items):
             self.text(x, 913, "—   Нет данных", 32, color=MUTED)
         self.text(RIGHT, 913, "Время Минска", 32, color=MUTED, anchor="rm")

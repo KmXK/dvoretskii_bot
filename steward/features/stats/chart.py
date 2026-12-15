@@ -39,6 +39,7 @@ def activity_chart(data, group_by, kind):
         title += " " + data["source"]
     start, end = (datetime.fromisoformat(data[k]) for k in ("start", "end"))
     dates = _dates(start, end)
+    same_day = start.date() == (end - timedelta(seconds=1)).date()
     scope = _SCOPES[data["scope"]]
     total = data.get(metric)
     partial = set()
@@ -47,12 +48,25 @@ def activity_chart(data, group_by, kind):
             raise ValueError("Для рейтинга выбери одну метрику")
         items = [(r["name"] or "Участник", r[metric]) for r in data["members"] if metric in r]
         kind = "table" if kind == "table" else "barh"
-    elif "days" in data:
-        items = list(data["days"].items())
-        if start.time() != time.min:
-            partial.add(start.date().isoformat())
-        if end.time() != time.min:
-            partial.add(end.date().isoformat())
+    elif "hours" in data or "days" in data:
+        if "hours" in data:
+            title += " по часам"
+            clock = "%H:%M" if same_day else "%d %H:%M"
+            items = [(datetime.fromisoformat(k).strftime(clock), v) for k, v in data["hours"].items()]
+            if start.minute or start.second:
+                partial.add(items[0][0])
+            if end.minute or end.second:
+                partial.add(items[-1][0])
+            if data.get("history"):
+                scope = "По доступной переписке"
+            if same_day:
+                scope += f" · {start:%H:%M}–{end:%H:%M}"
+        else:
+            items = list(data["days"].items())
+            if start.time() != time.min:
+                partial.add(start.date().isoformat())
+            if end.time() != time.min:
+                partial.add(end.date().isoformat())
         if kind == "auto":
             kind = "bar" if len(items) <= 10 else "line"
         if kind == "bar" and len(items) > 32:
@@ -92,7 +106,9 @@ def activity_chart(data, group_by, kind):
     caption = f"{title} · {dates}\n{scope}"
     if total is not None:
         caption += " · " + number(total)
-    if end.time() != time.min or start.time() != time.min:
+    if "hours" in data and same_day:
+        caption += " · Минск"
+    elif end.time() != time.min or start.time() != time.min:
         caption += f"\n{start:%d.%m %H:%M} — {end:%d.%m %H:%M} по Минску"
     if any(v is None for _, v in items):
         caption += "\nПропуски означают отсутствие данных."

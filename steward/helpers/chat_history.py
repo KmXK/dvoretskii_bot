@@ -31,7 +31,7 @@ def request_time(message):
     return stamp.astimezone(MINSK) if isinstance(stamp, datetime) else datetime.now(MINSK)
 
 
-def _window(period, now):
+def history_window(period, now):
     """Local calendar days include the last day. An explicit end clock is exclusive."""
     if not period:
         return None, None
@@ -166,7 +166,7 @@ async def _bracket(ctx, boundary):
     return low, high
 
 
-async def _scan(ctx, start, end, now, rows, target, issues, first):
+async def _messages(ctx, start, end, now, issues, first):
     cursor = ctx.message.id
     forward = False
     boundary = start if first else end
@@ -212,15 +212,29 @@ async def _scan(ctx, start, end, now, rows, target, issues, first):
                 continue
             else:
                 stamp = None
-            if not in_topic(ctx.message, item):
-                continue
-            if row := _entry(item, stamp, include_media=first or target == 1):
-                rows.append(row)
-                # With no proven lower bound, keep the earliest N until we cross it.
-                if (forward or not first) and len(rows) == target:
-                    return
+            if in_topic(ctx.message, item):
+                yield item, stamp, forward
     if (forward and cursor < ctx.message.id) or (not forward and cursor > 1):
         issues.append("Достигнут предел просмотра истории, часть периода не проверена.")
+
+
+async def hourly_message_counts(ctx, start, end):
+    """Count only accessible Telegram messages, never expose their contents to the planner."""
+    if not getattr(ctx, "client", None) or not getattr(ctx, "message", None):
+        return None
+    issues = []
+    counts = {}
+    try:
+        async with asyncio.timeout(10):
+            async for item, stamp, _ in _messages(ctx, start, end, end, issues, False):
+                if getattr(item, "action", None) or not (getattr(item, "raw_text", None) or getattr(item, "media", None)):
+                    continue
+                hour = stamp.replace(minute=0, second=0, microsecond=0)
+                counts[hour] = counts.get(hour, 0) + 1
+    except HISTORY_ERRORS:
+        return None
+    # A truncated scan cannot distinguish quiet hours from unread hours.
+    return counts if counts and not issues else None
 
 
 async def read_history(ctx, *, count, period, order="last"):
@@ -233,7 +247,7 @@ async def read_history(ctx, *, count, period, order="last"):
         raise ValueError("Укажи положительное число сообщений.")
     period = period.strip()
     now = request_time(ctx.message)
-    start, end = _window(period, now)
+    start, end = history_window(period, now)
     if count is None and not period:
         count = 30
     # Look one message beyond the cap so a period with exactly 200 isn't marked partial.
@@ -245,7 +259,12 @@ async def read_history(ctx, *, count, period, order="last"):
     else:
         try:
             async with asyncio.timeout(10):
-                await _scan(ctx, start, end, now, rows, target, issues, first)
+                async for item, stamp, forward in _messages(ctx, start, end, now, issues, first):
+                    if row := _entry(item, stamp, include_media=first or target == 1):
+                        rows.append(row)
+                        # Without a lower bound, keep the earliest N until we cross it.
+                        if (forward or not first) and len(rows) == target:
+                            break
         except FloodWaitError as exc:
             issues.append(f"Telegram ограничил запросы. Повтори через {exc.seconds} с.")
         except TimeoutError:

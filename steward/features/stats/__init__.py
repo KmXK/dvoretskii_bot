@@ -44,7 +44,7 @@ class StatsFeature(Feature):
     async def activity(
         self, ctx: FeatureContext, scope: Literal["me", "chat", "bot"] = "me",
         period: str = "day", by_member: bool = False, metric: Metric = "summary", source: Source = "all",
-        group_by: Literal["none", "day", "source", "action", "result", "game", "event", "combination", "handler"] = "none",
+        group_by: Literal["none", "day", "hour", "source", "action", "result", "game", "event", "combination", "handler"] = "none",
         chart: Chart = "none",
     ):
         """Статистика. me — только автор по всем чатам, chat — эта группа, bot — анонимные итоги.
@@ -56,9 +56,11 @@ class StatsFeature(Feature):
         period: day, yesterday, week (7d), this_week (с понедельника), month, year, last_week, last_month,
         alltime, Nd (последние 1–540 суток), previous_Nd (столько же суток перед ними)
         или YYYY-MM-DD..YYYY-MM-DD включительно, Минск. by_member — только текущая группа.
-        group_by для одной метрики, day до 90 суток. Для сравнения платформ group_by=source. null — нет наблюдений.
+        Интервалы в Минске: yesterday 00:00..06:00, YYYY-MM-DD HH:MM..YYYY-MM-DD HH:MM, 6h.
+        Для графика сообщений за ночь в этой группе scope=chat, metric=messages, group_by=hour, chart=auto.
+        group_by для одной метрики, hour до 72 часов, day до 90 суток. Для сравнения платформ group_by=source. null — нет наблюдений.
         chart=auto сразу отправляет график по этим данным и завершает ответ. Для динамики
-        выбери group_by=day, для рейтинга — by_member и одну метрику, для сводки — summary.
+        выбери hour для часов или day для дней, для рейтинга — by_member и одну метрику, для сводки — summary.
         """
         if chart != "none" and not by_member and group_by == "none":
             if chart in ("donut", "ranking") and metric in ("downloads", "bot_downloads_total") and source == "all":

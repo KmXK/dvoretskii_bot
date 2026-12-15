@@ -322,7 +322,8 @@ class AiRouterHandler(Feature):
                 # read_messages budgets the whole transcript before encoding, preserving valid JSON.
                 if name == "read_messages":
                     history_read = True
-                    if data["returned"] == 1 and data["messages"][0].get("link"):
+                    if (data["requested"] == 1 and data["returned"] == 1
+                            and not data["partial"] and data["messages"][0].get("link")):
                         source_row = data["messages"][0]
                 elif len(observation) > 6000:
                     observation = observation[:6000] + "… (результат сокращён)"
