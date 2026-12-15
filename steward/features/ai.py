@@ -1,4 +1,4 @@
-from steward.framework import Feature, FeatureContext, on_init, subcommand
+from steward.framework import Feature, FeatureContext, on_init, subcommand, tool
 from steward.helpers.ai import (
     BUTLER_PROMPT,
     Model,
@@ -10,7 +10,7 @@ from steward.helpers.ai_context import (
     execute_ai_request_streaming,
     register_ai_handler,
 )
-from steward.helpers.ai_images import direct_photo
+from steward.helpers.ai_images import ImageAction, direct_photo, verify_image_request
 from steward.helpers.tg_streaming import stream_reply
 from steward.helpers.tg_update_helpers import local_reply
 from steward.helpers.thinking import ensure_cached as ensure_thinking_phrases
@@ -55,6 +55,12 @@ class AIFeature(Feature):
     agent = None
     command = "ai"
     description = "Поговорить с ИИ"
+
+    @tool(status="Проверяю просьбу об изображении…")
+    async def render_image(self, ctx, action: ImageAction):
+        """Прислать одну картинку по прямой просьбе. create — новая, edit — правка фото из ветки.
+        Принимай просьбы в форме вопроса. Текст и источник возьмёт бот. Для обсуждений и реакций не вызывай."""
+        return await verify_image_request(ctx, action)
 
     @on_init
     async def _register(self):

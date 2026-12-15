@@ -19,7 +19,9 @@ from steward.helpers.agent_protocol import parse_action
 from steward.helpers.ai import Model, get_prompt, make_text_query, uses_openai_functions
 from steward.helpers.ai_address import BUTLER_ADDRESS, is_direct_request
 from steward.helpers.ai_context import prepare_dialogue, remember_ai_reply
-from steward.helpers.ai_images import direct_photo, draw, image_request
+from steward.helpers.ai_images import (
+    EditSource, ImageRequest, can_request_image, direct_photo, draw, image_command,
+)
 from steward.helpers.ai_mentions import send_mention_response
 from steward.helpers.analytics_chart import ChartReport
 from steward.helpers.limiter import Duration, check_limit
@@ -140,7 +142,7 @@ class AiRouterHandler(Feature):
         if not ctx.message.text and not picture(ctx.message):
             return False
 
-        drawing = image_request(ctx, question)
+        drawing = image_command(ctx, question)
         if (drawing or direct_photo(ctx.message)) and not ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature):
             await ctx.reply("Функция выключена в этом чате. /settings", markdown=False)
             return True
@@ -149,22 +151,26 @@ class AiRouterHandler(Feature):
         check_limit("ai_router_user", 5, 30 * Duration.SECOND, name=str(ctx.user_id))
         async with reply_progress(ctx.message) as progress:
             try:
-                if drawing:
-                    async with asyncio.timeout(180):
-                        sent = await draw(ctx, question, progress)
-                        await remember_ai_reply(ctx, sent, "ai")
-                else:
+                source = None
+                if drawing is None:
+                    source = EditSource()
                     async with asyncio.timeout(60):
-                        await self._run(ctx, question, progress)
+                        drawing = await self._run(ctx, question, progress, source)
+                if isinstance(drawing, ImageRequest):
+                    # A terminal image response has its own deadline and never re-enters the planner.
+                    async with asyncio.timeout(180):
+                        sent = await draw(ctx, question, progress, drawing, source)
+                        await remember_ai_reply(ctx, sent, "ai")
             except Exception:
                 logger.exception("Agent request failed")
                 if not progress.finished:
                     await progress.finish("Не удалось обработать обращение. Попробуй чуть позже.")
         return True
 
-    async def _run(self, ctx, question, progress):
+    async def _run(self, ctx, question, progress, source) -> ImageRequest | None:
         prepared = await prepare_dialogue(
-            ctx, question, include_photos=ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature),
+            ctx, question, edit_source=source,
+            include_photos=ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature),
         )
         messages, candidates = prepared
         session = FunctionSession(ctx.user_id, messages) if uses_openai_functions() else None
@@ -174,6 +180,8 @@ class AiRouterHandler(Feature):
             history = [("user", _request(ctx.message, question))]
             candidates = []
         decision = await self._plan(ctx, history, progress, session, candidates)
+        if isinstance(decision, ImageRequest):
+            return decision
         if isinstance(decision, Proposal):
             await self._confirm(ctx, decision, progress)
             return
@@ -213,6 +221,7 @@ class AiRouterHandler(Feature):
 
     async def _plan(self, ctx, history, progress, session, candidates):
         used = set()
+        allow_image = can_request_image(ctx)
 
         def publish_error():
             if used and not used.issubset(self._available(ctx)):
@@ -221,6 +230,8 @@ class AiRouterHandler(Feature):
         progress.publish_error = publish_error
         for _ in range(MAX_STEPS):
             offered = self._available(ctx)
+            if used or not allow_image:
+                offered.pop("render_image", None)
             if session:
                 # After a read, buffer the reply until access has been checked again.
                 preview = None if used or candidates else progress.preview
@@ -245,6 +256,9 @@ class AiRouterHandler(Feature):
                 if name not in offered or name not in current:
                     raise ValueError("Инструмент недоступен. Уточни запрос или выбери доступное действие.")
                 feature, tool = current[name]
+                if name == "render_image":
+                    # No retries with a different action after a rejected intent check.
+                    allow_image = False
                 args = tool.arguments(args)
                 if tool.confirm is not None:
                     preview = tool.preview(feature, ctx, args)
@@ -257,6 +271,8 @@ class AiRouterHandler(Feature):
                     data = await tool.func(feature, ctx, **args)
                 finally:
                     progress.status = "Готовлю ответ…"
+                if isinstance(data, ImageRequest):
+                    return data
                 if isinstance(data, ChartReport):
                     # Only the trusted renderer can produce a final chart. Never send its bytes to the model.
                     return data
