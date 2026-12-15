@@ -1,12 +1,17 @@
 import {
+  CustomBlending,
   DataTexture,
-  FloatType,
+  DataUtils,
+  HalfFloatType,
+  LinearFilter,
   Matrix4,
   Mesh,
+  OneMinusSrcAlphaFactor,
   PlaneGeometry,
-  RedFormat,
+  RGFormat,
   ShaderMaterial,
   Vector3,
+  ZeroFactor,
 } from 'three'
 
 // Depth pixels can be rotated and cropped relative to the camera. Compute the
@@ -81,8 +86,8 @@ function depthFilter(width, height) {
   return { result, update, reset }
 }
 
-// Write only confirmed real foreground into the depth buffer before the lawn.
-// A nearer virtual object still wins the depth test.
+// Draw last, fading the premultiplied park colour and alpha together. The
+// normal depth test protects any virtual geometry in front of the real object.
 export function depthMask(park, eye) {
   const uniforms = {
     image: { value: null },
@@ -91,7 +96,11 @@ export function depthMask(park, eye) {
   }
   const material = new ShaderMaterial({
     uniforms,
-    colorWrite: false,
+    transparent: true,
+    depthWrite: false,
+    blending: CustomBlending,
+    blendSrc: ZeroFactor,
+    blendDst: OneMinusSrcAlphaFactor,
     vertexShader: `
       uniform mat4 depthUV;
       varying vec2 sampleUV;
@@ -106,28 +115,36 @@ export function depthMask(park, eye) {
       varying vec2 sampleUV;
       void main() {
         if (any(lessThan(sampleUV, vec2(0.))) || any(greaterThan(sampleUV, vec2(1.)))) discard;
-        float d = texture2D(image, sampleUV).r;
-        if (!(d > 0.)) discard;
+        // Interpolate depth and coverage separately. Missing samples have
+        // zero weight, so they cannot pull the edge towards the camera.
+        vec2 stepUV = 0.45 / vec2(textureSize(image, 0));
+        vec2 sum = texture2D(image, sampleUV + stepUV).rg
+                 + texture2D(image, sampleUV - stepUV).rg
+                 + texture2D(image, sampleUV + vec2(stepUV.x, -stepUV.y)).rg
+                 + texture2D(image, sampleUV + vec2(-stepUV.x, stepUV.y)).rg;
+        float coverage = smoothstep(0.20, 0.80, 0.25 * sum.y);
+        if (coverage <= 0.) discard;
+        float d = sum.x / sum.y;
         vec4 clip = projection * vec4(0., 0., -d, 1.);
         gl_FragDepth = 0.5 * (clip.z / clip.w + 1.);
-        gl_FragColor = vec4(0.);
+        gl_FragColor = vec4(0., 0., 0., coverage);
       }`,
   })
   const mesh = new Mesh(new PlaneGeometry(2, 2), material)
   // Three assigns layer 1 to the first XR view and 2 to the second.
   mesh.layers.set(eye + 1)
   mesh.frustumCulled = false
-  mesh.renderOrder = -1
+  mesh.renderOrder = 100
   mesh.visible = false
   park.add(mesh)
   let filter, lastTime
   const uv = new Vector3()
   function getDepthInMeters(u, v) {
     uv.set(u, v, 0).applyMatrix4(uniforms.depthUV.value)
-    const { width, height, data } = uniforms.image.value.image
+    const { width, height } = uniforms.image.value.image
     const x = Math.floor(uv.x * width),
       y = Math.floor(uv.y * height)
-    return x >= 0 && x < width && y >= 0 && y < height ? data[y * width + x] : 0
+    return x >= 0 && x < width && y >= 0 && y < height ? filter.result[y * width + x] : 0
   }
   function update(view, depth, format, time) {
     const matrix = uniforms.depthUV.value
@@ -141,13 +158,21 @@ export function depthMask(park, eye) {
     if (!filter || texture.image.width !== width || texture.image.height !== height) {
       texture?.dispose()
       filter = depthFilter(width, height)
-      texture = new DataTexture(filter.result, width, height, RedFormat, FloatType)
+      // RG16F supports linear filtering in WebGL2 without float-linear extensions.
+      texture = new DataTexture(new Uint16Array(width * height * 2), width, height, RGFormat, HalfFloatType)
+      texture.minFilter = texture.magFilter = LinearFilter
       uniforms.image.value = texture
     } else if (lastTime === undefined || time - lastTime > 200) filter.reset()
     lastTime = time
     matrix.fromArray(depth.normDepthBufferFromNormView.matrix)
     const samples = format === 'float32' ? new Float32Array(data) : new Uint16Array(data)
     filter.update(view, matrix, samples, depth.rawValueToMeters, park.position.y)
+    const packed = texture.image.data
+    for (let i = 0; i < filter.result.length; i++) {
+      const d = filter.result[i]
+      packed[2 * i] = DataUtils.toHalfFloat(d)
+      packed[2 * i + 1] = d ? DataUtils.toHalfFloat(1) : 0
+    }
     texture.needsUpdate = true
     uniforms.projection.value.fromArray(view.projectionMatrix)
     mesh.visible = true

@@ -184,3 +184,53 @@
     font-size: 13px;
   }
 }
+
+.park-hearts {
+  position: absolute;
+  pointer-events: none;
+  width: 0;
+  height: 0;
+}
+.park-hearts svg {
+  position: absolute;
+  width: 60px;
+  height: 60px;
+  left: -30px;
+  bottom: 4px;
+  fill: #ff386d;
+  stroke: #fff3e4;
+  stroke-width: 1.3;
+  filter: drop-shadow(0 3px 2px #8f183e55);
+  animation: park-love 1.25s ease-out infinite both;
+}
+.park-hearts svg:nth-child(2) {
+  --spread: -38px;
+  --spin: -18deg;
+  --size: 0.63;
+  fill: #ff7ca3;
+  animation-delay: 0.14s;
+}
+.park-hearts svg:nth-child(3) {
+  --spread: 39px;
+  --spin: 18deg;
+  --size: 0.74;
+  fill: #ff5b73;
+  animation-delay: 0.25s;
+}
+@keyframes park-love {
+  0% {
+    opacity: 0;
+    transform: translateY(20px) scale(0.25);
+  }
+  24% {
+    opacity: 1;
+    transform: translate(var(--spread, 0px), -6px) rotate(var(--spin, 0deg)) scale(var(--size, 1));
+  }
+  65% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--spread, 0px), -64px) rotate(var(--spin, 0deg)) scale(var(--size, 1));
+  }
+}

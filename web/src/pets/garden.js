@@ -8,6 +8,49 @@ const clamp = T.MathUtils.clamp
 const vec = (x = 0, y = 0) => new T.Vector2(x, y)
 const damp = (dt, rate) => 1 - Math.exp(-dt * rate)
 const yaw = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
+// Steer along the tangents of the obstacles ahead. A cluster of depth samples
+// contributes one blocked angular interval, not a series of separate turns.
+function detour(a, obstacles, force, scale) {
+  const x = a.at.x,
+    z = a.at.y / tilt
+  const fx = force.x,
+    fz = force.y / tilt
+  const speed = Math.hypot(fx, fz)
+  const target = Math.hypot(a.goal.x - x, a.goal.y / tilt - z)
+  let left = 0,
+    right = 0,
+    pushX = 0,
+    pushZ = 0
+  for (const obstacle of obstacles) {
+    const dx = obstacle.x - x,
+      dz = obstacle.z - z
+    const radius = obstacle.radius + scale * 1.8
+    const distance = Math.hypot(dx, dz)
+    if (distance < radius) {
+      const strength = (8 * (radius - distance)) / Math.max(distance, 0.001)
+      pushX -= distance ? dx * strength : -8 * radius
+      pushZ -= dz * strength
+    }
+    if (!speed || distance > radius + 3 * scale || distance > target + radius) continue
+    const along = (dx * fx + dz * fz) / speed
+    const across = (dx * fz - dz * fx) / speed
+    const clearance = radius + 0.27 * scale
+    if (along <= 0 || Math.abs(across) >= clearance || along > target) continue
+    const center = Math.atan2(across, along)
+    const arc = Math.asin(Math.min(1, clearance / distance))
+    const weight = 1 - T.MathUtils.smoothstep(distance - radius, 1.2 * scale, 3 * scale)
+    left = Math.min(left, (center - arc) * weight)
+    right = Math.max(right, (center + arc) * weight)
+  }
+  // Prefer the same side as the previous frame when two routes are similar.
+  if (!left && !right) a.side = 0
+  else if (!a.side || (a.side > 0 ? right + left : -left - right) > 0.65) a.side = right < -left ? 1 : -1
+  const turn = a.side > 0 ? right : left
+  const sin = Math.sin(turn),
+    cos = Math.cos(turn)
+  force.set(fx * cos + fz * sin + pushX, (fz * cos - fx * sin + pushZ) * tilt)
+}
+
 export function garden(animals, ball, park) {
   const count = animals.length
   const runners = animals.map((a, i) => ({
@@ -110,6 +153,7 @@ export function garden(animals, ball, park) {
   }
   function advance(dt) {
     elapsed += dt
+    if (park?.affection > 0) park.affection = Math.max(0, park.affection - dt)
     age += dt
     motion.step(dt)
     aim.set(ball.position.x, ball.position.z * tilt)
@@ -149,7 +193,7 @@ export function garden(animals, ball, park) {
           : scale * (park ? Math.min(3.2, 6.3 / Math.sqrt(count)) : Math.min(1.63, 3.8 / Math.sqrt(count)))
       wander.set(Math.sin(direction) * range, Math.cos(direction) * range * tilt)
       a.goal.copy(a.home).add(wander)
-      const lure = park?.lure
+      const lure = park?.lure ?? park?.finger
       if (lure) {
         a.goal.set(lure.x, lure.z * tilt)
       } else if (chasing) {
@@ -172,19 +216,8 @@ export function garden(animals, ball, park) {
         if (distance < space)
           force.addScaledVector(delta, (4.4 * (space - distance)) / Math.max(0.001, distance))
       }
-      // Depth samples and the movable mushroom are in unprojected lawn coordinates.
-      if (park) {
-        for (const obstacle of park.obstacles) {
-          const dx = a.at.x - obstacle.x
-          const dz = a.at.y / tilt - obstacle.z
-          const distance = Math.hypot(dx, dz)
-          const gap = obstacle.radius + scale * 1.8 - distance
-          if (gap <= 0) continue
-          const strength = (8 * gap) / Math.max(distance, 0.001)
-          force.x += distance ? dx * strength : 8 * gap
-          force.y += dz * strength * tilt
-        }
-      }
+      if (park?.obstacles.length) detour(a, park.obstacles, force, scale)
+      else a.side = 0
       // Steering is calculated on the ground, not the foreshortened
       // screen. A pet can brake and pivot, but never translate sideways.
       // Leave a ball diameter between the longest pet and the fence.
@@ -233,7 +266,7 @@ export function garden(animals, ball, park) {
       a.phase += dt * cadence
       a.pet.animate(
         t + phase,
-        lure && distance < 1.8 ? 0.7 : 0,
+        park?.stroked === a.pet && park.affection > 0 ? 1 : lure && distance < 1.8 ? 0.7 : 0,
         0,
         Math.sin(a.phase) * stride,
         0,

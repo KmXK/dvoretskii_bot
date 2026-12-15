@@ -11,16 +11,23 @@ export function tablePose(frame, source, space) {
   }
 }
 
-export function parkXR(renderer, overlay, park, marker, input, play, status, tap) {
+export function parkXR(renderer, overlay, park, marker, input, play, status, tap, report = () => {}) {
   const xr = renderer.xr
   xr.enabled = true
   xr.setReferenceSpaceType('local')
   xr.setFramebufferScaleFactor(0.85)
   let session, source, disposed, pending, placed, lastSample, handSource
-  let occlude = true
+  let occlude = true,
+    vision,
+    hands,
+    generation = 0
   const inverse = new Matrix4()
   const masks = []
   function clearMasks() {
+    generation++
+    vision?.dispose()
+    vision = null
+    report(null)
     for (const mask of masks) mask.dispose()
     masks.length = 0
   }
@@ -47,6 +54,21 @@ export function parkXR(renderer, overlay, park, marker, input, play, status, tap
     marker.visible = false
     placed = park.visible = true
     status(hasDepth() ? 'placedDepth' : 'placed')
+    if (hands) {
+      if (!session.enabledFeatures?.includes('camera-access')) {
+        if (!session.enabledFeatures?.includes('hand-tracking')) report('failed')
+        return
+      }
+      const id = generation
+      report('loading')
+      import('./parkVision.js')
+        .then(({ parkVision }) => {
+          if (id === generation) vision = parkVision(renderer, input, inverse, report, park)
+        })
+        .catch(() => {
+          if (id === generation) report('failed')
+        })
+    }
   }
   function select(event) {
     if (session.domOverlayState) return
@@ -88,7 +110,7 @@ export function parkXR(renderer, overlay, park, marker, input, play, status, tap
     return current?.end().catch(() => {})
   }
 
-  async function start(basic = false) {
+  async function start(basic = false, withHands = false) {
     if (session || pending || disposed) return
     // requestSession cannot be aborted. Retire this attempt on timeout and close
     // any session it delivers later without disturbing a retry or camera preview.
@@ -101,6 +123,8 @@ export function parkXR(renderer, overlay, park, marker, input, play, status, tap
         optionalFeatures: ['dom-overlay'],
         domOverlay: { root: overlay },
       }
+      hands = withHands
+      if (hands) options.optionalFeatures.push('camera-access')
       if (!basic) {
         options.optionalFeatures.push('depth-sensing', 'hand-tracking')
         options.depthSensing = {
@@ -138,6 +162,7 @@ export function parkXR(renderer, overlay, park, marker, input, play, status, tap
     const space = xr.getReferenceSpace()
     const pose = frame.getViewerPose(space)
     if (!source || !pose) {
+      vision?.update(null, time, false)
       input.reset()
       play.obstacles = []
       if (marker.visible) {
@@ -180,7 +205,12 @@ export function parkXR(renderer, overlay, park, marker, input, play, status, tap
       input.hand()
       handSource = closest?.controller
     }
-    if (closest) input.hand(closest.thumb, closest.index)
+    if (closest) {
+      vision?.dispose()
+      vision = null
+      if (hands) report('native')
+      input.hand(closest.thumb, closest.index)
+    } else if (vision && pose.views[0]) vision.update(pose.views[0], time, occlude)
     if (!hasDepth()) return
     // Refresh occlusion every frame. Steering can use a slower, coarser sample.
     for (const [eye, view] of pose.views.entries()) {

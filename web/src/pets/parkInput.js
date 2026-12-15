@@ -28,6 +28,22 @@ export function obstaclesFromDepth(view, depth, inversePark) {
   return [...cells.values()].filter((cell) => cell.count >= 2)
 }
 
+// A phone camera reports a 2D silhouette. Scale the gap by palm size so a
+// pinch works at different distances, then pick along the fingertip ray.
+export function fingerRay(points, aspect, unproject, toPark) {
+  const thumb = points[4],
+    index = points[8]
+  const distance = (a, b) => Math.hypot((a.x - b.x) * aspect, a.y - b.y)
+  const palm = Math.max(distance(points[5], points[17]), distance(points[0], points[9]))
+  if (!(palm > 0.035)) return
+  const gap = distance(thumb, index) / palm
+  const x = gap < 0.45 ? (thumb.x + index.x) / 2 : index.x
+  const y = gap < 0.45 ? (thumb.y + index.y) / 2 : index.y
+  const direction = new Vector3(x * 2 - 1, 1 - y * 2, 0).applyMatrix4(unproject).normalize()
+  const ray = new Ray(new Vector3(), direction).applyMatrix4(toPark)
+  if (ray.direction.y < -0.08) return { ray, gap }
+}
+
 export function parkInput(animals, play) {
   const floor = new Plane(new Vector3(0, 1, 0))
   const ray = new Ray()
@@ -96,11 +112,55 @@ export function parkInput(animals, play) {
     if (hit) return hit
   }
 
+  let lastFinger
+  function approach(point, animal) {
+    if (Math.abs(point.x) > edgeX || Math.abs(point.z) > edgeZ) {
+      lastFinger = play.finger = null
+      return 'looking'
+    }
+    const travel = lastFinger?.distanceTo(point) ?? 0
+    if (animal && travel > 0.12 && travel < 1.8) {
+      play.stroked = animal
+      play.affection = 0.85
+    }
+    lastFinger = point.clone()
+    play.finger = point
+    return animal && play.affection > 0 ? 'stroke' : 'following'
+  }
+
+  function fingers({ ray, gap }) {
+    if (touches.size) return 'looking'
+    const hit = ray.intersectPlane(floor, new Vector3())
+    if (!hit) {
+      hand()
+      return 'looking'
+    }
+    const animal = nearest((p) => ray.distanceToPoint(p))
+    if (gap > 0.48) pinching = false
+    if (!pinching && gap < 0.29) {
+      pinching = true
+      lastFinger = play.finger = null
+      if (animal) lift(animal, animal.root.position, true)
+    }
+    if (!pinching) {
+      if (play.held?.hand) play.held = null
+      return approach(hit, animal)
+    }
+    if (!play.held?.hand) return 'miss'
+    // Keep the lifted body on the pinch ray even at an oblique viewing angle.
+    const height = 1.55 + 1.3 * play.held.animal.root.scale.x
+    hit.addScaledVector(ray.direction, height / ray.direction.y)
+    hit.y = 1.55
+    play.held.point.lerp(hit, 0.58)
+    return 'held'
+  }
+
   // Hysteresis prevents hand-tracking jitter from repeatedly dropping a pet.
   function hand(thumb, index) {
     if (touches.size) return
     if (!thumb || !index) {
       if (play.held?.hand) play.held = null
+      lastFinger = play.finger = null
       pinching = false
       return
     }
@@ -109,10 +169,14 @@ export function parkInput(animals, play) {
     if (distance > 0.04) {
       pinching = false
       play.held = null
-      return
+      return approach(
+        index,
+        nearest((p) => p.distanceTo(index)),
+      )
     }
     if (!pinching && distance < 0.024) {
       pinching = true
+      lastFinger = play.finger = null
       const animal = nearest((p) => point.distanceTo(p))
       if (animal) lift(animal, point, true)
     }
@@ -123,8 +187,10 @@ export function parkInput(animals, play) {
   }
   function reset() {
     touches.clear()
+    lastFinger = play.finger = play.stroked = null
+    play.affection = 0
     previous = tap = play.held = null
     pinching = false
   }
-  return { touch, release, hand, reset }
+  return { touch, release, hand, fingers, reset }
 }

@@ -6,7 +6,7 @@ import { height, width, edgeX, edgeZ, corner, landscape, mushroom, placementMark
 import { parkInput } from './parkInput.js'
 import { parkXR } from './parkXR.js'
 
-export function createPark(canvas, overlay, pets, ball, status) {
+export function createPark(canvas, overlay, pets, ball, status, report, hearts) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true })
   const world = new T.Scene()
   const park = new T.Group()
@@ -48,9 +48,25 @@ export function createPark(canvas, overlay, pets, ball, status) {
     } else motion.toss(point.x / width + 0.5, (point.z * tilt) / height + 0.634)
   }
 
+  // Project after rendering so the hearts use this frame's XR camera.
+  const heartPoint = new T.Vector3()
+  function updateHearts(lens) {
+    if (!hearts) return
+    const pet = play.stroked
+    if (!park.visible || !pet || !play.affection || !lens) {
+      hearts.hidden = true
+      return
+    }
+    heartPoint.set(0, 2.45, 0).applyMatrix4(pet.root.matrixWorld).project(lens)
+    hearts.hidden = Math.abs(heartPoint.z) > 1 || Math.abs(heartPoint.x) > 1 || Math.abs(heartPoint.y) > 1
+    hearts.style.left = (heartPoint.x + 1) * 50 + '%'
+    hearts.style.top = (1 - heartPoint.y) * 50 + '%'
+    hearts.style.opacity = Math.min(1, play.affection * 4)
+  }
+
   const camera = new T.PerspectiveCamera(36, 1, 0.1, 200)
   const xrCamera = new T.PerspectiveCamera(50, 1, 0.02, 12)
-  const ar = parkXR(renderer, overlay, park, marker, input, play, status, tap)
+  const ar = parkXR(renderer, overlay, park, marker, input, play, status, tap, report)
   function aim() {
     const distance = Math.max(31, 34 / camera.aspect)
     const sin = Math.abs(Math.sin(angle)),
@@ -144,6 +160,7 @@ export function createPark(canvas, overlay, pets, ball, status) {
         animal.shade.position.y = 0.018 - animal.root.position.y / animal.root.scale.x
     }
     renderer.render(world, frame ? xrCamera : camera)
+    updateHearts(frame ? renderer.xr.getCamera().cameras[0] : camera)
   })
 
   return {

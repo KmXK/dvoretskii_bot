@@ -1,10 +1,21 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Group, Matrix4, PerspectiveCamera, Ray, Vector3 } from 'three'
+import {
+  DataUtils,
+  Group,
+  LinearFilter,
+  Matrix4,
+  OneMinusSrcAlphaFactor,
+  PerspectiveCamera,
+  Ray,
+  Vector3,
+  ZeroFactor,
+} from 'three'
 import { garden } from '../src/pets/garden.js'
 import { height, unit, width, depth, edgeX, edgeZ, placementMarker } from '../src/pets/parkModel.js'
-import { parkInput, obstaclesFromDepth } from '../src/pets/parkInput.js'
+import { fingerRay, parkInput, obstaclesFromDepth } from '../src/pets/parkInput.js'
 import { parkXR, tablePose } from '../src/pets/parkXR.js'
+import { predictHand } from '../src/pets/parkHandMask.js'
 import { depthMask } from '../src/pets/parkDepth.js'
 import { parkCamera } from '../src/pets/parkCamera.js'
 
@@ -313,7 +324,7 @@ test('rotated, sloped tabletop is excluded, while a raised patch steers pets and
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
       const lifted = x >= 23 && x < 30 && y >= 33 && y < 41
-      const slope = (1 - (2 * (x + 0.5) / n - 1) / view.projectionMatrix[5]) * Math.SQRT1_2
+      const slope = (1 - ((2 * (x + 0.5)) / n - 1) / view.projectionMatrix[5]) * Math.SQRT1_2
       pixels[y * n + x] = (lifted ? 0.54 : 0.65) / slope
     }
   }
@@ -322,7 +333,9 @@ test('rotated, sloped tabletop is excluded, while a raised patch steers pets and
   assert.ok(mask.getDepthInMeters(0.6, 0.6) > 0)
   assert.equal(mask.getDepthInMeters(0.4, 0.6), 0)
   const data = mask.mesh.material.uniforms.image.value.image.data
-  assert.equal(data.filter(Boolean).length, 7 * 8 - 4)
+  const weights = data.filter((_, i) => i % 2)
+  assert.equal(weights.filter(Boolean).length, 7 * 8 - 4)
+  assert.ok(weights.every((w) => !w || w === DataUtils.toHalfFloat(1)))
   const inverse = new Matrix4().makeScale(unit, unit, unit).invert()
   assert.ok(obstaclesFromDepth(view, mask, inverse).length > 0)
   mask.dispose()
@@ -336,7 +349,10 @@ test('occlusion uses each eye’s own depth buffer and releases it on resize or 
   const { material } = left.mesh
   assert.ok(left.mesh.visible && !right.mesh.visible)
   assert.ok(!left.mesh.layers.test(right.mesh.layers))
-  assert.ok(material.depthWrite && !material.colorWrite && left.mesh.renderOrder < 0)
+  assert.ok(material.depthTest && !material.depthWrite && material.transparent && left.mesh.renderOrder > 0)
+  assert.equal(material.blendSrc, ZeroFactor)
+  assert.equal(material.blendDst, OneMinusSrcAlphaFactor)
+  assert.equal(material.uniforms.image.value.magFilter, LinearFilter)
   const { image } = material.uniforms
   const texture = image.value
   let freed = false
@@ -345,7 +361,7 @@ test('occlusion uses each eye’s own depth buffer and releases it on resize or 
   })
   left.update(view, { ...depth, width: 3, height: 3 }, 'luminance-alpha', 33)
   assert.ok(freed)
-  assert.equal(image.value.image.data.length, 9)
+  assert.equal(image.value.image.data.length, 18)
   left.dispose()
   right.dispose()
   assert.equal(park.children.length, 0)
@@ -427,4 +443,93 @@ test('camera stops video tracks on close and when permission arrives after cance
   assert.equal(stopped, 2)
   assert.equal(video.srcObject, null)
   assert.equal(modes.at(-1), 'preview')
+})
+
+test('a head-on approach curves around the mushroom and returns to the target', () => {
+  const { position, play, step } = setup()
+  const z = position.z
+  const obstacle = { x: 0, z: z + 2.8, radius: 0.6 }
+  play.obstacles.push(obstacle)
+  play.lure = new Vector3(0, 0, z + 4.8)
+  let min = Infinity,
+    bend = 0
+  for (let i = 0; i < 540; i++) {
+    step(1)
+    min = Math.min(min, Math.hypot(position.x, position.z - obstacle.z))
+    bend = Math.max(bend, Math.abs(position.x))
+  }
+  assert.ok(min > 1.45, min)
+  assert.ok(bend > 1.6, bend)
+  assert.ok(position.distanceTo(play.lure) < 0.6, position.toArray().join(','))
+})
+
+test('camera finger coordinates are relative to palm size and unproject the capture pose', () => {
+  const view = new PerspectiveCamera(50, 0.6, 0.02, 10)
+  view.position.set(1, 0.65, 1)
+  view.rotation.x = -Math.PI / 2
+  view.updateMatrixWorld()
+  const toPark = new Matrix4()
+    .makeScale(unit, unit, unit)
+    .setPosition(1, 0, 1)
+    .invert()
+    .multiply(view.matrixWorld)
+  function sample(size) {
+    const points = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.5 }))
+    points[0].y += size
+    points[4].x -= size * 0.1
+    points[8].x += size * 0.1
+    return fingerRay(points, view.aspect, view.projectionMatrixInverse, toPark)
+  }
+  assert.equal(sample(0.01), undefined)
+  const { ray, gap } = sample(0.2)
+  assert.ok(Math.abs(gap - sample(0.4).gap) < 1e-6)
+  assert.ok(gap < 0.29)
+  assert.ok(ray.distanceToPoint(new Vector3(0, 0, 0)) < 1e-6)
+})
+
+test('camera gestures attract, stroke, pinch, carry, release and recover from loss of the hand', () => {
+  const { play, position, animal, step, input } = setup()
+  const z = position.z
+  const fingers = (x, gap) =>
+    input.fingers({ ray: new Ray(new Vector3(x, 10, z), new Vector3(0, -1, 0)), gap })
+  assert.equal(fingers(0, 0.8), 'following')
+  assert.equal(fingers(0.35, 0.8), 'stroke')
+  assert.equal(play.stroked, animal)
+  assert.ok(play.affection > 0)
+  assert.equal(fingers(0.1, 0.18), 'held')
+  assert.equal(play.finger, null)
+  for (let i = 0; i < 10; i++) {
+    assert.equal(fingers(2, 0.38), 'held')
+    step(4)
+  }
+  assert.ok(position.y > 1.4 && position.x > 1.9)
+  fingers(2, 0.6)
+  assert.equal(play.held, null)
+  step(40)
+  assert.equal(position.y, 0)
+  assert.equal(play.affection, 0)
+  assert.equal(fingers(-4, 0.1), 'miss')
+  assert.equal(fingers(2, 0.1), 'miss')
+  fingers(2, 0.7)
+  assert.equal(fingers(2, 0.1), 'held')
+  input.hand()
+  assert.equal(play.held, null)
+  fingers(-2, 0.7)
+  step(180)
+  assert.ok(position.x < 1)
+  input.reset()
+  assert.ok(!play.finger && !play.held && !play.stroked)
+})
+
+test('hand silhouette leads smooth motion without extrapolating jitter, jumps or stale samples', () => {
+  const pose = (x) => Array.from({ length: 21 }, () => ({ x, y: 0.5 }))
+  const current = pose(0.5)
+  for (const old of [undefined, pose(0.499), pose(0.03)]) {
+    assert.equal(predictHand(current, old, 0.5, 35, 30), current)
+  }
+  assert.equal(predictHand(current, pose(0.45), 0.5, 180, 30), current)
+  const moved = predictHand(current, pose(0.46), 0.5, 35, 35)
+  assert.ok(moved[8].x > 0.52 && moved[8].x < 0.54)
+  assert.equal(moved[8].y, 0.5)
+  assert.equal(current[8].x, 0.5)
 })

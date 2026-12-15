@@ -1,9 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Camera, Hand, Layers, LocateFixed, ScanLine, Trees, X } from 'lucide-react'
+import { ArrowLeft, Camera, Hand, Heart, Layers, LocateFixed, ScanLine, Trees, X } from 'lucide-react'
 import Art from './icons'
 import { createPark } from './park'
 import { parkCamera } from './parkCamera'
 import './park.css'
+
+const gestures = {
+  loading: 'Загружаем распознавание рук…',
+  failed: 'Распознавание рук недоступно. Переноси питомца двумя пальцами по экрану.',
+  looking: 'Покажи руку целиком над парком',
+  following: 'Проведи пальцем над питомцем или возьми его щипком',
+  stroke: '',
+  held: 'Разожми пальцы, чтобы отпустить',
+  miss: 'Разожми пальцы и повтори над питомцем',
+  native: 'Возьми питомца большим и указательным пальцами',
+}
 
 const notices = {
   timeout: 'AR не ответил за 12 секунд. Попробуй камеру без AR.',
@@ -24,8 +35,10 @@ export default function Park({ pets, ball, close, openBrowser }) {
     camera = useRef(),
     canvas = useRef(),
     overlay = useRef(),
+    hearts = useRef(),
     park = useRef()
   const [mode, setMode] = useState('preview')
+  const [gesture, setGesture] = useState(null)
   const [tool, setTool] = useState('ball')
   const [occlude, setOcclude] = useState(true)
   const scanning = mode === 'scan' || mode === 'ready'
@@ -41,7 +54,7 @@ export default function Park({ pets, ball, close, openBrowser }) {
       camera.current = parkCamera(video.current, (next) => {
         if (live) setMode(next)
       })
-      park.current = createPark(canvas.current, overlay.current, pets, ball, setMode)
+      park.current = createPark(canvas.current, overlay.current, pets, ball, setMode, setGesture, hearts.current)
       navigator.xr
         ?.isSessionSupported('immersive-ar')
         .then((ok) => {
@@ -73,6 +86,7 @@ export default function Park({ pets, ball, close, openBrowser }) {
   const external = !supported && openBrowser
   const notice =
     notices[mode] ||
+    (placed && gestures[gesture]) ||
     (!active &&
       !external &&
       !supported &&
@@ -82,6 +96,11 @@ export default function Park({ pets, ball, close, openBrowser }) {
       <video className="park-video" ref={video} muted playsInline hidden={mode !== 'camera'} />
       <canvas ref={canvas} aria-label="Питомцы на лужайке" />
       <div className="park-overlay" ref={overlay}>
+        <div className="park-hearts" ref={hearts} aria-hidden="true" hidden>
+          <Heart />
+          <Heart />
+          <Heart />
+        </div>
         <div className="park-top">
           {active || usingCamera || waiting ? (
             <button
@@ -146,6 +165,11 @@ export default function Park({ pets, ball, close, openBrowser }) {
               </button>
             </div>
           )}
+          {canStart && supported && (
+            <button className="park-video-button" onClick={() => park.current.ar.start(false, true)}>
+              <Hand size={19} /> AR с руками
+            </button>
+          )}
           {canStart && navigator.mediaDevices?.getUserMedia && (
             <button className="park-video-button" onClick={() => camera.current.start()}>
               <Camera size={19} /> Камера без AR
@@ -178,7 +202,7 @@ export default function Park({ pets, ball, close, openBrowser }) {
                   </button>
                 ))}
               </div>
-              {(!notice || tool === 'mushroom') && (!canStart || !supported) && (
+              {!gesture && (!notice || tool === 'mushroom') && (!canStart || !supported) && (
                 <span className="park-note">
                   {tool === 'mushroom'
                     ? 'Питомцы обходят грибок. Повторное касание убирает его.'
