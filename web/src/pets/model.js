@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { eyelids } from './expression'
 import { dirt, fibres, furMaterial } from './fur'
 import { bodyGeometry } from './walkers'
 import { heads, earShape, surface } from './shapes'
@@ -107,16 +108,17 @@ function eye(head, face, s, kind, small) {
   const socket = group(head, x, y, contact.point.z)
   socket.rotation.order = 'YXZ'
   socket.rotation.y = s * (rabbit ? 1.555 : 0.493)
-  socket.rotation.z = s * (rabbit ? 0.351 : 0.12)
-  const open = group(socket, 0, 0, rabbit ? -0.027 : 0)
-  const w = rabbit ? 0.085 : dog ? 0.124 : 0.14,
-    h = rabbit ? 0.085 : dog ? 0.125 : 0.133
+  socket.rotation.z = s * (rabbit ? 0.175 : 0.12)
+  const open = group(socket, 0, 0, rabbit ? -0.036 : 0)
+  const w = rabbit ? 0.073 : dog ? 0.124 : 0.14,
+    h = rabbit ? 0.094 : dog ? 0.125 : 0.133
   oval(open, '#321f1b', 0, 0, -0.013, w * 1.1, h * 1.08, 0.048)
   oval(open, rabbit ? '#1c1010' : dog ? '#774328' : '#9a934c', 0, 0, 0.001, w, h, 0.051, 0.035)
-  if (!rabbit) oval(open, '#170f11', 0, 0.016, 0.018, dog ? 0.1 : 0.096, 0.108, 0.046, 0.048)
+  const gaze = rabbit ? open : group(open)
+  if (!rabbit) oval(gaze, '#170f11', 0, 0.009, 0.018, dog ? 0.097 : 0.086, 0.104, 0.046, 0.048)
   if (!small) {
     oval(
-      open,
+      gaze,
       rabbit ? '#fff2db' : '#fff4de',
       -0.032,
       0.033,
@@ -126,19 +128,23 @@ function eye(head, face, s, kind, small) {
       0.004,
       -1,
     )
-    if (!rabbit) oval(open, '#e5bf96', 0.038, -0.05, 0.053, 0.009, 0.009, 0.005, -1)
+    if (!rabbit) oval(gaze, '#e5bf96', 0.038, -0.05, 0.053, 0.009, 0.009, 0.005, -1)
   }
   const closed = line(
     socket,
     '#492d22',
     [
-      [-w, 0.002, -0.004],
-      [0, -0.021, 0.025],
-      [w, 0.005, 0],
+      [-w, 0.002, rabbit ? -0.004 : 0.026],
+      [0, rabbit ? -0.021 : 0.038, 0.031],
+      [w, 0.005, rabbit ? 0 : 0.026],
     ],
-    rabbit ? 0.005 : 0.009,
+    rabbit ? 0.005 : 0.012,
   )
-  return (blink) => {
+  return (blink, look) => {
+    if (!rabbit) {
+      gaze.position.x = 0.013 * look - s * 0.014
+      open.position.y = 0.019 * blink
+    }
     open.scale.y = Math.max(0.015, 1 - blink)
     open.visible = blink < 0.89
     closed.visible = !open.visible
@@ -171,17 +177,25 @@ function muzzle(head, face, kind, small) {
     if (dog && !small)
       for (const s of [-1, 1]) oval(nose, '#170e0e', s * 0.076, 0.012, 0.09, 0.028, 0.017, 0.016)
   }
+  // Drape the lip along the muzzle, including the raised cheek pads.
+  const lip = (x, dy) => {
+    ray.ray.origin.set(x, y + dy, 2)
+    return [x, dy, ray.intersectObject(face, false)[0].point.z - z + 0.018]
+  }
+  const corner = dog ? -0.145 : -0.1
+  if (!rabbit) line(nose, '#583333', [lip(0, -0.02), lip(0, corner * 0.6), lip(0, corner)], 0.008)
   for (const s of [-1, 1]) {
     if (!rabbit)
       line(
         nose,
-        '#643831',
+        '#63332a',
         [
-          [0, -0.11, 0.041],
-          [s * 0.088, -0.134, 0.043],
-          [s * 0.165, -0.112, 0.021],
+          lip(0, corner),
+          lip(s * 0.049, corner - 0.026),
+          lip(s * 0.098, corner - 0.031),
+          lip(s * 0.163, corner + 0.009),
         ],
-        0.009,
+        0.011,
       )
     if (kind === 2 && !small)
       for (let j = 0; j < 3; j++)
@@ -196,26 +210,15 @@ function muzzle(head, face, kind, small) {
           0.0033,
         )
   }
-  if (!rabbit)
-    line(
-      nose,
-      '#583333',
-      [
-        [0, -0.015, 0.026],
-        [0, -0.061, 0.042],
-        [0, -0.127, 0.035],
-      ],
-      0.008,
-    )
-  const tongue = dog ? oval(nose, '#ed8988', 0, -0.184, 0.024, 0.094, 0.123, 0.039) : null
+  const tongue = dog ? oval(nose, '#ed8988', ...lip(0, corner), 0.076, 0.096, 0.034) : null
   let pant = 0
   return (t, happy, dt) => {
     nose.position.y = y + 0.006 * Math.sin(t * 13) * (0.5 + 0.5 * Math.sin(t * 3))
     if (tongue) {
       pant += (Number(happy) - pant) * (1 - Math.exp(-dt * 12))
-      tongue.visible = pant > 0.04
-      tongue.scale.y = 0.123 * pant
-      tongue.position.y = -0.095 - 0.089 * pant + 0.007 * Math.sin(t * 13)
+      tongue.visible = pant > 0.12
+      tongue.scale.y = 0.092 * pant
+      tongue.position.y = corner - (0.089 - 0.007 * Math.sin(t * 13)) * pant
     }
   }
 }
@@ -283,16 +286,16 @@ export function createPet(parent, pet, dirty = false, small = false) {
     eyes.push(eye(head, face, s, kind, small))
     const attach = group(
       head,
-      s * (rabbit ? 0.419 : dog && !tall ? 0.501 : 0.402),
-      rabbit && !tall ? 0.367 : dog && !tall ? 0.352 : 0.391,
+      s * (rabbit ? (tall ? 0.419 : 0.397) : dog && !tall ? 0.501 : 0.402),
+      rabbit && !tall ? 0.393 : dog && !tall ? 0.352 : 0.391,
       0,
     )
     const ear = fur(attach, 'ear', earShape(kind, tall), 0, 0, 0, pet.ears)
     ear.scale.x = s
     if (rabbit && !tall) {
-      ear.scale.y = 0.978
+      ear.scale.y = 0.994
       ear.scale.z = 1.065
-      ear.position.z = 0.055
+      ear.position.z = 0.073
     }
     ears.push(attach)
     if (!small) {
@@ -314,8 +317,8 @@ export function createPet(parent, pet, dirty = false, small = false) {
         [-0.189, 0, 0, 0],
       ],
       0,
-      0.43,
-      -1.216,
+      0.339,
+      -1.392,
     )
     puff.rotation.x = -0.45
   }
@@ -337,7 +340,7 @@ export function createPet(parent, pet, dirty = false, small = false) {
     }
   }
   // After the reward hop the head tilts first, then the loose ear follows.
-  let landing = -Infinity
+  let landing = Infinity
   function celebrate(at) {
     landing = at
   }
@@ -350,11 +353,13 @@ export function createPet(parent, pet, dirty = false, small = false) {
     affection += (love - affection) * (1 - Math.exp(-dt * 12))
     // The tips of the ears follow the head with a short delay.
     relaxed += (affection - relaxed) * (1 - Math.exp(-dt * 7))
-    const blinkPhase = t * 1.32 + 0.41 * Math.sin(t * 0.92)
-    const blink = Math.max(affection, Math.pow(Math.max(0, Math.sin(blinkPhase)), 199))
+    const blink = Math.max(affection, eyelids(t, kind))
+    const look = Math.tanh(2.4 * Math.sin(t * (cat ? 1.38 : 1.08) + kind)) * (1 - affection)
+    const listen = Math.max(0, Math.cos(t * (cat ? 1.32 : 1.05) - kind)) ** 4 * (1 - affection)
     const breathing = Math.sin(t * 2.7)
     const age = t - landing
     const curious = tilt(age)
+    const attentive = T.MathUtils.smoothstep(age, 0.18, 1.05)
     const upright = T.MathUtils.smoothstep(age, -0.46, 0) * (1 - T.MathUtils.smoothstep(age, 0.26, 1.1))
     const settle = age > 0 && age < 0.3 ? Math.sin((age * Math.PI) / 0.3) ** 2 : 0
     const pressure = earSide * T.MathUtils.smoothstep(touchedUntil - t, 0, 0.2)
@@ -377,14 +382,18 @@ export function createPet(parent, pet, dirty = false, small = false) {
     head.rotation.y =
       (rabbit ? 0.092 : 0.059) * Math.sin(t * 1.24) + 0.118 * secret + 0.084 * turning + 0.135 * lean
     if (rabbit) {
-      body.scale.y += 0.079 * upright - 0.044 * settle
-      head.rotation.z += 0.151 * curious
-      head.rotation.x += 0.037 * curious - 0.195 * upright
-      head.rotation.y = T.MathUtils.lerp(head.rotation.y, -0.181, curious)
+      body.scale.y += 0.12 * upright - 0.044 * settle
+      head.rotation.z += 0.213 * curious
+      head.rotation.x -= 0.152 * attentive + 0.257 * upright
+      head.rotation.y = T.MathUtils.lerp(T.MathUtils.lerp(head.rotation.y, 0.137, upright), -0.247, curious)
       head.position.z = 0.865 + 0.051 * affection
+    } else {
+      head.rotation.z += (dog ? 0.161 : -0.077) * listen
+      head.rotation.y += 0.086 * look
+      head.rotation.x += (cat ? 0.057 : 0.023) * blink - 0.041 * listen
     }
     head.position.y = baseHeight - (rabbit ? 0.13 : 0.061) * affection + 0.015 * breathing + 0.029 * step ** 2
-    head.position.y += 0.131 * upright - 0.076 * settle - 0.039 * curious
+    head.position.y += 0.28 * upright - 0.069 * settle + 0.152 * attentive
     sniff(t, affection > 0.3 || jump > 0.1 || Math.sin(1.7 * t) > 0.485, dt)
     for (const m of coatLayers) {
       const u = m.material.uniforms
@@ -395,28 +404,36 @@ export function createPet(parent, pet, dirty = false, small = false) {
       u.secret.value = secret
     }
     for (const [i, s] of [-1, 1].entries()) {
-      eyes[i](blink)
+      eyes[i](blink, look)
       const lop = rabbit && !tall
       const swing = lop ? 0.049 : 0.025
       const flick = lop ? (1 - curious) * Math.max(0, Math.sin(t * 0.91 + i * 3.1)) ** 38 : 0
-      const liftEar = Math.max(0, s * lean) + (lop && s > 0 ? 0.84 * tilt(age - 0.118) : 0)
+      const earFollow = lop && s > 0 ? tilt(age - 0.085) : 0
+      const liftEar = Math.max(0, s * lean) + 1.17 * earFollow
       if (lop)
         for (const layer of flaps[i])
-          layer.material.uniforms.curl.value = 0.45 * flick + 0.272 * relaxed + 0.66 * liftEar
+          layer.material.uniforms.curl.value =
+            0.39 * flick + 0.215 * relaxed + 0.51 * Math.max(0, s * lean) + 1.36 * earFollow
       ears[i].rotation.z =
         s *
           (swing * Math.sin(t * 2.5 + i * 2.75) +
             (lop
-              ? 0.078 + 0.19 * flick + relaxed ** 2 * 0.203 + 0.128 * liftEar
+              ? 0.078 + 0.19 * flick + relaxed ** 2 * 0.203 + 0.058 * liftEar - (s < 0 ? 0.109 * curious : 0)
               : affection * (tall ? -0.21 : 0.239)) +
             jump * (lop ? 0.177 : 0.286) +
             step * (rabbit ? 0.122 : 0.053)) -
         turning * 0.024
+      if (!rabbit) {
+        const twitch = Math.max(0, Math.sin(t * 2.09 + i * 1.79)) ** 22
+        ears[i].rotation.y = -0.139 * look + s * (cat ? 0.248 : 0.098) * twitch
+        ears[i].rotation.z += s * ((cat ? 0.081 : 0.046) * twitch + 0.065 * listen)
+      }
+      if (lop) ears[i].rotation.y = s * (-0.23 * liftEar + 0.075 * relaxed)
       ears[i].rotation.x =
         0.045 * Math.sin(t * 3.1 + i) +
         0.14 * secret -
         0.065 * lift -
-        (lop ? 0.272 * relaxed + 0.079 * flick + (s < 0 ? 0.248 * curious : 0) : 0)
+        (lop ? 0.272 * relaxed + 0.079 * flick + (s < 0 ? 0.334 * curious : 0) : 0)
     }
   }
   animate(0)

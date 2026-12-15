@@ -57,7 +57,10 @@ export function dirt(part, dirty, skin) {
           const face = part === 'head' && z / size > 0.69 + wave && y / size < 0.66 + wave
           if (face || part === 'tail') {
             // The muzzle starts damp, so brushing it reveals the dry coat.
-            if (face) data[i + 3] = 192
+            if (face) {
+              data[i + 3] = 192
+              continue
+            }
             cells.delete(i)
             continue
           }
@@ -182,9 +185,9 @@ const vertexShader = `
       v.x+=.048*p.x*nose*sniff;
     }
     if(part==3 && curl!=0.){
-      float tip=smoothstep(.6,1.25,-p.y);
-      v.x+=.071*tip*curl;
-      v.y+=.124*tip*tip*curl;
+      float tip=smoothstep(.55,1.25,-p.y);
+      v.x+=(.069*tip+.26*tip*(p.x-.49))*curl;
+      v.y+=.162*tip*tip*curl;
     }
     if(part==2){
       float leg=1.-smoothstep(.1,kind==0?.45:.76,p.y);
@@ -269,7 +272,7 @@ const fragmentShader = `
     }
     float grain=(hash(floor((p.xy+p.z*.38)*261.))-.5)*.017;
     float wave=.02*sin(18.*y+6.*z)+.015*cos(27.*x-4.*y)+nap;
-    vec3 cream=vec3(1.,.876,.716);
+    vec3 cream=kind==0?vec3(1.,.853,.657):vec3(1.,.876,.716);
     vec3 c=base;
     float occlusion=1.;
     if(part==1){
@@ -295,23 +298,24 @@ const fragmentShader = `
       occlusion-=.17*spot(vec2(p.x*19.,(y+(kind==0?.365:.406))*11.))*smoothstep(.46,.79,z);
       if(kind==0){
         occlusion-=.09*spot(vec2((x-.517)*9.,(z-.105)*4.));
-        occlusion-=.092*spot(vec2((x-.408)*8.,(y-.099)*14.))*smoothstep(.2,.3,z);
+        occlusion-=.127*spot(vec2((x-.408)*8.,(y-.099)*14.))*smoothstep(.2,.3,z);
         // A short soft crease and a pale lower lid emerge when the eyes close.
         float lid=eyeY-.022-abs(x-.39)*.2;
         float falloff=smoothstep(.21,.41,z)*spot(vec2((x-.394)*11.,0.));
         occlusion+=falloff*lids*(.23*exp(-180.*lid*lid)-.29*exp(-2900.*(lid-.024)*(lid-.024)));
-        c=mix(c,cream,.28*falloff*exp(-140.*(eyeY+.087)*(eyeY+.087)));
-        c=mix(c,cream,.19*falloff*spot(vec2((x-.378)*6.,(eyeY-.159)*8.)));
+        c=mix(c,cream,.47*falloff*exp(-140.*(eyeY+.087)*(eyeY+.087)));
+        c=mix(c,cream,.27*falloff*spot(vec2((x-.378)*6.,(eyeY-.159)*8.)));
         float face=smoothstep(.495,.63,z);
         float philtrum=spot(vec2(x*61.,(y+.305)*27.));
         float wing=(y+.258-x*.612);
         float nostril=spot(vec2((x-.064)*12.,wing*56.));
         float nose=spot(vec2(x*10.,(y+.258)*19.));
-        c=mix(c,vec3(.385,.182,.123),face*clamp(nostril*.65+philtrum*.6+.32*nose,0.,1.));
-        occlusion-=.13*face*spot(vec2((x-.046)*14.,wing*24.));
-        float jaw=y+.412+.059*sin(min(3.14,x*7.6));
-        occlusion-=.159*face*spot(vec2((x-.184)*5.1,jaw*21.));
-        c+=face*.06*spot(vec2((x-.171)*6.8,(y+.337)*7.));
+        c=mix(c,vec3(.42,.176,.119),face*clamp(nostril*.65+philtrum*.6+.32*nose,0.,1.));
+        occlusion-=.11*face*spot(vec2((x-.046)*14.,wing*24.));
+        c+=face*vec3(.143,.118,.074)*spot(vec2((x-.097)*47.,(wing-.009)*116.));
+        float jaw=y+.416+.047*sin(min(3.14,x*7.6));
+        occlusion-=.161*face*spot(vec2((x-.184)*5.1,jaw*21.));
+        c+=face*.084*spot(vec2((x-.184)*7.3,(y+.337)*9.));
       }
     }
     if(part==2){
@@ -323,16 +327,16 @@ const fragmentShader = `
       float chest=smoothstep(.38,.835,z)*(1.-smoothstep(.155,.435,x))*(1.-smoothstep(1.09,1.62,y));
       c=mix(c,cream,chest*(pattern==1||pattern==4?.91:.335));
       c=mix(c,cream,.19*(1.-smoothstep(.11,.76,y)));
-      occlusion-=.237*smoothstep(.19,.9,z)*smoothstep(.73,1.33,y);
+      occlusion-=(kind==0?.161:.237)*smoothstep(.19,.9,z)*smoothstep(.73,1.33,y);
       occlusion-=(kind==0?.15:.21)*(1.-smoothstep(.054,.42,y));
       occlusion-=.104*spot(vec2((z-.53)*3.3,(y-.843)*2.65));
-      c=mix(c,cream,(pattern==1||pattern==4?.91:.39)*(1.-smoothstep(.09,.26,y)));
+      c=mix(c,cream,(pattern==1||pattern==4?.91:(kind==0?.29:.39))*(1.-smoothstep(.09,.26,y)));
       occlusion-=.15*(1.-smoothstep(.015,.083,y));
       if(kind==0){
         // Warm light reflected from the rug onto the underside of each foot.
-        c=mix(c,vec3(1.,.769,.495),.24*(1.-smoothstep(.085,.37,y))*step(.15,base.r-base.b));
+        c=mix(c,vec3(1.,.769,.495),.36*(1.-smoothstep(.085,.37,y))*step(.15,base.r-base.b));
         // Contact shadow below the chin and warm pale socks.
-        occlusion-=.265*spot(vec2(x*1.78,(y-.751)*8.))*smoothstep(.66,.93,z);
+        occlusion-=.24*spot(vec2(x*1.78,(y-.885)*6.))*smoothstep(.66,.93,z);
         c=mix(c,cream,.22*(1.-smoothstep(.14,.41,y)));
         occlusion-=.16*spot(vec2((abs(x-.292)-.072)*76.,(y-.147)*11.))*smoothstep(.89,1.08,z);
         float digits=spot(vec2((abs(x-.672)-.062)*74.,(y-.14)*12.));
@@ -385,7 +389,7 @@ const fragmentShader = `
       float dry=(1.-wet)*(1.-soil);
       lit+=dry*vec3(.052,.04,.027)*(sheen+rim*max(0.,key));
       lit+=vec3(.04,.023,.006)*max(0.,-N.y);
-      if(part==1)lit+=vec3(.049,.021,.005)*spot(vec2(x*2.,(y-.27)*5.))*dry;
+      if(part==1)lit-=vec3(.009,.018,.015)*spot(vec2(x*2.,(y-.27)*5.))*dry;
       lit-=vec3(.066,.054,.03)*rim*(1.-max(0.,key));
     }
     // Keep detail on pale fur at the sunlit edges.

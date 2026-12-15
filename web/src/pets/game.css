@@ -68,6 +68,7 @@
   cursor: default;
 }
 .paws header,
+.paw-controls,
 .paw-actions,
 .paw-row,
 .paw-options,
@@ -94,6 +95,7 @@
 .paw-round,
 .paw-name,
 .paw-daily,
+.paw-controls button,
 .paw-progress,
 .paw-tip,
 .paw-load {
@@ -207,6 +209,7 @@
   font-size: clamp(11px, 3.16cqw, 14px);
   border-radius: 21px;
 }
+.paw-dock button[aria-pressed='true'],
 .paw-options button[aria-pressed='true'] {
   background: #ffdfae;
   box-shadow: inset 0 2px #eeba8b;
@@ -215,6 +218,23 @@
   width: clamp(28px, 5.1cqh, 40px);
   height: auto;
   filter: drop-shadow(0 2px #9258261f);
+}
+.paw-controls {
+  width: 100%;
+  max-width: 454px;
+}
+.paw-controls button {
+  padding: 0 14px;
+  font-size: 14px;
+}
+.paw-progress {
+  position: absolute;
+  top: calc(max(env(safe-area-inset-top), 2.6cqh) + 62px);
+  left: 18%;
+  right: 18%;
+  padding: 10px 19px;
+  font-size: 14px;
+  border-radius: 22px;
 }
 .paw-track {
   background: #efdac1;
@@ -567,88 +587,25 @@
   }
 }
 
-.paws .paw-wash footer {
-  bottom: max(6.2cqh, env(safe-area-inset-bottom));
-  left: 3.6%;
-  right: 3.6%;
-  gap: 14px;
-}
-.paw-tools {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  gap: clamp(7px, 2.1cqw, 14px);
-}
-.paw-tools button {
-  aspect-ratio: 1;
-  width: clamp(46px, 14.4cqw, 64px);
-  border-radius: 50%;
-  color: #a66b35;
-  background: #fffaf1;
-  box-shadow: 0 4px 11px #65361127;
-  transition:
-    background 0.16s,
-    color 0.16s,
-    transform 0.2s;
-}
-.paw-tools svg {
-  width: 44%;
-  height: auto;
-  stroke-width: 2.4;
-}
-.paw-tools button[aria-pressed='true'],
-.paw-tools button[aria-expanded='true'] {
-  background: #f49e4c;
-  box-shadow:
-    0 0 0 5px #ffbd762b,
-    0 4px 11px #af61264d;
-  color: white;
-  transform: scale(1.09);
-}
-.paw-tools .paw-extra-toggle,
-.paw-tools .paw-close-wash {
-  position: absolute;
-  right: 0;
-  width: clamp(40px, 11.4cqw, 52px);
-  color: #80532d;
-}
-.paw-tools .paw-extra-toggle {
-  left: 0;
-  right: auto;
-}
-.paw-wash .paw-progress {
-  pointer-events: auto;
-  width: min(100%, 372px);
-  font-size: 14px;
-  padding: 13px 15px 8px;
-  border-radius: 20px;
-}
-.paw-extras {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-top: 10px;
-}
-.paw-extras button {
-  flex-direction: column;
-  font-size: clamp(10px, 2.85cqw, 13px);
-  gap: 4px;
-  min-height: 48px;
-  min-width: 40px;
-}
-.paw-extras button[aria-pressed='true'] {
-  color: #cb661c;
-}
-.paw-wash .paw-track {
-  height: 5px;
+.paw-progress {
+  pointer-events: none;
+  background: #fffaf0ea;
 }
 .paw-wash .paw-tip {
-  top: max(13cqh, env(safe-area-inset-top));
-  left: 3.6%;
-  translate: 0;
-  border-radius: 14px;
+  top: max(18cqh, 134px);
   font-size: 13px;
+}
+@container (height < 680px) {
+  .paw-wash .paw-progress {
+    top: calc(max(env(safe-area-inset-top), 2.6cqh) + 48px);
+    padding: 5px 14px;
+  }
+  .paw-wash .paw-tip {
+    top: 113px;
+  }
+  .paw-wash .paw-controls button {
+    min-height: 34px;
+  }
 }
 .paw-fx.sponge {
   width: 6px;

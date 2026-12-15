@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Camera,
-  Ellipsis,
   Check,
   ChevronDown,
   ChevronRight,
@@ -51,113 +50,16 @@ const labels = {
 const hints = ['за ушком', 'по спинке', 'по лобику']
 const empty = { percent: 0, washed: false, secret: false }
 
-function Dock({ items, select }) {
+function Dock({ items, select, active }) {
   return (
     <div className="paw-dock">
       {items.map((id) => (
-        <button key={id} aria-label={labels[id]} onClick={() => select(id)}>
+        <button key={id} aria-label={labels[id]} onClick={() => select(id)} aria-pressed={active === id}>
           <Art name={id} size={38} />
           {labels[id]}
         </button>
       ))}
     </div>
-  )
-}
-
-function WashControls({ tool, select, progress, sound, toggleSound, snap, turn, close, tip, kind }) {
-  const [more, setMore] = useState(false)
-  const secondary = tool === 'foam' || tool === 'hand'
-  function pick(id) {
-    setMore(false)
-    if (progress.washed && (id === 'sponge' || id === 'foam')) {
-      tip('Шёрстка уже чистая')
-      return
-    }
-    select(id)
-    if (id === 'hand') tip('Погладь ' + hints[kind])
-  }
-  return (
-    <footer>
-      <section className="paw-progress" hidden={!more}>
-        <div className="paw-row">
-          <b>{progress.washed ? 'Расчёсывание' : 'Чистота'}</b>
-          <b>{progress.percent}%</b>
-        </div>
-        <div className="paw-track">
-          <div style={{ width: progress.percent + '%' }} />
-        </div>
-        <div className="paw-extras">
-          {['foam', 'hand'].map((id) => (
-            <button key={id} onClick={() => pick(id)} aria-pressed={tool === id}>
-              <Art name={id} size={26} />
-              {labels[id]}
-            </button>
-          ))}
-          <button
-            onClick={() => {
-              turn()
-              setMore(false)
-            }}
-          >
-            <Rotate3D size={23} />
-            Повернуть
-          </button>
-          <button onClick={toggleSound} aria-pressed={sound}>
-            {sound ? <Volume2 size={22} /> : <VolumeX size={22} />}Звук
-          </button>
-          <button
-            onClick={() => {
-              setMore(false)
-              tip('Погладь ' + hints[kind])
-            }}
-          >
-            <Heart size={20} fill={progress.secret ? '#ef7270' : 'none'} />
-            {progress.secret ? 'Любовь' : 'Секрет'}
-          </button>
-        </div>
-      </section>
-      <div className="paw-tools">
-        <button
-          className="paw-extra-toggle"
-          aria-label="Ещё"
-          aria-expanded={more}
-          aria-pressed={secondary}
-          onClick={() => setMore(!more)}
-        >
-          {secondary ? <Art name={tool} size={25} /> : <Ellipsis />}
-        </button>
-        <button aria-pressed={tool === 'sponge'} aria-label="Губка" onClick={() => pick('sponge')}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round">
-            <rect x="3" y="5" width="18" height="14" rx="2.5" />
-            <path d="M3 11h18M7 15h8" strokeLinecap="round" />
-          </svg>
-        </button>
-        <button aria-pressed={tool === 'brush'} aria-label="Щётка" onClick={() => pick('brush')}>
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.2"
-            strokeLinejoin="round"
-            strokeLinecap="round"
-          >
-            <path d="M3 7h15a3.5 3.5 0 0 1 0 7H3zM5 14v5m4-5v5m4-5v5m4-5v5" />
-          </svg>
-        </button>
-        <button
-          aria-label="Фото"
-          onClick={() => {
-            setMore(false)
-            snap()
-          }}
-        >
-          <Camera />
-        </button>
-        <button className="paw-close-wash" aria-label="Назад" onClick={close}>
-          <X />
-        </button>
-      </div>
-    </footer>
   )
 }
 
@@ -535,8 +437,8 @@ export default function Game({ read, write, exit, telegram, invite }) {
   return (
     <div className="paws" style={{ '--image': 'url(' + backgrounds[room] + ')' }}>
       <main
-        className={care ? 'paw-wash' : freshResult ? 'paw-finished' : ''}
         data-hop={freshResult && pet.kind === 0}
+        className={care ? 'paw-wash' : freshResult ? 'paw-finished' : ''}
       >
         <canvas ref={canvas} aria-label="Питомцы в 3D" />
         <div className="paw-sparks" aria-hidden="true" ref={sparks} />
@@ -559,35 +461,33 @@ export default function Game({ read, write, exit, telegram, invite }) {
           <span className="paw-load">Открываем домик…</span>
         ) : (
           <>
-            {!care && (
-              <header>
-                {exit || mode !== 'home' ? (
-                  <button className="paw-round" aria-label="Назад" onClick={mode === 'home' ? exit : reset}>
-                    <ArrowLeft />
-                  </button>
-                ) : null}
-                <button className="paw-name" disabled={mode !== 'home'} onClick={() => open('pets')}>
-                  <PawPrint size={21} fill="currentColor" />
-                  <b>
-                    {yard ? 'Во дворе' : editing ? 'Мой питомец' : mode === 'studio' ? 'Интерьер' : pet.name}
-                  </b>
-                  {mode === 'home' && <ChevronDown size={17} />}
+            <header>
+              {exit || mode !== 'home' ? (
+                <button className="paw-round" aria-label="Назад" onClick={mode === 'home' ? exit : reset}>
+                  <ArrowLeft />
                 </button>
-                <div className="paw-actions">
-                  <button
-                    className="paw-round"
-                    aria-label="Звук"
-                    aria-pressed={sound}
-                    onClick={() => setSound(!sound)}
-                  >
-                    {sound ? <Volume2 /> : <VolumeX />}
-                  </button>
-                  <button className="paw-round" aria-label="Фото" onClick={() => snap()}>
-                    <Camera />
-                  </button>
-                </div>
-              </header>
-            )}
+              ) : null}
+              <button className="paw-name" disabled={mode !== 'home'} onClick={() => open('pets')}>
+                <PawPrint size={21} fill="currentColor" />
+                <b>
+                  {yard ? 'Во дворе' : editing ? 'Мой питомец' : mode === 'studio' ? 'Интерьер' : pet.name}
+                </b>
+                {mode === 'home' && <ChevronDown size={17} />}
+              </button>
+              <div className="paw-actions">
+                <button
+                  className="paw-round"
+                  aria-label="Звук"
+                  aria-pressed={sound}
+                  onClick={() => setSound(!sound)}
+                >
+                  {sound ? <Volume2 /> : <VolumeX />}
+                </button>
+                <button className="paw-round" aria-label="Фото" onClick={() => snap()}>
+                  <Camera />
+                </button>
+              </div>
+            </header>
             {freshResult && !photo && (
               <div className="paw-praise" role="status">
                 <Sparkles size={17} />{' '}
@@ -646,18 +546,41 @@ export default function Game({ read, write, exit, telegram, invite }) {
               </footer>
             )}
             {care && (
-              <WashControls
-                tool={tool}
-                select={setTool}
-                progress={progress}
-                sound={sound}
-                toggleSound={() => setSound(!sound)}
-                snap={snap}
-                turn={() => stage.current.turn()}
-                close={reset}
-                tip={showTip}
-                kind={pet.kind}
-              />
+              <>
+                <section className="paw-progress">
+                  <div className="paw-row">
+                    <b>{progress.washed ? 'Расчёсывание' : 'Чистота'}</b>
+                    <b>{progress.percent}%</b>
+                  </div>
+                  <div className="paw-track">
+                    <div style={{ width: progress.percent + '%' }} />
+                  </div>
+                </section>
+                <footer>
+                  <div className="paw-controls">
+                    <button onClick={() => showTip('Погладь ' + hints[pet.kind])}>
+                      <Heart size={20} fill={progress.secret ? '#ef7270' : 'none'} />
+                      {progress.secret ? 'Любовь' : 'Секрет'}
+                    </button>
+                    <button onClick={() => stage.current.turn()}>
+                      <Rotate3D size={21} />
+                      Повернуть
+                    </button>
+                  </div>
+                  <Dock
+                    items={['sponge', 'foam', 'brush', 'hand']}
+                    active={tool}
+                    select={(id) => {
+                      if (progress.washed && (id === 'foam' || id === 'sponge')) {
+                        showTip('Шёрстка уже чистая')
+                        return
+                      }
+                      setTool(id)
+                      if (id === 'hand') showTip('Погладь ' + hints[pet.kind])
+                    }}
+                  />
+                </footer>
+              </>
             )}
             {editing && (
               <section className="paw-sheet paw-edit">

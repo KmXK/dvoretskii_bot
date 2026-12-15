@@ -1,7 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { SphereGeometry, Vector3 } from 'three'
+import { Mesh, SphereGeometry, Vector3 } from 'three'
 import { dirt } from '../src/pets/fur.js'
+import { coatCoverage, nextView } from '../src/pets/coverage.js'
+import { eyelids } from '../src/pets/expression.js'
 
 function coat() {
   const mesh = new SphereGeometry(1, 64, 32)
@@ -101,4 +103,58 @@ test('brushing dries the clean muzzle, and replay restores its damp coat', () =>
   assert.ok(data[nose + 3] > 0)
   mask.reset(false)
   assert.ok(data.every((byte) => !byte))
+})
+test('a remaining patch blocks both transitions even with a mostly clean coat', () => {
+  const mesh = new Mesh(new SphereGeometry(1, 96, 64))
+  mesh.position.y = 1.1
+  const mask = dirt('body', true, mesh.geometry)
+  mesh.userData.mask = mask
+  const check = coatCoverage([mesh])
+  const p = new Vector3(0, 0, 1)
+  mask.stroke(p, 2.25, 'sponge')
+  assert.ok(check(false).ratio > 0.76)
+  assert.ok(!check(false).complete)
+  assert.ok(Math.cos(check(false).view.angle) < 0)
+  mask.stroke(new Vector3(0, 0, -1), 1.5, 'sponge')
+  assert.ok(check(false).complete)
+  mask.stroke(p, 2.55, 'brush')
+  assert.ok(check(true).ratio > 0.76)
+  assert.ok(!check(true).complete)
+  mask.stroke(new Vector3(0, 0, -1), 1.6, 'brush')
+  assert.ok(check(true).complete)
+  mask.reset(true)
+  assert.equal(check(false).ratio, 0)
+  assert.equal(check(true).ratio, 0)
+})
+
+test('a damp muzzle counts towards brushing even when no washing is needed there', () => {
+  const mesh = new Mesh(new SphereGeometry(1, 64, 32))
+  mesh.position.y = 1.1
+  const mask = dirt('head', true, mesh.geometry)
+  mesh.userData.mask = mask
+  const check = coatCoverage([mesh])
+  assert.equal(check(true).ratio, 0)
+  mask.stroke(new Vector3(0, 0, 1), 0.4, 'brush')
+  assert.ok(mask.brushedSurface)
+  assert.ok(check(true).ratio > 0)
+})
+
+test('cat and dog fully close and reopen their eyes even at 15 fps', () => {
+  for (const kind of [1, 2]) {
+    const samples = Array.from({ length: 15 * 15 }, (_, i) => eyelids(i / 15, kind))
+    assert.ok(samples.every((value) => value >= 0 && value <= 1))
+    assert.ok(samples.filter((v, i) => v === 1 && samples[i - 1] < 1).length >= 4)
+    assert.ok(samples.filter((v) => v === 0).length > samples.length * 0.65)
+  }
+})
+
+test('repeated turns expose both sides of a persistent patch without a full spin', () => {
+  const view = { angle: 0, pitch: 0.86 }
+  const front = nextView(view, Math.PI * 2 - 0.7, 0.22, 1)
+  assert.equal(front.angle, Math.PI * 2)
+  const right = nextView(view, front.angle, front.pitch, front.side)
+  const back = nextView(view, right.angle, right.pitch, right.side)
+  const left = nextView(view, back.angle, back.pitch, back.side)
+  assert.ok(right.angle > front.angle && left.angle < front.angle)
+  assert.ok(right.pitch < front.pitch && left.pitch < front.pitch)
 })

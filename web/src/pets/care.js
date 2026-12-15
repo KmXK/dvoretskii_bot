@@ -13,6 +13,8 @@ export function careTools(parent, camera) {
     const material = new T.MeshStandardMaterial({
       color,
       roughness: 0.72,
+      // Draw after the translucent paw shadows, even at floor level.
+      transparent: true,
       depthTest: false,
       depthWrite: false,
     })
@@ -26,7 +28,21 @@ export function careTools(parent, camera) {
     piece(g, new RoundedBoxGeometry(w, h, d, 4, r), color, x, y, z)
   box(pad, 0x8db696, 0.486, 0.397, 0.109, 0.052, 0, -0.015, 0.043)
   box(pad, 0xa2c8a9, 0.494, 0.385, 0.137, 0.064, 0, 0.013, 0.128)
-  const cloth = box(pad, 0xb6d6ad, 0.535, 0.439, 0.16, 0.08, 0, 0.031, 0.195)
+  const cloth = box(pad, 0xa8c6a9, 0.535, 0.439, 0.16, 0.08, 0, 0.031, 0.195)
+  // Shallow creases across the folded cloth, in its own local coordinates.
+  const fabric = cloth.geometry.attributes.position
+  const shades = new Float32Array(fabric.count * 3)
+  for (let i = 0; i < fabric.count; i++) {
+    const x = fabric.getX(i),
+      y = fabric.getY(i),
+      z = fabric.getZ(i)
+    const fold = Math.sin(29 * x + 7 * y) * Math.sin(34 * y - 5 * x)
+    const shade = 0.91 + 0.08 * fold + 0.035 * Math.cos(61 * x - 33 * y)
+    shades.fill(shade, 3 * i, 3 * i + 3)
+    fabric.setZ(i, z + 0.009 * fold)
+  }
+  cloth.geometry.setAttribute('color', new T.BufferAttribute(shades, 3))
+  cloth.material.vertexColors = true
   const oval = (g, color, x, y, z, w, h, d) => {
     const m = piece(g, new T.SphereGeometry(1, 24, 16), color, x, y, z)
     m.scale.set(w, h, d)
@@ -63,7 +79,7 @@ export function careTools(parent, camera) {
       }
       brush.visible = tool === 'brush'
       pad.visible = !brush.visible
-      cloth.material.color.setHex(tool === 'foam' ? 0xd1efff : 0xb6d6ad)
+      cloth.material.color.setHex(tool === 'foam' ? 0xd1efff : 0xa8c6a9)
       normal.copy(hit.normal ?? hit.face.normal).transformDirection(hit.object.matrixWorld)
       face.copy(z).applyQuaternion(camera.quaternion)
       normal.lerp(face, brush.visible ? 0.21 : 0.33).normalize()

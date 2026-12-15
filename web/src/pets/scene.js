@@ -1,3 +1,4 @@
+import { coatCoverage, nextView } from './coverage'
 import * as T from 'three'
 import { careTools, leaves } from './care'
 import { createPet, dispose, rug, rugs, toy } from './model'
@@ -228,15 +229,13 @@ export function scene(canvas, callbacks) {
       }
     })
     debris = dirty ? leaves(animals[0].parts) : null
-    const visibleCells = animals[0].parts.reduce((sum, m) => sum + m.userData.mask.total, 0)
     progress = {
-      // A portion of each mesh is inside the body or touching the rug.
-      washGoal: visibleCells * 0.76,
-      brushGoal: visibleCells * 0.76,
-      cleaned: 0,
+      coverage: tools ? coatCoverage(animals[0].parts) : null,
+      ratio: 0,
       washed: false,
       rotated: false,
-      brushed: 0,
+      guided: false,
+      side: 1,
       secret: false,
       finished: false,
       dry: 0,
@@ -274,6 +273,10 @@ export function scene(canvas, callbacks) {
           orbit.updateProjectionMatrix()
         }
         for (const m of animal.parts) m.userData.mask.fade(dt)
+        if (progress.finished && config.pet.kind === 0) {
+          // Follow the raised head as the rabbit lands and looks up.
+          desiredPitch = 0.312 + 0.125 * T.MathUtils.smoothstep(t - jump, 0.04, 1)
+        }
         pitch += (desiredPitch - pitch) * (1 - Math.exp(-dt * 12))
         orbit.position.set(0, focus + 8 * Math.sin(pitch), 8 * Math.cos(pitch))
         orbit.lookAt(0, focus, 0)
@@ -333,11 +336,8 @@ export function scene(canvas, callbacks) {
       let polished = false
       for (const m of animals[0].parts) {
         const local = m.worldToLocal(hit.point.clone())
-        const result = m.userData.mask.stroke(local, radius, kind)
-        if (kind === 'brush') {
-          p.brushed += result
-          polished ||= m.userData.mask.brushedSurface
-        } else p.cleaned += result
+        m.userData.mask.stroke(local, radius, kind)
+        if (kind === 'brush') polished ||= m.userData.mask.brushedSurface
       }
       return polished
     }
@@ -351,14 +351,18 @@ export function scene(canvas, callbacks) {
     } else if (!p.washed && (kind === 'sponge' || kind === 'foam')) {
       p.strokes[kind === 'foam' ? 1 : 0]++
       stroke()
-      if (p.cleaned >= p.washGoal && p.strokes[0] + p.strokes[1] >= 8) {
+      const wash = p.coverage(false)
+      p.ratio = wash.ratio
+      if (wash.complete && p.strokes[0] + p.strokes[1] >= 8) {
         for (const m of animals[0].parts) m.userData.mask.rinse()
         debris.show(false)
         p.washed = true
+        p.guided = false
+        p.ratio = p.coverage(true).ratio
         hint = false
         callbacks.tool('brush')
         callbacks.tip('Осталось расчесать шерстку')
-      } else if (!hint && !p.rotated && p.cleaned / p.washGoal > 0.52) {
+      } else if (!hint && !p.rotated && p.ratio > 0.52) {
         hint = true
         callbacks.tip('Веди по коврику вбок или вверх-вниз')
       }
@@ -371,7 +375,9 @@ export function scene(canvas, callbacks) {
         return
       }
       p.strokes[2]++
-      if (p.washed && p.brushed >= p.brushGoal && p.strokes[2] >= 28) {
+      const groom = p.coverage(true)
+      if (p.washed) p.ratio = groom.ratio
+      if (p.washed && groom.complete && p.strokes[2] >= 28) {
         p.finished = true
         tools.hide()
         // Lift off once the camera has returned to the front.
@@ -380,12 +386,16 @@ export function scene(canvas, callbacks) {
           animals[0].celebrate(jump)
         }
         if (config.sound) music.play('happy')
-        desiredPitch = config.pet.kind === 0 ? 0.312 : 0.272
+        if (config.pet.kind !== 0) desiredPitch = 0.272
         target = Math.round(angle / (Math.PI * 2)) * Math.PI * 2 - 0.045
         callbacks.done(p.strokes)
       }
     }
-    const ratio = p.washed ? Math.min(p.brushed / p.brushGoal, p.strokes[2] / 28) : p.cleaned / p.washGoal
+    const ratio = p.washed ? Math.min(p.ratio, p.strokes[2] / 28) : p.ratio
+    if (ratio > 0.9 && !p.guided && !p.finished) {
+      p.guided = true
+      callbacks.tip('«Повернуть» покажет, где ещё осталось пройтись')
+    }
     callbacks.change({
       washed: p.washed,
       percent: p.finished ? 100 : Math.min(99, Math.floor(100 * ratio)),
@@ -428,8 +438,8 @@ export function scene(canvas, callbacks) {
     let h = hit(x, y)
     if (first && !h && config.mode === 'care') {
       // A fingertip can straddle the silhouette. Start an orbit only on clear ground.
-      const dx = 10 / rect.width,
-        dy = 10 / rect.height
+      const dx = 18 / rect.width,
+        dy = 18 / rect.height
       h = hit(x, y + dy) ?? hit(x, y - dy) ?? hit(x - dx, y) ?? hit(x + dx, y)
     }
     if (first) config.rotating = !h && config.mode !== 'yard'
@@ -544,7 +554,17 @@ export function scene(canvas, callbacks) {
     setup,
     photo,
     turn: () => {
-      if (tools) progress.rotated = true
+      if (tools) {
+        progress.rotated = true
+        const { view } = progress.coverage(progress.washed)
+        if (view && progress.ratio > 0.75) {
+          const next = nextView(view, angle, pitch, progress.side)
+          target = next.angle
+          desiredPitch = next.pitch
+          progress.side = next.side
+          return
+        }
+      }
       target += Math.PI * 0.67
     },
     update(changes) {
