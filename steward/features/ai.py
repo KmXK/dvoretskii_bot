@@ -11,6 +11,7 @@ from steward.helpers.ai_context import (
     register_ai_handler,
 )
 from steward.helpers.ai_images import ImageAction, direct_photo, verify_image_request
+from steward.helpers.chat_history import read_history
 from steward.helpers.tg_streaming import stream_reply
 from steward.helpers.tg_update_helpers import local_reply
 from steward.helpers.thinking import ensure_cached as ensure_thinking_phrases
@@ -55,6 +56,13 @@ class AIFeature(Feature):
     agent = None
     command = "ai"
     description = "Поговорить с ИИ"
+
+    @tool(status="Читаю переписку…")
+    async def read_messages(self, ctx, count: int = None, period: str = ""):
+        """Прочитать текст и подписи текущего чата и темы до запроса. count — последние N сообщений.
+        period — 30m, 2h, 7d, today, yesterday, this_week, last_week, YYYY-MM-DD, today 10:00..12:00
+        или YYYY-MM-DD HH:MM..YYYY-MM-DD HH:MM (Минск). Можно сочетать с count. Максимум 200 за раз."""
+        return await read_history(ctx, count=count, period=period)
 
     @tool(status="Проверяю просьбу об изображении…")
     async def render_image(self, ctx, action: ImageAction):

@@ -62,7 +62,35 @@ async def openai_parts(
             yield part
 
 
-async def _request(user_id, items, instructions, timeout, stream=False, functions=False, **options):
+def _agent_prompt(payload, shared_prompt):
+    # On GPT-6.2 top-level instructions are always uncached. Keep the clock there.
+    mode = environ.get("OPENAI_AGENT_CACHE", "30m").strip().lower() or "30m"
+    if mode not in {"30m", "12h", "off"} or not re.fullmatch(
+        r"gpt-6\.2-(?:sol|astra)(?:-\d{4}-\d{2}-\d{2})?", payload["model"]
+    ):
+        payload["instructions"] = shared_prompt + "\n" + payload["instructions"]
+        return
+    block = {"type": "input_text", "text": shared_prompt}
+    options = {"mode": "explicit"}
+    if mode != "off":
+        block["prompt_cache_breakpoint"] = {"mode": "explicit"}
+        options["ttl"] = mode
+    # extra_body also works with SDKs predating prompt_cache_options.
+    payload["extra_body"] = {"prompt_cache_options": options}
+    payload["input"] = [{"role": "developer", "content": [block]}, *payload["input"]]
+
+
+def _log_cache_usage(response):
+    usage = getattr(response, "usage", None)
+    if usage:
+        details = getattr(usage, "input_tokens_details", None)
+        logger.info("OpenAI agent input_tokens=%s cached_tokens=%s cache_write_tokens=%s",
+                    usage.input_tokens, getattr(details, "cached_tokens", None),
+                    getattr(details, "cache_write_tokens", None))
+
+
+async def _request(user_id, items, instructions, timeout, stream=False, functions=False,
+                   shared_prompt="", **options):
     keys = configured_keys()
     if not keys:
         return
@@ -76,6 +104,8 @@ async def _request(user_id, items, instructions, timeout, stream=False, function
         "store": False,
         "reasoning": {"effort": "low"},
     }
+    if shared_prompt:
+        _agent_prompt(payload, shared_prompt)
     start = next(_requests) % len(keys)
     for key in keys[start:] + keys[:start]:
         emitted = False
@@ -100,6 +130,7 @@ async def _request(user_id, items, instructions, timeout, stream=False, function
                                 if functions:
                                     if event.response.status != "completed":
                                         raise ValueError("Incomplete agent response")
+                                    _log_cache_usage(event.response)
                                     yield event.response
                                 if functions or emitted:
                                     return
@@ -110,6 +141,7 @@ async def _request(user_id, items, instructions, timeout, stream=False, function
                 if response.status != "completed":
                     raise ValueError("Incomplete OpenAI response")
                 if functions:
+                    _log_cache_usage(response)
                     yield response
                     return
                 text = response.output_text or "".join(
@@ -140,16 +172,22 @@ def function_schema(name, description, properties):
 class FunctionSession:
     """One stateless Responses conversation per Telegram request."""
 
-    def __init__(self, user_id, messages):
+    def __init__(self, user_id, messages, *, shared_prompt=""):
+        self.shared_prompt = shared_prompt
+        self.previous_tools = []
         self.user_id = user_id
         self.items = _response_input(messages)
 
     async def next_call(self, instructions, tools, preview=None):
+        # Keep the prefix stable for an answer-only turn. Both the API and router disable calls.
+        if tools:
+            self.previous_tools = tools
         response = None
         text = ""
         async with aclosing(_request(
             self.user_id, self.items, instructions, timeout=20, functions=True, stream=preview is not None,
-            tools=tools, tool_choice="auto", parallel_tool_calls=False,
+            shared_prompt=self.shared_prompt, tools=self.previous_tools,
+            tool_choice="auto" if tools else "none", parallel_tool_calls=False,
             include=["reasoning.encrypted_content"],
         )) as parts:
             async for part in parts:

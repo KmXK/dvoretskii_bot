@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from steward.framework import text as tg_text
 
 from telegram import (
@@ -49,6 +49,7 @@ class FeatureContext:
     message: Message | None = None
     callback_query: CallbackQuery | None = None
     reaction: MessageReactionUpdated | None = None
+    request_cache: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
     @property
     def message_reaction(self) -> MessageReactionUpdated | None:

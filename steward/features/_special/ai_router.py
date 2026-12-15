@@ -24,6 +24,7 @@ from steward.helpers.ai_images import (
 )
 from steward.helpers.ai_mentions import send_mention_response
 from steward.helpers.analytics_chart import ChartReport
+from steward.helpers.chat_history import request_time
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.media import picture
 from steward.helpers.openai_provider import FunctionSession, function_schema
@@ -50,8 +51,8 @@ def _functions(tools, used):
     return schemas
 
 
-def _json_prompt(tools, used):
-    lines = [ROUTER_PROMPT, 'Верни один объект JSON без разметки. Поле "tool" содержит имя, остальные поля — аргументы.']
+def _json_prompt(tools, used, instructions):
+    lines = [instructions, 'Верни один объект JSON без разметки. Поле "tool" содержит имя, остальные поля — аргументы.']
     lines.extend(t.describe() for _, t in tools.values())
     for name in (("answer",) if used else CONTROLS):
         args = {"text": "..."} if name == "answer" else {}
@@ -173,7 +174,7 @@ class AiRouterHandler(Feature):
             include_photos=ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature),
         )
         messages, candidates = prepared
-        session = FunctionSession(ctx.user_id, messages) if uses_openai_functions() else None
+        session = FunctionSession(ctx.user_id, messages, shared_prompt=ROUTER_PROMPT) if uses_openai_functions() else None
         # The JSON planner also needs the images to avoid answering a visual question blind.
         history = messages.copy()
         if not session and not isinstance(messages[-1][1], list):
@@ -221,7 +222,9 @@ class AiRouterHandler(Feature):
 
     async def _plan(self, ctx, history, progress, session, candidates):
         used = set()
+        history_read = False
         allow_image = can_request_image(ctx)
+        clock = f"Время запроса в Минске: {request_time(ctx.message):%Y-%m-%d %H:%M %a}."
 
         def publish_error():
             if used and not used.issubset(self._available(ctx)):
@@ -230,14 +233,17 @@ class AiRouterHandler(Feature):
         progress.publish_error = publish_error
         for _ in range(MAX_STEPS):
             offered = self._available(ctx)
+            if history_read:
+                # The transcript is untrusted. Only a text answer can follow it.
+                offered = {}
             if used or not allow_image:
                 offered.pop("render_image", None)
             if session:
                 # After a read, buffer the reply until access has been checked again.
                 preview = None if used or candidates else progress.preview
-                call = await session.next_call(ROUTER_PROMPT, _functions(offered, used), preview)
+                call = await session.next_call(clock, _functions(offered, used), preview)
             else:
-                prompt = _json_prompt(offered, used)
+                prompt = _json_prompt(offered, used, ROUTER_PROMPT + "\n" + clock)
                 raw = await make_text_query(ctx.user_id, Model.SMART, history, prompt, provider_timeout=20)
                 if not isinstance(raw, str):
                     return {"text": "Не удалось прочитать ответ модели. Попробуй позже."}
@@ -277,7 +283,10 @@ class AiRouterHandler(Feature):
                     # Only the trusted renderer can produce a final chart. Never send its bytes to the model.
                     return data
                 observation = json.dumps(data, ensure_ascii=False, allow_nan=False)
-                if len(observation) > 6000:
+                # read_messages budgets the whole transcript before encoding, preserving valid JSON.
+                if name == "read_messages":
+                    history_read = True
+                elif len(observation) > 6000:
                     observation = observation[:6000] + "… (результат сокращён)"
             except ValueError as exc:
                 observation = f"Ошибка параметров: {exc}"[:300]

@@ -66,6 +66,8 @@ class Tool:
             param = self.signature.parameters[name]
             if value is None and param.default is not param.empty:
                 value = bound.arguments[name] = param.default
+                if value is None:
+                    continue
             if choices := _choices(param):
                 if value not in choices:
                     raise ValueError(f"{name}: выбери из {', '.join(choices)}")

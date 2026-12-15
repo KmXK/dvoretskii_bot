@@ -7,10 +7,7 @@ from time import time
 from typing import AsyncIterator, Awaitable, Callable
 
 import telethon
-from async_lru import alru_cache
 from telegram import Message
-from telethon import TelegramClient
-from telethon.errors import RPCError
 from telethon.utils import get_peer_id
 
 from steward.bot.context import ChatBotContext
@@ -23,6 +20,7 @@ from steward.helpers.ai_mentions import (
     mention_context,
     send_mention_response,
 )
+from steward.helpers.chat_history import HISTORY_ERRORS, in_topic, message_page
 from steward.helpers.media import picture
 from steward.helpers.tg_streaming import stream_reply, typing_status
 from steward.helpers.tg_update_helpers import local_reply
@@ -54,9 +52,7 @@ _ai_quick_handlers: dict[str, QuickCallable] = {}
 logger = logging.getLogger(__name__)
 
 RECENT_MESSAGE_LIMIT = 20
-RECENT_ID_WINDOW = 100
 REPLY_LIMIT = 20
-HISTORY_ERRORS = (RPCError, OSError, ValueError, TimeoutError)
 AUTHOR_PREFIX = "Автор в Telegram: "
 DIALOGUE_SYSTEM_HINT = (
     "Отвечай автору последней реплики. Строка «Автор в Telegram» перед текстом "
@@ -217,39 +213,29 @@ def get_ai_quick_handler(name: str) -> QuickCallable | None:
     return _ai_quick_handlers.get(name)
 
 
-@alru_cache(1024)
-async def _get_message_by_id(tg_client: TelegramClient, chat_id, message_id):
-    message = await tg_client.get_messages(chat_id, ids=message_id)
-    if isinstance(message, telethon.types.Message) and message.chat_id == chat_id:
-        return message
-    return None
-
-
-def _in_topic(source, message):
-    topic = source.message_thread_id if source.is_topic_message else 1
-    reply = message.reply_to
-    message_topic = 1
-    if getattr(reply, "forum_topic", False):
-        message_topic = reply.reply_to_top_id or reply.reply_to_msg_id
-    return message_topic == topic or message.id == topic
+async def _get_message_by_id(context, chat_id, message_id):
+    # A reply can be edited or deleted between updates.
+    cache = getattr(context, "request_cache", {})
+    key = ("reply", chat_id, message_id)
+    if key not in cache:
+        message = await context.client.get_messages(chat_id, ids=message_id)
+        cache[key] = message if isinstance(message, telethon.types.Message) and message.chat_id == chat_id else None
+    return cache[key]
 
 
 async def _recent_messages(context):
     if context.client is None:
         return {}
     source = context.message
-    chat_id = source.chat.id
-    ids = list(range(source.id - 1, max(source.id - RECENT_ID_WINDOW - 1, 0), -1))
     recent = {}
     try:
         async with asyncio.timeout(3):
-            # Bot sessions can retrieve known IDs but cannot call getHistory.
-            async for message in context.client.iter_messages(chat_id, ids=ids):
-                if message is None or message.chat_id != chat_id:
-                    continue
+            page = await message_page(context, source.id)
+            for mid in sorted(page, reverse=True):
+                message = page[mid]
                 if not getattr(message, "raw_text", None) and not history_picture(message):
                     continue
-                if _in_topic(source, message):
+                if in_topic(source, message):
                     recent[message.id] = message
                 if len(recent) >= RECENT_MESSAGE_LIMIT:
                     break
@@ -270,7 +256,7 @@ async def _reply_chain(context, recent, chat_users, speaker_numbers, text, photo
                 visible = bot_api_messages.get(message_id)
                 historical = recent.get(message_id)
                 if visible is None and historical is None and context.client is not None:
-                    historical = await _get_message_by_id(context.client, chat_id, message_id)
+                    historical = await _get_message_by_id(context, chat_id, message_id)
                 if visible is None and historical is None:
                     break
 
@@ -285,7 +271,7 @@ async def _reply_chain(context, recent, chat_users, speaker_numbers, text, photo
                     sender_id = historical.sender_id
                     details = _history_details(historical, chat_users, speaker_numbers)
                     body = historical.raw_text
-                    if photos is not None and history_picture(historical) and _in_topic(current, historical):
+                    if photos is not None and history_picture(historical) and in_topic(current, historical):
                         photos[message_id] = historical
 
                 body = text if message_id == current.id else body or "[Сообщение без текста]"
@@ -306,7 +292,7 @@ async def _reply_chain(context, recent, chat_users, speaker_numbers, text, photo
                         and not visible.external_reply and historical is None and context.client is not None
                     ):
                         # The Bot API omits nested reply_to_message objects.
-                        historical = await _get_message_by_id(context.client, chat_id, message_id)
+                        historical = await _get_message_by_id(context, chat_id, message_id)
                         if historical is not None:
                             parent_id = _history_reply_id(historical, chat_id)
                 if parent_id:
@@ -372,7 +358,7 @@ async def is_dialogue_reply(context, record: AiMessage) -> bool:
         if record.message_id in seen:
             return False
         seen.add(record.message_id)
-        source = await _get_message_by_id(context.client, chat_id, record.message_id)
+        source = await _get_message_by_id(context, chat_id, record.message_id)
         if not source or source.sender_id == context.bot.id:
             return False
         if starts_ai_dialogue(source.message or "", context.bot.username):
