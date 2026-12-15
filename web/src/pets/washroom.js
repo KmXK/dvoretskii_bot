@@ -14,7 +14,7 @@ function paint(width, height, draw) {
   return texture
 }
 
-function wall(room, window) {
+function wall(room, garden) {
   return paint(1536, 768, (ctx) => {
     ctx.fillStyle = ['#efbc9a', '#b6d6c3', '#85799c'][room]
     ctx.fillRect(0, 0, 1536, 768)
@@ -35,7 +35,15 @@ function wall(room, window) {
     ctx.fillRect(0, 544, 1536, 224)
     ctx.fillStyle = room === 2 ? '#dec4c2' : '#fff1db'
     ctx.fillRect(0, 532, 1536, 16)
-    if (!window) return
+    const dim = ctx.createLinearGradient(0, 0, 1536, 0)
+    dim.addColorStop(0, '#743a2930')
+    dim.addColorStop(0.42, '#743a2900')
+    dim.addColorStop(1, '#743a2923')
+    ctx.fillStyle = dim
+    ctx.fillRect(0, 0, 1536, 768)
+    if (!garden) return
+    ctx.fillStyle = room === 2 ? '#dec4c2' : '#fff1db'
+    ctx.translate(104, 45)
     ctx.shadowColor = '#94523147'
     ctx.shadowBlur = 18
     ctx.shadowOffsetY = 10
@@ -45,23 +53,16 @@ function wall(room, window) {
     ctx.beginPath()
     ctx.rect(524, 85, 488, 330)
     ctx.clip()
-    const sky = ctx.createLinearGradient(0, 85, 0, 415)
-    sky.addColorStop(0, room === 2 ? '#474076' : '#a9e3ff')
-    sky.addColorStop(0.52, room === 2 ? '#9586be' : '#ffffd3')
-    sky.addColorStop(1, room === 2 ? '#203959' : '#98c554')
-    ctx.fillStyle = sky
-    ctx.fillRect(524, 85, 488, 330)
-    const colors = room === 2 ? ['#fff8cd', '#937fa9', '#cbc7ff'] : ['#89bb57', '#c4df64', '#ffffc2']
-    for (let i = 0; i < 245; i++) {
-      const x = 520 + ((i * 193) % 498)
-      const y = 261 + ((i * 61) % 219) - Math.abs(x - 768) * 0.62
-      const r = 9 + ((i * 37) % 49)
-      const light = ctx.createRadialGradient(x, y, 0, x, y, r)
-      light.addColorStop(0, colors[i % 3] + 'bd')
-      light.addColorStop(1, colors[i % 3] + '00')
-      ctx.fillStyle = light
-      ctx.fillRect(x - r, y - r, 2 * r, 2 * r)
+    if (garden.naturalWidth) {
+      // The same garden the pets can visit, out of focus behind the glass.
+      ctx.filter = 'blur(5px) saturate(1.16)'
+      ctx.drawImage(garden, 0, 72, 1024, 560, 494, 55, 548, 390)
+      ctx.filter = 'none'
+      ctx.fillStyle = room === 2 ? '#322762ad' : '#fff1b81f'
+    } else {
+      ctx.fillStyle = room === 2 ? '#484678' : '#cbe899'
     }
+    ctx.fillRect(524, 85, 488, 330)
     ctx.restore()
     ctx.fillRect(760, 80, 16, 344)
     ctx.fillRect(516, 244, 510, 15)
@@ -69,15 +70,15 @@ function wall(room, window) {
   })
 }
 
-export function washroom(group, room, trim) {
-  const walls = [wall(room, false), wall(room, true)]
+export function washroom(group, room, trim, garden) {
+  const walls = [wall(room, false), wall(room, garden)]
   function plane(width, height, map) {
     const mesh = new T.Mesh(new T.PlaneGeometry(width, height), new T.MeshBasicMaterial({ map }))
     group.add(mesh)
     return mesh
   }
   for (let i = 0; i < 4; i++) {
-    const panel = plane(12.01, 6.1, walls[Number(i === 2)])
+    const panel = plane(12.01, 6.1, walls[Number(i < 2)])
     panel.rotation.y = (Math.PI * i) / 2
     panel.position.set(0, 3, -6).applyQuaternion(panel.quaternion)
   }
@@ -111,7 +112,10 @@ export function washroom(group, room, trim) {
       ctx.fill()
     }
     dot(512, 512, 510, trim)
-    dot(512, 512, 504, room === 2 ? '#edd5c1' : '#fff0d2')
+    const pile = ctx.createRadialGradient(350, 425, 110, 512, 512, 504)
+    pile.addColorStop(0, room === 2 ? '#edd5c1' : '#fff5db')
+    pile.addColorStop(1, room === 2 ? '#dfc2af' : '#ffebc5')
+    dot(512, 512, 504, pile)
     for (let i = 0; i < 42000; i++) {
       const x = (i * 127.17) % 1024,
         y = (i * i * 0.047) % 1024
@@ -147,6 +151,13 @@ export function washroom(group, room, trim) {
   )
   bowl.position.set(2.05, 0, 1.38)
   group.add(bowl)
+  const lip = new T.Mesh(
+    new T.TorusGeometry(0.488, 0.036, 12, 64),
+    new T.MeshBasicMaterial({ color: 0xffe6b3 }),
+  )
+  lip.rotation.x = Math.PI / 2
+  lip.position.y = 0.264
+  bowl.add(lip)
   const water = new T.Mesh(new T.CircleGeometry(0.445, 64), new T.MeshBasicMaterial({ color: 0xc2ece4 }))
   water.position.y = 0.212
   water.rotation.x = -Math.PI / 2

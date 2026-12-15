@@ -43,10 +43,14 @@ export function careTools(parent, camera) {
     axis = new T.Quaternion(),
     roll = new T.Quaternion()
   const z = new T.Vector3(0, 0, 1)
+  // World-space contact centre and radius shared by the coat and its fibres.
+  const contact = new T.Vector4(0, 0, 0, 0)
   let strokeAngle = 0
   return {
+    contact,
     dispose: () => dispose(root),
     hide() {
+      contact.w = 0
       root.visible = false
     },
     animate(dt) {
@@ -54,7 +58,7 @@ export function careTools(parent, camera) {
     },
     place(hit, tool, dx, dy) {
       if (!hit || tool === 'hand') {
-        root.visible = false
+        this.hide()
         return
       }
       brush.visible = tool === 'brush'
@@ -76,7 +80,8 @@ export function careTools(parent, camera) {
       }
       roll.setFromAxisAngle(z, strokeAngle)
       axis.multiply(roll)
-      root.position.copy(hit.point)
+      contact.set(hit.point.x, hit.point.y, hit.point.z, brush.visible ? 0.28 : 0.37)
+      root.position.copy(hit.point).addScaledVector(normal, -0.024)
       if (!root.visible) root.quaternion.copy(axis)
       root.visible = true
     },

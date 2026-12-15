@@ -677,7 +677,7 @@
   overflow: visible;
   text-align: center;
   pointer-events: none;
-  animation: paw-reveal 0.38s 0.52s both;
+  animation: paw-reveal 0.38s 1.15s both;
 }
 .paw-finished .paw-result button {
   pointer-events: auto;
@@ -704,11 +704,13 @@
   padding: 8px 19px;
   font-size: 15px;
 }
-.paw-finished .paw-name {
-  opacity: 1;
+.paw-finished .paw-name,
+.paw-finished .paw-actions [aria-label='Звук'] {
+  display: none;
 }
 @keyframes paw-reveal {
   from {
+    visibility: hidden;
     opacity: 0;
     transform: translateY(12px);
   }
@@ -731,7 +733,7 @@
 
 .paw-praise {
   position: absolute;
-  top: max(15cqh, calc(env(safe-area-inset-top) + 71px));
+  top: calc(max(2.6cqh, env(safe-area-inset-top)) + 2px);
   left: 50%;
   translate: -50%;
   display: flex;
@@ -743,15 +745,19 @@
   background: var(--cream);
   box-shadow: 0 4px 11px #985c3436;
   width: max-content;
-  max-width: 94%;
-  font-size: clamp(13px, 3.8cqw, 18px);
+  max-width: calc(90% - 104px);
+  font-size: clamp(11px, 3.35cqw, 16px);
   animation: paw-reveal 0.38s both;
 }
 .paw-praise svg {
   color: #eb982f;
 }
-@container (height < 570px) {
+@container (width < 380px) {
   .paw-praise {
+    padding: 10px 8px;
+    gap: 3px;
+  }
+  .paw-praise svg {
     display: none;
   }
 }

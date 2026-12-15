@@ -11,45 +11,74 @@ import yardImage from './yard.webp'
 export const backgrounds = [homeImage, mint, moon, yardImage]
 
 function sound() {
-  let context,
-    buffer,
-    last = 0
-  function play(kind) {
+  let context, buffer, stroke, previous
+  function release() {
+    previous = null
+    if (!stroke) return
+    const t = context.currentTime
+    stroke.gain.cancelScheduledValues(t)
+    stroke.gain.setTargetAtTime(0, t, 0.024)
+    stroke.source.stop(t + 0.14)
+    stroke = null
+  }
+  function rustle(t) {
+    if (!buffer) {
+      buffer = context.createBuffer(1, context.sampleRate, context.sampleRate)
+      const samples = buffer.getChannelData(0)
+      for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1
+    }
+    const source = context.createBufferSource()
+    source.buffer = buffer
+    source.loop = true
+    const filter = context.createBiquadFilter()
+    filter.type = 'bandpass'
+    filter.Q.value = 0.83
+    const volume = context.createGain()
+    volume.gain.value = 0
+    source.connect(filter).connect(volume).connect(context.destination)
+    source.start(t)
+    return { source, gain: volume.gain, frequency: filter.frequency }
+  }
+  function play(kind, point) {
     if (!window.AudioContext) return
     context ??= new AudioContext()
+    if (context.state === 'suspended') context.resume()
     const t = context.currentTime
-    if (t - last < 0.095 && kind !== 'happy') return
-    last = t
-    const chime = kind === 'happy' || kind === 'foam'
-    const gain = context.createGain()
-    gain.connect(context.destination)
-    gain.gain.setValueAtTime(0.0001, t)
-    gain.gain.exponentialRampToValueAtTime(chime ? 0.05 : 0.135, t + 0.028)
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + (kind === 'happy' ? 0.55 : 0.21))
-    let source
-    if (chime) {
-      source = context.createOscillator()
-      source.frequency.setValueAtTime(kind === 'happy' ? 659 : 540, t)
-      source.frequency.setValueAtTime(kind === 'happy' ? 988 : 770, t + 0.08)
-      source.connect(gain)
-    } else {
-      buffer ??= context.createBuffer(1, context.sampleRate, context.sampleRate)
-      if (!buffer.getChannelData(0)[0]) {
-        const samples = buffer.getChannelData(0)
-        for (let i = 0; i < samples.length; i++)
-          samples[i] = (Math.random() * 2 - 1) * (0.74 + 0.26 * Math.cos(i * 0.003))
-      }
-      source = context.createBufferSource()
-      source.buffer = buffer
-      const filter = context.createBiquadFilter()
-      filter.type = 'bandpass'
-      filter.frequency.value = kind === 'hand' ? 125 : kind === 'brush' ? 3200 : 1350
-      source.connect(filter).connect(gain)
+    if (kind === 'happy' || kind === 'foam') {
+      if (kind === 'happy') release()
+      else if (previous && t - previous.time < 0.16) return
+      else previous = { time: t }
+      const notes = kind === 'happy' ? [659, 831, 988] : [740]
+      notes.forEach((hz, i) => {
+        const start = t + i * 0.093
+        const tone = context.createOscillator()
+        const gain = context.createGain()
+        tone.frequency.setValueAtTime(hz, start)
+        if (kind === 'foam') tone.frequency.exponentialRampToValueAtTime(1100, start + 0.07)
+        gain.gain.setValueAtTime(0, start)
+        gain.gain.linearRampToValueAtTime(kind === 'happy' ? 0.09 : 0.035, start + 0.008)
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.47)
+        tone.connect(gain).connect(context.destination)
+        tone.start(start)
+        tone.stop(start + 0.48)
+      })
+      return
     }
-    source.start(t)
-    source.stop(t + 0.6)
+    // Interpolated contact samples within one pointer event share an audio tick.
+    if (previous?.point && t - previous.time < 0.009) return
+    const speed = previous?.point
+      ? Math.hypot(point.x - previous.point.x, point.y - previous.point.y) / (t - previous.time)
+      : 100
+    previous = { time: t, point }
+    const intensity = Math.min(1, speed / 850)
+    stroke ??= rustle(t)
+    const hz = kind === 'hand' ? 185 : kind === 'brush' ? 3100 : 2250
+    stroke.frequency.setTargetAtTime(hz * (0.73 + intensity * 0.36), t, 0.025)
+    stroke.gain.cancelScheduledValues(t)
+    stroke.gain.setTargetAtTime(0.048 + intensity * 0.151, t, 0.019)
+    stroke.gain.setTargetAtTime(0, t + 0.069, 0.039)
   }
-  return { play, dispose: () => context?.close() }
+  return { play, release, dispose: () => context?.close() }
 }
 
 export function scene(canvas, callbacks) {
@@ -65,6 +94,9 @@ export function scene(canvas, callbacks) {
   const sun = new T.DirectionalLight(0xfff2dc, 2.1)
   sun.position.set(-4, 7, 5)
   world.add(sun)
+  const daylight = new T.Vector3()
+  const inverseView = new T.Quaternion()
+  const windowLight = new T.Vector3(-0.74, 0.81, 0.27).normalize()
   const music = sound(),
     ray = new T.Raycaster(),
     mouse = new T.Vector2()
@@ -121,7 +153,10 @@ export function scene(canvas, callbacks) {
     width = (height * w) / h
     if (camera === orbit) {
       focus = tall ? 1.49 : config.pet.kind === 0 ? 1.01 : 1.22
-      height = Math.max(tall ? 5.85 : config.pet.kind === 0 ? 3.78 : 5.16, (3.03 * h) / w)
+      height = Math.max(
+        tall ? 5.85 : config.pet.kind === 0 ? 4 : 5.16,
+        ((config.pet.kind === 0 && !tall ? 3.2 : 3.03) * h) / w,
+      )
       width = (height * w) / h
       orbit.fov = T.MathUtils.radToDeg(2 * Math.atan(height / 16))
       // Leave space for the tool row when looking down over the paws.
@@ -149,6 +184,7 @@ export function scene(canvas, callbacks) {
       return
     }
     config = next
+    music.release()
     tools?.dispose()
     if (group) dispose(group)
     yardMotion = null
@@ -162,11 +198,11 @@ export function scene(canvas, callbacks) {
     const { mode, pets, pet, rugId, toyId } = config
     const evening = config.room === 2
     sun.color.set(evening ? 0xffbe80 : 0xfff2dc)
-    sun.position.x = evening ? -8 : -4
+    sun.position.set(evening ? -8 : -4, 7, 5)
     const yard = mode === 'yard',
       dirty = mode === 'care' || mode === 'album' || mode === 'invitation'
     world.background = mode === 'care' ? new T.Color([0xefbc9a, 0xb6d6c3, 0x85799c][config.room]) : null
-    if (mode === 'care') washroom(group, config.room, rugs[rugId])
+    if (mode === 'care') washroom(group, config.room, rugs[rugId], images[3])
     else {
       if (!yard) rug(group, rugId)
       item = toy(group, yard ? 1 : toyId)
@@ -181,12 +217,17 @@ export function scene(canvas, callbacks) {
       yardMotion = garden(animals, item)
       yardMotion.resize(width, height)
     }
-    if (evening)
-      group.traverse((m) => {
-        if (m.material?.uniforms?.dirt) m.material.uniforms.warm.value = 1
-      })
-    debris = dirty ? leaves(animals[0].parts) : null
     tools = mode === 'care' ? careTools(world, camera) : null
+    group.traverse((m) => {
+      const uniforms = m.material?.uniforms
+      if (!uniforms?.dirt) return
+      if (evening) uniforms.warm.value = 1
+      if (tools) {
+        uniforms.daylight.value = daylight
+        uniforms.contact.value = tools.contact
+      }
+    })
+    debris = dirty ? leaves(animals[0].parts) : null
     const visibleCells = animals[0].parts.reduce((sum, m) => sum + m.userData.mask.total, 0)
     progress = {
       // A portion of each mesh is inside the body or touching the rug.
@@ -225,7 +266,7 @@ export function scene(canvas, callbacks) {
           animal.finishCoat(progress.dry)
           // Ease back for the leap so the lop ears clear the sides of the frame.
           if (config.pet.kind === 0) {
-            orbit.zoom = 1 - 0.124 * T.MathUtils.smoothstep(progress.dry, 0, 1)
+            orbit.zoom = 1 - 0.081 * T.MathUtils.smoothstep(progress.dry, 0, 1)
             orbit.updateProjectionMatrix()
           }
         }
@@ -234,6 +275,10 @@ export function scene(canvas, callbacks) {
         orbit.position.set(0, focus + 8 * Math.sin(pitch), 8 * Math.cos(pitch))
         orbit.lookAt(0, focus, 0)
         group.rotation.y = angle
+        // Keep the key light fixed in the room as it turns under the camera.
+        daylight.copy(windowLight).applyQuaternion(group.quaternion)
+        sun.position.copy(daylight).multiplyScalar(10)
+        daylight.applyQuaternion(inverseView.copy(orbit.quaternion).invert())
       } else animal.root.rotation.y = angle
       const side = Math.abs(Math.sin(angle))
       const footprint = [tools ? 3.06 : 3.26, 3.21, 3.55][config.pet.kind]
@@ -329,7 +374,7 @@ export function scene(canvas, callbacks) {
         // Lift off once the camera has returned to the front.
         if (config.pet.kind === 0) jump = t + 1.22
         if (config.sound) music.play('happy')
-        desiredPitch = 0.185
+        desiredPitch = 0.272
         target = Math.round(angle / (Math.PI * 2)) * Math.PI * 2 - 0.045
         callbacks.done(p.strokes)
       }
@@ -352,7 +397,7 @@ export function scene(canvas, callbacks) {
   function effect(kind, point, t) {
     if (kind === 'hand' || kind === 'brush') love = Math.max(love, t + 0.92)
     else if (kind === 'sponge' || kind === 'foam') love = Math.max(love, t + 0.17)
-    if (config.sound) music.play(kind)
+    if (config.sound && !progress.finished) music.play(kind, point)
     if (t - lastSpark > (kind === 'brush' ? 0.111 : 0.077)) {
       if (kind === 'brush')
         for (let i = 0; i < 2; i++) {
@@ -432,6 +477,7 @@ export function scene(canvas, callbacks) {
   function up(e) {
     if (pointer === e.pointerId) {
       pointer = null
+      music.release()
       tools?.hide()
       callbacks.cursor(null)
     }
@@ -493,7 +539,10 @@ export function scene(canvas, callbacks) {
     turn: () => {
       target += Math.PI * 0.67
     },
-    update: (changes) => Object.assign(config, changes),
+    update(changes) {
+      if (changes.sound === false) music.release()
+      Object.assign(config, changes)
+    },
     destroy() {
       cancelAnimationFrame(frame)
       observer.disconnect()

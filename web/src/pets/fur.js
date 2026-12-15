@@ -161,9 +161,11 @@ export function dirt(part, dirty, skin) {
 
 const vertexShader = `
   varying vec2 coord;
+  varying float pressure;
   varying vec3 n,p;
   uniform float time,stepSize,liftPhase,secret,turn,sniff,curl;
   uniform int kind,part;
+  uniform vec4 contact;
   void main(){
     p=position;
     coord=uv;
@@ -179,8 +181,8 @@ const vertexShader = `
     }
     if(part==3 && curl!=0.){
       float tip=smoothstep(.6,1.25,-p.y);
-      v.x+=.035*tip*curl;
-      v.y+=.055*tip*curl;
+      v.x+=.071*tip*curl;
+      v.y+=.124*tip*tip*curl;
     }
     if(part==2){
       float leg=1.-smoothstep(.1,kind==0?.45:.76,p.y);
@@ -206,13 +208,21 @@ const vertexShader = `
         v.x+=.117*sin(time*2.15)*smoothstep(.98,1.53,-p.z);
       }
     }
+    // Press into the coat without moving the rest-space coordinates of the dirt.
+    pressure=0.;
+    if(contact.w>0.){
+      vec3 delta=(modelMatrix*vec4(v,1.)).xyz-contact.xyz;
+      pressure=1.-smoothstep(.0,contact.w*contact.w,dot(delta,delta));
+      v-=normal*(part==1?.018:.034)*pressure;
+    }
     gl_Position=projectionMatrix*modelViewMatrix*vec4(v,1.);
   }`
 
 const fragmentShader = `
   varying vec3 n,p;
   varying vec2 coord;
-  uniform vec3 base,accent;
+  varying float pressure;
+  uniform vec3 base,accent,daylight;
   uniform int part,pattern,kind;
   uniform float warm,fluff,lids,finish;
   uniform bool pointed;
@@ -232,7 +242,8 @@ const fragmentShader = `
   void main(){
     float x=abs(p.x), y=p.y,z=p.z;
     vec3 N=normalize(n);
-    float L=dot(N,normalize(vec3(-.51,.827,.372)));
+    float key=dot(N,daylight);
+    float L=.74*key+.26*dot(N,vec3(-.41,.84,.35));
     float rim=pow(clamp(1.-abs(N.z),0.,1.),2.5);
     float a=coord.x*6.283185;
     float u=cos(a)*(.65+.35*sin(coord.y*3.14159));
@@ -345,7 +356,7 @@ const fragmentShader = `
     c=mix(c,vec3(.308,.206,.141)+clods,soil);
     c=mix(c,vec3(.953,.99,1.),mask.g*(.68+.32*noise(strand*29.)));
     float wet=mask.a*(1.-soil)*(1.-mask.g);
-    c*=1.-wet*(.196+.066*noise(strand*vec2(57.,9.)));
+    c*=1.-wet*(.226+.082*noise(strand*vec2(57.,9.)));
     float silk=mask.b*(1.-soil)*(1.-wet);
     c+=silk*(vec3(.038,.024,.009)+.044*noise(strand*vec2(119.,11.)));
     vec3 lit=c*(.858+.197*L)+vec3(.068,.056,.037)*smoothstep(.33,1.,L);
@@ -362,10 +373,18 @@ const fragmentShader = `
     lit+=vec3(.11,.076,.045)*rim*smoothstep(-.4,.74,N.y);
     if(part==1&&kind!=0)lit+=vec3(.026,.013,.005)*spot(vec2((x-.3)*4.,(y+.19)*6.));
     lit=mix(lit,lit*vec3(1.,.875,.865)+vec3(.061,.039,.08)*rim,warm);
+    if(kind==0){
+      // Soft light caught at grazing angles, with warm bounce from the rug.
+      float sheen=pow(max(0.,dot(N,normalize(daylight+vec3(0.,0.,1.4)))),6.);
+      float dry=(1.-wet)*(1.-soil);
+      lit+=dry*vec3(.052,.04,.027)*(sheen+rim*max(0.,key));
+      lit+=vec3(.033,.014,.002)*max(0.,-N.y);
+      lit-=vec3(.066,.054,.03)*rim*(1.-max(0.,key));
+    }
     // Keep detail on pale fur at the sunlit edges.
     float excess=max(0.,max(lit.r,max(lit.g,lit.b))-.87);
     lit*=1.-.77*excess/(1.+excess);
-    gl_FragColor=vec4(lit,1.);
+    gl_FragColor=vec4(lit*(1.-.27*pressure),1.);
   }`
 
 const color = (hex) => new T.Color(hex).convertLinearToSRGB()
@@ -373,7 +392,9 @@ export function furMaterial(pet, part, mask, fluff = 0) {
   const caramel = pet.kind === 0 && pet.coat === 0
   const [, base, accent, pattern] = coats[pet.coat]
   const uniforms = {
-    base: color(caramel ? '#ca8044' : base),
+    contact: new T.Vector4(0, 0, 0, 0),
+    daylight: new T.Vector3(-0.51, 0.827, 0.372).normalize(),
+    base: color(caramel ? '#c27b40' : base),
     accent: color(caramel ? '#964521' : accent),
     pattern: caramel ? 0 : pattern,
     kind: pet.kind,
