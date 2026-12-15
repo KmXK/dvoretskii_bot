@@ -9,6 +9,17 @@ export default function Art({ name, size = 42, variant = 0 }) {
   const { light, dark, badge } = toolStyle(name, variant) ?? {}
   const emblem = badge && <polygon points={badge.join(' ')} fill={ivory} stroke={dark} strokeWidth="2" />
   const paths = {
+    mushroom: (
+      <>
+        <path d="M18 22h12l3 13q1 8-9 8t-9-8Z" fill={ivory} />
+        <path d="M4 23a20 19 0 0 1 40 0Q44 29 24 29T4 23Z" fill="#ef6256" />
+        <g fill={ivory} stroke="none">
+          <circle cx="23" cy="11" r="4" />
+          <circle cx="13" cy="20" r="3" />
+          <circle cx="34" cy="19" r="3.5" />
+        </g>
+      </>
+    ),
     shop: (
       <>
         <rect x="7" y="13" width="34" height="29" rx="5" fill={yellow} />

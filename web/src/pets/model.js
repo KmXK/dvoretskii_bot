@@ -315,7 +315,7 @@ export function createPet(parent, pet, dirty = false, small = false) {
     parts.push(m)
     return m
   }
-  shadow(root, 0, -0.13, rabbit ? 3 : 2.55, 3.98)
+  const shade = shadow(root, 0, -0.13, rabbit ? 3 : 2.55, 3.98)
   const body = fur(pose, 'body')
   const baseHeight = [1.268, 1.827, 1.846][kind]
   const baseDepth = [0.865, 0.511, 0.729][kind]
@@ -499,7 +499,7 @@ export function createPet(parent, pet, dirty = false, small = false) {
     for (const layer of [...parts, ...hairs])
       layer.material.uniforms.finish.value = T.MathUtils.smoothstep(ratio, 0, 1)
   }
-  return { kind, root, parts, animate, head, furDetail, stroke, finishCoat, celebrate }
+  return { kind, root, shade, parts, animate, head, furDetail, stroke, finishCoat, celebrate }
 }
 
 export function dispose(root) {

@@ -8,7 +8,50 @@ const clamp = T.MathUtils.clamp
 const vec = (x = 0, y = 0) => new T.Vector2(x, y)
 const damp = (dt, rate) => 1 - Math.exp(-dt * rate)
 const yaw = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
-export function garden(animals, ball) {
+// Steer along the tangents of the obstacles ahead. A cluster of depth samples
+// contributes one blocked angular interval, not a series of separate turns.
+function detour(a, obstacles, force, scale) {
+  const x = a.at.x,
+    z = a.at.y / tilt
+  const fx = force.x,
+    fz = force.y / tilt
+  const speed = Math.hypot(fx, fz)
+  const target = Math.hypot(a.goal.x - x, a.goal.y / tilt - z)
+  let left = 0,
+    right = 0,
+    pushX = 0,
+    pushZ = 0
+  for (const obstacle of obstacles) {
+    const dx = obstacle.x - x,
+      dz = obstacle.z - z
+    const radius = obstacle.radius + scale * 1.8
+    const distance = Math.hypot(dx, dz)
+    if (distance < radius) {
+      const strength = (8 * (radius - distance)) / Math.max(distance, 0.001)
+      pushX -= distance ? dx * strength : -8 * radius
+      pushZ -= dz * strength
+    }
+    if (!speed || distance > radius + 3 * scale || distance > target + radius) continue
+    const along = (dx * fx + dz * fz) / speed
+    const across = (dx * fz - dz * fx) / speed
+    const clearance = radius + 0.27 * scale
+    if (along <= 0 || Math.abs(across) >= clearance || along > target) continue
+    const center = Math.atan2(across, along)
+    const arc = Math.asin(Math.min(1, clearance / distance))
+    const weight = 1 - T.MathUtils.smoothstep(distance - radius, 1.2 * scale, 3 * scale)
+    left = Math.min(left, (center - arc) * weight)
+    right = Math.max(right, (center + arc) * weight)
+  }
+  // Prefer the same side as the previous frame when two routes are similar.
+  if (!left && !right) a.side = 0
+  else if (!a.side || (a.side > 0 ? right + left : -left - right) > 0.65) a.side = right < -left ? 1 : -1
+  const turn = a.side > 0 ? right : left
+  const sin = Math.sin(turn),
+    cos = Math.cos(turn)
+  force.set(fx * cos + fz * sin + pushX, (fz * cos - fx * sin + pushZ) * tilt)
+}
+
+export function garden(animals, ball, park) {
   const count = animals.length
   const runners = animals.map((a, i) => ({
     pet: a,
@@ -16,6 +59,7 @@ export function garden(animals, ball) {
     at: vec(),
     home: vec(),
     speed: 0,
+    airborne: false,
     turn: 0,
     walking: false,
     goal: vec(),
@@ -56,7 +100,7 @@ export function garden(animals, ball) {
       a.speed = a.turn = 0
       a.walking = false
       a.pet.root.scale.setScalar(scale)
-      a.pet.root.rotation.y = -a.at.x * 0.28
+      a.pet.root.rotation.y = -a.at.x * (park ? 0.16 : 0.28)
       a.rank = -1
     }
     motion.resize(scale, W, H / tilt)
@@ -109,6 +153,7 @@ export function garden(animals, ball) {
   }
   function advance(dt) {
     elapsed += dt
+    if (park?.affection > 0) park.affection = Math.max(0, park.affection - dt)
     age += dt
     motion.step(dt)
     aim.set(ball.position.x, ball.position.z * tilt)
@@ -116,16 +161,42 @@ export function garden(animals, ball) {
     for (const a of runners) {
       const t = elapsed * a.pace,
         phase = a.i * 2.39
+      const root = a.pet.root
+      const grip = park?.held
+      const held = grip?.animal === a.pet
+      if (held || a.airborne) {
+        const point = held ? grip.point : root.position
+        const edge = W * 0.49 - 2.2 * scale
+        a.at.x = clamp(point.x, -edge, edge)
+        a.at.y = clamp(point.z * tilt, -H * 0.218 + scale * 1.45, H * 0.232 - scale * 2.2 * tilt)
+        const y = held
+          ? T.MathUtils.lerp(root.position.y, point.y, damp(dt, 16))
+          : Math.max(0, root.position.y - dt * 5)
+        root.position.set(a.at.x, y, a.at.y / tilt)
+        a.airborne = held || y > 0
+        a.walking = false
+        a.speed = a.turn = 0
+        a.rank = -1
+        a.home.copy(a.at)
+        a.pet.animate(t + phase, 0.48, 0, 0, 0, dt)
+        continue
+      }
       const chasing = a.rank >= 0 && age < 5.4 && age > 0.12 * a.rank
 
       // Stagger the short walks. Hold one destination long enough for a
       // pet to arrive, look around and rest before the next excursion.
-      const excursion = Math.floor((t + (phase % 5)) / 6.7)
+      const excursion = park ? Math.floor((t + (phase % 3)) / 3.8) : Math.floor((t + (phase % 5)) / 6.7)
       const direction = excursion * 2.39 + phase
-      const range = excursion === 0 ? 0 : scale * Math.min(1.63, 3.8 / Math.sqrt(count))
+      const range =
+        excursion === 0
+          ? 0
+          : scale * (park ? Math.min(3.2, 6.3 / Math.sqrt(count)) : Math.min(1.63, 3.8 / Math.sqrt(count)))
       wander.set(Math.sin(direction) * range, Math.cos(direction) * range * tilt)
       a.goal.copy(a.home).add(wander)
-      if (chasing) {
+      const lure = park?.lure ?? park?.finger
+      if (lure) {
+        a.goal.set(lure.x, lure.z * tilt)
+      } else if (chasing) {
         // One pet can reach and nudge the ball. The others flank it.
         delta.copy(aim)
         if (a.rank > 0) delta.add(a.offset)
@@ -139,15 +210,16 @@ export function garden(animals, ball) {
         .multiplyScalar(chasing ? 2.16 : 1.04)
       const space = scale * (chasing ? 2.67 : 3.15)
       for (const b of runners) {
-        if (a === b) continue
+        if (a === b || b.airborne) continue
         delta.copy(a.at).sub(b.at)
         const distance = delta.length()
         if (distance < space)
           force.addScaledVector(delta, (4.4 * (space - distance)) / Math.max(0.001, distance))
       }
+      if (park?.obstacles.length) detour(a, park.obstacles, force, scale)
+      else a.side = 0
       // Steering is calculated on the ground, not the foreshortened
       // screen. A pet can brake and pivot, but never translate sideways.
-      const root = a.pet.root
       // Leave a ball diameter between the longest pet and the fence.
       const limit = W * 0.49 - 2.2 * scale
       const low = H * -0.218 + scale * 1.45,
@@ -163,7 +235,11 @@ export function garden(animals, ball) {
       const arrived = distance < (a.walking ? (chasing ? 0.59 : 0.33) : 0.8) && demand < 2.6
       a.walking = !arrived && demand > (a.walking ? 0.33 : 0.94)
       const bearing = Math.atan2(force.x, force.y)
-      const look = chasing ? Math.atan2(aim.x - a.at.x, (aim.y - a.at.y) / tilt) : -a.at.x * 0.18
+      const look = lure
+        ? Math.atan2(lure.x - a.at.x, lure.z - a.at.y / tilt)
+        : chasing
+          ? Math.atan2(aim.x - a.at.x, (aim.y - a.at.y) / tilt)
+          : -a.at.x * (park ? 0.12 : 0.18)
       const heading = a.walking ? bearing : look
       let error = yaw(root.rotation.y, heading)
       if (Math.abs(error) > 2.94 && a.turn * error < 0) error -= Math.sign(error) * 2 * Math.PI
@@ -188,7 +264,16 @@ export function garden(animals, ball) {
       const cadence = 4.8 + speed * 2.35
       const stride = Math.min(1, speed / (cadence * 0.17))
       a.phase += dt * cadence
-      a.pet.animate(t + phase, 0, 0, Math.sin(a.phase) * stride, 0, dt, Math.cos(a.phase) * stride, a.turn)
+      a.pet.animate(
+        t + phase,
+        park?.stroked === a.pet && park.affection > 0 ? 1 : lure && distance < 1.8 ? 0.7 : 0,
+        0,
+        Math.sin(a.phase) * stride,
+        0,
+        dt,
+        Math.cos(a.phase) * stride,
+        a.turn,
+      )
     }
     motion.contacts(runners, scale)
   }
