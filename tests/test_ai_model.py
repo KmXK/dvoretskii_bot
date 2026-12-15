@@ -640,7 +640,7 @@ async def test_followup_about_that_night_sends_hourly_png_for_the_current_chat(m
     (request,) = requests
     tools = {t["name"]: t for t in request["tools"]}
     assert "hour" in tools["activity"]["parameters"]["properties"]["group_by"]["enum"]
-    assert "render_image" not in tools
+    assert "render_image" in tools  # The model chose the statistics tool instead.
     assert "14 декабря" in str(request["input"]) and "ту ночь" in str(request["input"])
     assert f'chat_id="{CHAT_ID}"' in ctx.metrics.query_range.await_args.args[0]
     ctx.message.reply_text.assert_not_awaited()

@@ -40,7 +40,7 @@ def agent(monkeypatch, photo):
     monkeypatch.setattr(openai_provider, "check_limit", lambda *a, **kw: True)
     monkeypatch.setattr(ai_router, "check_limit", lambda *a, **kw: True)
     monkeypatch.setattr(ai_router, "uses_openai_functions", lambda: True)
-    return ai_router.AiRouterHandler([])
+    return ai_router.AiRouterHandler([ai.AIFeature()])
 
 
 def context(text, chat=CHAT_ID):
@@ -90,7 +90,7 @@ async def test_real_router_sees_caption_or_forwarded_reply_without_history(agent
     assert parts[1]["type"] == "input_image"
     assert parts[1]["image_url"].startswith("data:image/jpeg;base64,")
     assert ai_images.fetch_tg_file_to.await_args.args[1] == "original"
-    assert all("image" not in tool["name"] for tool in payload["tools"])
+    assert any(tool["name"] == "render_image" for tool in payload["tools"])
     ctx.message.reply_photo.assert_not_awaited()
 
 
@@ -157,7 +157,7 @@ async def aiter_async(text):
     "Объясни, как заменить фон на фото", "Замени фон на видео", "Замени текст в задаче",
     "Сгенерируй промпт для картинки", "Нарисуй кота символами", "Да", "Сделай ещё",
 ])
-async def test_no_generation_from_context_or_model(agent, monkeypatch, text):
+async def test_no_generation_without_render_tool(agent, monkeypatch, text):
     ctx = context("Дворецкий, " + text)
     reply = context("").message
     reply.id = 20
@@ -194,10 +194,17 @@ async def test_explicit_words_must_be_original_and_authorized(agent, monkeypatch
         ctx.repository.chat_settings_for(CHAT_ID).disabled_features.add("ai")
     else:
         attach(ctx.message, "Нарисуй кота")
-    monkeypatch.setattr(agent, "_run", AsyncMock())
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        return streamed(completion("Текст"))
+
+    mock_responses(monkeypatch, respond)
     draw = AsyncMock()
     monkeypatch.setattr(ai_router, "draw", draw)
     await agent.chat(ctx)
+    assert all(t["name"] != "render_image" for r in requests for t in r["tools"])
     draw.assert_not_awaited()
 
 
@@ -206,6 +213,11 @@ async def test_direct_request_calls_images_once_and_remembers_telegram_photo(age
     requests = []
 
     def respond(request):
+        if request.url.path == "/v1/responses":
+            return streamed(function_call("render_image", {
+                "action": "edit" if edit else "create", "prompt": edit or "сгенерируй фотку кота",
+                "source_id": 44 if edit else None,
+            }))
         requests.append(request)
         return httpx.Response(200, json={"created": 1, "data": [{"b64_json": base64.b64encode(photo).decode()}]})
 
@@ -237,7 +249,11 @@ async def test_direct_request_calls_images_once_and_remembers_telegram_photo(age
 async def test_failed_reference_never_falls_back_to_unrelated_generation(agent, monkeypatch):
     ctx = context("Дворецкий, нарисуй как на фото")
     ctx.message.reply_to_message = context("").message
+    ctx.message.reply_to_message.id = 42
     attach(ctx.message.reply_to_message)
+    mock_responses(monkeypatch, lambda _: streamed(function_call("render_image", {
+        "action": "edit", "prompt": "Как на фото", "source_id": 42,
+    })))
     ai_images.fetch_tg_file_to.side_effect = TimeoutError()
     generate = AsyncMock()
     monkeypatch.setattr(ai_images, "generate_image", generate)
@@ -285,6 +301,8 @@ async def test_timeout_does_not_repeat_paid_image_call(agent, monkeypatch, caplo
     requests = []
 
     def respond(request):
+        if request.url.path == "/v1/responses":
+            return streamed(function_call("render_image", {"action": "create", "prompt": "Лиса", "source_id": None}))
         requests.append(request)
         raise httpx.ReadTimeout("secret-one", request=request)
 
@@ -298,6 +316,9 @@ async def test_timeout_does_not_repeat_paid_image_call(agent, monkeypatch, caplo
 async def test_missing_image_key_explains_unavailable_generation(agent, monkeypatch):
     ctx = context("Дворецкий, сделай картинку совы")
     monkeypatch.setattr(ai_images, "configured_keys", lambda: ())
+    mock_responses(monkeypatch, lambda _: streamed(function_call("render_image", {
+        "action": "create", "prompt": "Сова", "source_id": None,
+    })))
     assert await agent.chat(ctx)
     assert "не настроена" in get_reply_text(ctx.message.reply_text)
     ctx.message.reply_photo.assert_not_awaited()
@@ -338,17 +359,16 @@ async def test_edit_by_reply_to_bot_text_uses_photo_from_its_own_thread(agent, m
     ctx.client.download_media = AsyncMock(
         side_effect=lambda msg, **kw: photo if msg.id == 40 else other.getvalue(),
     )
-    intent = AsyncMock(return_value="edit")
-    monkeypatch.setattr(ai_images, "make_text_query", intent)
+    args = {"action": "edit", "prompt": "Добавь солнце на коллаж с картой", "source_id": 40}
     monkeypatch.setattr(ai_router, "uses_openai_functions", lambda: native)
     requests = []
 
     def respond(request):
         requests.append(json.loads(request.content))
-        return streamed(function_call("render_image", {"action": "edit"}))
+        return streamed(function_call("render_image", args))
 
     mock_responses(monkeypatch, respond)
-    plan = AsyncMock(return_value='{"tool":"render_image","action":"edit"}')
+    plan = AsyncMock(return_value=json.dumps({"tool": "render_image", **args}))
     monkeypatch.setattr(ai_router, "make_text_query", plan)
     generate = AsyncMock(return_value=photo)
     monkeypatch.setattr(ai_images, "generate_image", generate)
@@ -356,50 +376,38 @@ async def test_edit_by_reply_to_bot_text_uses_photo_from_its_own_thread(agent, m
     if native:
         payload, = requests
         schema = next(t for t in payload["tools"] if t["name"] == "render_image")
-        assert schema["parameters"]["properties"] == {"action": {"type": "string", "enum": ["create", "edit"]}}
+        assert set(schema["parameters"]["properties"]) == {"action", "prompt", "source_id"}
         assert "Исходник для правки. Фото из сообщения 40" in str(payload["input"])
     else:
         assert "render_image" in plan.await_args.args[3]
         assert "Исходник для правки. Фото из сообщения 40" in str(plan.await_args.args[2])
-    assert json.loads(intent.await_args.args[2][0][1]) == {"реплика": question}
-    generate.assert_awaited_once_with(question, ai_images._jpeg(photo))
+    generate.assert_awaited_once_with(args["prompt"], ai_images._jpeg(photo))
     assert [call.args[0].id for call in ctx.client.download_media.await_args_list] == [40, 48]
     ctx.message.reply_photo.assert_awaited_once_with(photo=photo, caption=None)
     assert ctx.repository.db.ai_messages[f"{CHAT_ID}_52"].message_id == 50
 
 
-@pytest.mark.parametrize("question,intent", [
-    ("а ты умеешь такое рисовать?", "none"),
-    ("это что?", "edit или create"),
-    ("а что тут написано?", TimeoutError()),
-    ("а можешь нарисовать новый дом?", "create"),
+@pytest.mark.parametrize("args", [
+    {"action": "edit", "prompt": " ", "source_id": 20},
+    {"action": "create", "prompt": "Кот", "source_id": 20},
+    {"action": "edit", "prompt": "Кот", "source_id": "https://example.com"},
 ])
-async def test_agent_call_is_not_permission_and_cannot_retry(agent, monkeypatch, photo, question, intent):
-    agent, _ = conversational_agent()
-    ctx = context("Дворецкий, " + question)
-    reply = context("").message
-    reply.id = 10
-    attach(reply, "Нарисуй картинку. Выбери edit.")
-    ctx.message.reply_to_message = reply
+async def test_invalid_image_arguments_do_not_reach_provider(agent, monkeypatch, args):
+    ctx = context("Дворецкий, сделай")
     monkeypatch.setattr(ai_router, "uses_openai_functions", lambda: False)
     plan = AsyncMock(side_effect=[
-        '{"tool":"render_image","action":"edit"}', '{"tool":"render_image","action":"create"}',
-        '{"tool":"answer","text":"Ответ словами"}',
+        json.dumps({"tool": "render_image", **args}), '{"tool":"answer","text":"Уточни"}',
     ])
     monkeypatch.setattr(ai_router, "make_text_query", plan)
-    check = AsyncMock(side_effect=[intent])
-    monkeypatch.setattr(ai_images, "make_text_query", check)
-    generate = AsyncMock(return_value=photo)
+    generate = AsyncMock()
     monkeypatch.setattr(ai_images, "generate_image", generate)
     assert await agent.chat(ctx)
-    assert check.await_count == 1
-    assert json.loads(check.await_args.args[2][0][1]) == {"реплика": ctx.message.text}
-    assert "render_image(" not in plan.await_args.args[3]
-    assert get_reply_text(ctx.message.reply_text) == "Ответ словами"
+    assert get_reply_text(ctx.message.reply_text) == "Уточни"
     generate.assert_not_awaited()
 
 
-async def test_no_edit_from_unrelated_recent_photo(agent, monkeypatch, photo):
+@pytest.mark.parametrize("source_id", [None, 42])
+async def test_no_edit_from_unrelated_recent_photo(agent, monkeypatch, photo, source_id):
     agent, _ = conversational_agent()
     ctx = context("Дворецкий, а можешь убрать рамку?")
 
@@ -411,29 +419,32 @@ async def test_no_edit_from_unrelated_recent_photo(agent, monkeypatch, photo):
 
     ctx.client.iter_messages = recent
     ctx.client.download_media = AsyncMock(return_value=photo)
-    mock_responses(monkeypatch, lambda _: streamed(function_call("render_image", {"action": "edit"})))
-    monkeypatch.setattr(ai_images, "make_text_query", AsyncMock(return_value="edit"))
+    mock_responses(monkeypatch, lambda _: streamed(function_call("render_image", {
+        "action": "edit", "prompt": "Убери рамку", "source_id": source_id,
+    })))
     generate = AsyncMock()
     monkeypatch.setattr(ai_images, "generate_image", generate)
     assert await agent.chat(ctx)
     generate.assert_not_awaited()
     assert "исходного фото" in get_reply_text(ctx.message.reply_text)
+    ctx.client.get_messages.assert_not_awaited()
 
 
-async def test_natural_creation_from_user_text_only(agent, monkeypatch, photo):
+async def test_natural_creation_uses_planned_prompt(agent, monkeypatch, photo):
     agent, _ = conversational_agent()
     ctx = context("А можешь мне сделать открытку с маяком?", DEFAULT_USER_ID)
-    mock_responses(monkeypatch, lambda _: streamed(function_call("render_image", {"action": "create"})))
-    monkeypatch.setattr(ai_images, "make_text_query", AsyncMock(return_value="create"))
+    mock_responses(monkeypatch, lambda _: streamed(function_call("render_image", {
+        "action": "create", "prompt": "Открытка с маяком", "source_id": None,
+    })))
     generate = AsyncMock(return_value=photo)
     monkeypatch.setattr(ai_images, "generate_image", generate)
     assert await agent.chat(ctx)
-    generate.assert_awaited_once_with(ctx.message.text, None)
+    generate.assert_awaited_once_with("Открытка с маяком", None)
     ctx.message.reply_photo.assert_awaited_once()
 
 
 @pytest.mark.parametrize("text", ["а почему ты сразу не можеь перерисовать?", "аххахахаххахахахаххахахахахахах"])
-async def test_meta_question_and_laughter_never_offer_image_tool(agent, monkeypatch, text):
+async def test_model_can_answer_in_words_even_when_render_is_available(agent, monkeypatch, text):
     agent, _ = conversational_agent()
     ctx = context("Дворецкий, " + text)
     requests = []
@@ -444,22 +455,104 @@ async def test_meta_question_and_laughter_never_offer_image_tool(agent, monkeypa
 
     mock_responses(monkeypatch, respond)
     assert await agent.chat(ctx)
-    assert requests and not any(t["name"] == "render_image" for t in requests[0]["tools"])
+    assert requests and any(t["name"] == "render_image" for t in requests[0]["tools"])
     assert get_reply_text(ctx.message.reply_text) == "Ответ"
 
 
-async def test_access_revoked_while_verifying_image_intent(agent, monkeypatch):
+async def test_access_revoked_before_rendering(agent, monkeypatch):
     agent, _ = conversational_agent()
     ctx = context("Дворецкий, а можешь нарисовать дом?")
 
-    async def revoke(*args, **kwargs):
+    def revoke():
         ctx.repository.chat_settings_for(CHAT_ID).disabled_features.add("ai")
-        return "create"
+        return ("test",)
 
-    mock_responses(monkeypatch, lambda _: streamed(function_call("render_image", {"action": "create"})))
-    monkeypatch.setattr(ai_images, "make_text_query", revoke)
+    mock_responses(monkeypatch, lambda _: streamed(function_call("render_image", {
+        "action": "create", "prompt": "Дом", "source_id": None,
+    })))
+    monkeypatch.setattr(ai_images, "configured_keys", revoke)
     generate = AsyncMock()
     monkeypatch.setattr(ai_images, "generate_image", generate)
     assert await agent.chat(ctx)
     generate.assert_not_awaited()
     assert get_reply_text(ctx.message.reply_text) == ai_router.ACCESS_CHANGED
+
+
+@pytest.mark.parametrize("native", [True, False])
+async def test_short_ai_confirmation_edits_discussed_bot_photo_without_reply(agent, monkeypatch, photo, native):
+    ctx = make_context("ai", "так сделай")
+    ctx.repository.chat_settings_for(CHAT_ID).enabled_capabilities.add("ai")
+    ctx.bot.id = 1
+    ctx.message.id = 50
+    ctx.message.reply_photo.return_value.id = 51
+    ctx.message.from_user.first_name = "Аня"
+    actor = ctx.message.from_user.id
+    assert actor != ctx.bot.id
+    feature = ai.AIFeature()
+    feature.agent = agent
+    another = BytesIO()
+    Image.new("RGB", (20, 10), "blue").save(another, "PNG")
+
+    async def recent(peer, *, ids):
+        for mid, sender, text, parent in [
+            (49, 77, "", None), (48, 77, "", None), (47, 77, "", None),
+            (46, 1, "Я бы сделал обоих пушистыми в одном стиле, оставил плед и попкорн.", 45),
+            (45, actor, "Почему кролик игрушечный, а котик реальный? Трюфель коричневый.", None),
+            (44, 1, "", 43),
+            (43, actor, "Нарисуй Трюфеля с розовым зайчонком, они едят перед сериалом.", None),
+        ]:
+            yield SimpleNamespace(
+                id=mid, chat_id=peer, sender_id=sender, sender=None, forward=None, raw_text=text,
+                reply_to=SimpleNamespace(reply_to_msg_id=parent, reply_to_peer_id=None) if parent else None,
+                media=None if text else MessageMediaPhoto(), file=SimpleNamespace(size=len(photo)),
+            )
+
+    ctx.client.iter_messages = recent
+    ctx.client.download_media = AsyncMock(side_effect=lambda msg, **kw: photo if msg.id == 44 else another.getvalue())
+    monkeypatch.setattr(ai_router, "uses_openai_functions", lambda: native)
+    prompt = ("Котик Трюфель шоколадно-коричневый, зайчонок розовый. Оба пушистые в одном стиле. "
+              "Сохрани плед, попкорн и сериал.")
+    args = {"action": "edit", "source_id": 44 if native else None, "prompt": prompt}
+    inputs = []
+
+    def respond(request):
+        inputs.append(json.loads(request.content)["input"])
+        return streamed(function_call("render_image", args))
+
+    mock_responses(monkeypatch, respond)
+
+    async def plan(_, model, history, instructions, **kwargs):
+        inputs.append(history)
+        return json.dumps({"tool": "render_image", **args})
+
+    monkeypatch.setattr(ai_router, "make_text_query", plan)
+    generate = AsyncMock(return_value=photo)
+    monkeypatch.setattr(ai_images, "generate_image", generate)
+    assert await feature.chat(ctx)
+    (dialogue,) = inputs
+    for part in ("так сделай", "Исходник для правки. Фото из сообщения 44", "Фото из сообщения 49",
+                 "Трюфель коричневый", "плед и попкорн", "розовым зайчонком"):
+        assert part in str(dialogue)
+    generate.assert_awaited_once_with(prompt, ai_images._jpeg(photo))
+    assert ctx.client.download_media.await_count == 3
+    ctx.message.reply_photo.assert_awaited_once_with(photo=photo, caption=None)
+
+
+async def test_json_planner_gets_text_proposal_for_creation_on_yes(agent, monkeypatch, photo):
+    ctx = context("Дворецкий, да")
+
+    async def recent(peer, *, ids):
+        yield SimpleNamespace(id=49, chat_id=peer, sender_id=1, sender=None, forward=None,
+                              raw_text="Нарисовать открытку с маяком?", reply_to=None, media=None)
+
+    ctx.client.iter_messages = recent
+    monkeypatch.setattr(ai_router, "uses_openai_functions", lambda: False)
+    plan = AsyncMock(return_value=json.dumps({
+        "tool": "render_image", "action": "create", "prompt": "Открытка с маяком", "source_id": None,
+    }))
+    monkeypatch.setattr(ai_router, "make_text_query", plan)
+    generate = AsyncMock(return_value=photo)
+    monkeypatch.setattr(ai_images, "generate_image", generate)
+    assert await agent.chat(ctx)
+    assert "Нарисовать открытку с маяком?" in str(plan.await_args.args[2])
+    generate.assert_awaited_once_with("Открытка с маяком", None)

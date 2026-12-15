@@ -340,7 +340,18 @@ async def test_cross_chat_memory_and_foreign_reply_are_not_injected_into_group(m
     ctx.repository.db.users = [
         User(42, "owner", [-10, -20]), User(77, "foreign", [-20], stand_name="X", stand_description="Чужой профиль")
     ]
-    assert ai_router._request(ctx.message, "Привет") == "Привет"
+    from steward.framework.types import from_chat_context
+
+    plan = AsyncMock(return_value='{"tool":"answer","text":"Ответ"}')
+    monkeypatch.setattr(ai_router, "make_text_query", plan)
+    monkeypatch.setattr(ai_router, "uses_openai_functions", lambda: False)
+    monkeypatch.setattr(ai_router, "check_limit", lambda *a, **kw: None)
+    ctx.message.reply_text.return_value.id = 41
+    assert await ai_router.AiRouterHandler([]).respond(from_chat_context(ctx), "Привет")
+    planner_input = str(plan.await_args.args[2])
+    assert "Привет" in planner_input and "Секрет чужой группы" not in planner_input
+    assert "Чужая память" not in planner_input and "Чужой профиль" not in planner_input
+    assert ("Сохранённый факт" in planner_input) == (chat_id == 42)
     monkeypatch.setattr(ai_context, "stream_reply", AsyncMock(return_value=None))
     stream = lambda uid, messages: messages
     await ai_context.execute_ai_request_streaming(ctx, "Привет", stream, "ai")

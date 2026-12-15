@@ -181,9 +181,9 @@ async def test_json_agent_period_and_untrusted_transcript(ctx, agent, monkeypatc
     assert await agent.chat(ctx)
     assert get_reply_text(ctx.message.reply_text) == "Одна реплика"
     history = plan.await_args.args[2]
-    result = json.loads(history[2][1].partition("\n")[2])
+    result = json.loads(history[-3][1].partition("\n")[2])
     assert result["returned"] == 1 and result["requested"] is None
-    assert "недоступен" in history[4][1]
+    assert "недоступен" in history[-1][1]
     ctx.message.reply_photo.assert_not_awaited()
 
 
@@ -202,7 +202,7 @@ async def test_revocation_after_read_prevents_publishing(ctx, agent, monkeypatch
     monkeypatch.setattr(ai_router, "uses_openai_functions", lambda: False)
 
     async def plan(_, model, history, prompt, **kwargs):
-        if len(history) == 1:
+        if not history[-1][1].startswith("Результат инструмента:"):
             return '{"tool":"read_messages","count":1}'
         ctx.repository.chat_settings_for(CHAT_ID).enabled_capabilities.discard("ai")
         return '{"tool":"answer","text":"Закрытая переписка"}'

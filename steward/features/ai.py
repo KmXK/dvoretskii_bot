@@ -12,7 +12,7 @@ from steward.helpers.ai_context import (
     execute_ai_request_streaming,
     register_ai_handler,
 )
-from steward.helpers.ai_images import ImageAction, direct_photo, verify_image_request
+from steward.helpers.ai_images import ImageAction, ImageRequest, direct_photo
 from steward.helpers.chat_history import read_history
 from steward.helpers.tg_streaming import stream_reply
 from steward.helpers.tg_update_helpers import local_reply
@@ -69,11 +69,16 @@ class AIFeature(Feature):
         Поле link ведёт к оригиналу сообщения, если в этом чате есть ссылки."""
         return await read_history(ctx, count=count, period=period, order=order)
 
-    @tool(status="Проверяю просьбу об изображении…")
-    async def render_image(self, ctx, action: ImageAction):
-        """Прислать одну картинку по прямой просьбе. create — новая, edit — правка фото из ветки.
-        Принимай просьбы в форме вопроса. Текст и источник возьмёт бот. Для обсуждений и реакций не вызывай."""
-        return await verify_image_request(ctx, action)
+    @tool(status="Готовлю изображение…")
+    async def render_image(self, ctx, action: ImageAction, prompt: str, source_id: int = None):
+        """Создать или изменить изображение по контексту диалога. Бот отправит результат в чат.
+        В prompt опиши сцену и все согласованные изменения целиком. Для create передай source_id=null.
+        Для edit укажи source_id из метки «Фото из сообщения N», включая фото из недавней переписки."""
+        if not prompt.strip():
+            raise ValueError("Опиши, что должно получиться на изображении.")
+        if action == "create" and source_id is not None:
+            raise ValueError("Для работы с исходным фото выбери edit.")
+        return ImageRequest(action, prompt.strip(), source_id)
 
     @on_init
     async def _register(self):
