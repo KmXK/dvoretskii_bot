@@ -71,6 +71,7 @@ export function ballMotion(ball) {
     // Resolve simultaneous contacts, e.g. a ball between two paws.
     for (let pass = 0; pass < 3; pass++) {
       for (const a of runners) {
+        if (a.airborne) continue
         const root = a.pet.root
         if (Math.abs(p.x - root.position.x) > scale * 2.5 || Math.abs(p.z - root.position.z) > scale * 2.5)
           continue

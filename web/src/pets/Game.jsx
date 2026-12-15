@@ -15,6 +15,7 @@ import {
   RotateCcw,
   Timer,
   Share2,
+  ScanLine,
   Sparkles,
   Volume2,
   VolumeX,
@@ -29,6 +30,7 @@ import { coats, rarity } from './fur'
 import { bows, rugs } from './model'
 import Art from './icons'
 import Shop from './Shop'
+import Park from './Park'
 import ShareCard from './ShareCard'
 import { Album, Weather } from './Home'
 import { useWeather } from './weather'
@@ -205,7 +207,8 @@ function Studio({ home, slot, pick, setPick, busy, apply }) {
   )
 }
 
-export default function Game({ read, write, exit, telegram, invite, restart }) {
+export default function Game({ read, write, exit, telegram, invite, restart, openBrowser, startPark }) {
+  const [park, setPark] = useState(false)
   const [home, setHome] = useState(null),
     [slot, setSlot] = useState(0),
     [mode, setMode] = useState('home')
@@ -489,6 +492,10 @@ export default function Game({ read, write, exit, telegram, invite, restart }) {
           setHome(data)
           setSlot(data.favorite)
           if (data.invitation) setMode('invitation')
+          else if (startPark && data.pets.length) {
+            setMode('yard')
+            setPark(true)
+          }
         }
       })
       .catch((e) => {
@@ -516,7 +523,7 @@ export default function Game({ read, write, exit, telegram, invite, restart }) {
       clearTimeout(timer.current)
       stage.current?.destroy()
     }
-  }, [read, invite, write])
+  }, [read, invite, write, startPark])
   useLayoutEffect(() => {
     if (!stage.current) return
     if (kind == null && !(home && box)) {
@@ -537,7 +544,7 @@ export default function Game({ read, write, exit, telegram, invite, restart }) {
   }, [sceneMode, ball, box, kind, coat, earStyle, bow, home, pick, room, decor])
   useLayoutEffect(() => {
     stage.current?.update({
-      reading: panel === 'album',
+      reading: park || panel === 'album',
       leaving,
       sound,
       tool: care ? tool : 'hand',
@@ -557,6 +564,7 @@ export default function Game({ read, write, exit, telegram, invite, restart }) {
   return (
     <div className="paws" style={{ '--backdrop': backdrops[room] }}>
       <main
+        inert={park}
         style={freshResult ? { '--result-delay': session.resultDelay + 'ms' } : undefined}
         className={care ? 'paw-wash' : freshResult ? 'paw-finished' : ''}
       >
@@ -592,7 +600,14 @@ export default function Game({ read, write, exit, telegram, invite, restart }) {
                 </span>
               </div>
             )}
-            {yard && <Weather sky={sky} />}
+            {yard && (
+              <>
+                <Weather sky={sky} />
+                <button className="paw-cta park-launch" onClick={() => setPark(true)}>
+                  <ScanLine size={20} /> AR-парк
+                </button>
+              </>
+            )}
             {box && !pet && (
               <button aria-label="Посылка" className="paw-unwrap" disabled={busy} onClick={unwrap} />
             )}
@@ -1017,6 +1032,9 @@ export default function Game({ read, write, exit, telegram, invite, restart }) {
           </>
         )}
       </main>
+      {park && (
+        <Park pets={home.pets} ball={ball} close={() => setPark(false)} openBrowser={openBrowser} />
+      )}
     </div>
   )
 }

@@ -31,6 +31,12 @@ export default function PetsPage() {
       key={invite}
       invite={invite}
       read={read}
+      startPark={params.get('park') === '1'}
+      openBrowser={
+        mode === 'miniapp' && webApp?.openLink
+          ? () => webApp.openLink(new URL('/pets?park=1', location.origin).href)
+          : null
+      }
       write={write}
       exit={() => navigate('/')}
       restart={() => (invite ? navigate('/pets', { replace: true }) : location.reload())}

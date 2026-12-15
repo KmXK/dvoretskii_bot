@@ -1,0 +1,196 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { Group, Matrix4, PerspectiveCamera, Ray, Vector3 } from 'three'
+import { garden } from '../src/pets/garden.js'
+import { height, unit, width } from '../src/pets/parkModel.js'
+import { parkInput, obstaclesFromDepth } from '../src/pets/parkInput.js'
+import { parkXR, tablePose } from '../src/pets/parkXR.js'
+
+function setup() {
+  const animal = { kind: 1, root: new Group(), animate() {} }
+  const ball = new Group().add(new Group(), new Group())
+  const play = { obstacles: [] }
+  const motion = garden([animal], ball, play)
+  motion.resize(width, height)
+  motion.update(0)
+  return {
+    play,
+    animal,
+    input: parkInput([animal], play),
+    position: animal.root.position,
+    step(frames) {
+      for (let i = 0; i < frames; i++) motion.update(1 / 60)
+    },
+  }
+}
+
+test('two contacts carry one pet, suppress taps, cap travel and land after cancellation', () => {
+  const { input, position, step, play } = setup()
+  const touch = (id, x, down) =>
+    input.touch(id, new Ray(new Vector3(x, 6, 0), new Vector3(0, -1, 0)), x, 0, down)
+  touch(1, -0.5, true)
+  assert.ok(!play.held)
+  touch(2, 0.5, true)
+  step(20)
+  assert.ok(position.y > 1)
+  touch(1, 21, false)
+  touch(2, 22, false)
+  step(4)
+  assert.ok(position.x > 2 && position.x < width / 2)
+  assert.ok(!input.release(1, true))
+  assert.ok(!input.release(2))
+  step(30)
+  assert.equal(position.y, 0)
+  touch(3, -2, true)
+  assert.equal(input.release(3).x, -2)
+})
+
+test('pinching needs proximity and a fresh gesture, with a wider threshold for release', () => {
+  const { input, position, step, play, animal } = setup()
+  const pinch = (x, y, mm) => {
+    const half = mm / (2000 * unit)
+    input.hand(new Vector3(x - half, y, 0), new Vector3(x + half, y, 0))
+  }
+  pinch(7, 1, 12)
+  pinch(0, 1, 12)
+  assert.ok(!play.held)
+  pinch(0, 1, 60)
+  pinch(0, 1, 20)
+  assert.equal(play.held.animal, animal)
+  pinch(1, 4, 33)
+  step(20)
+  assert.ok(position.y > 2.8)
+  assert.equal(position.x, 1)
+  pinch(1, 4, 52)
+  assert.ok(!play.held)
+  step(45)
+  assert.equal(position.y, 0)
+  pinch(1, 1, 20)
+  assert.ok(play.held)
+  input.hand()
+  step(20)
+  assert.equal(position.y, 0)
+  assert.ok(!play.held)
+})
+
+test('steers away from a new obstacle and approaches a call after it disappears', () => {
+  const { play, position, step } = setup()
+  const at = position.clone()
+  play.lure = at
+  play.obstacles.push({ x: at.x - 0.1, z: at.z, radius: 0.7 })
+  step(140)
+  assert.ok(position.distanceTo(at) > 1)
+  play.obstacles = []
+  step(260)
+  assert.ok(position.distanceTo(at) < 0.7)
+})
+
+test('camera depth is transformed into the park, excluding table, missing values and high returns', () => {
+  const camera = new PerspectiveCamera(50, 1, 0.02, 10)
+  camera.position.set(1, 0.65, 1)
+  camera.rotation.x = -Math.PI / 2
+  camera.updateMatrixWorld()
+  const view = {
+    projectionMatrix: camera.projectionMatrix.elements,
+    transform: { matrix: camera.matrixWorld.elements },
+  }
+  const inverse = new Matrix4().makeScale(unit, unit, unit).setPosition(1, 0, 1).invert()
+  const sample = (value) => obstaclesFromDepth(view, { getDepthInMeters: () => value }, inverse)
+  for (const distance of [0, 0.65, 0.68, 0.33]) assert.deepEqual(sample(distance), [])
+  const obstacles = obstaclesFromDepth(
+    view,
+    {
+      getDepthInMeters: (u, v) => (u > 0.55 && u < 0.68 && v > 0.5 && v < 0.6 ? 0.56 : 0.65),
+    },
+    inverse,
+  )
+  assert.ok(obstacles.length > 0)
+  for (const { x, z } of obstacles) assert.ok(x > 0 && x < 3 && z > 0 && z < 2)
+})
+
+test('placement skips lost poses and vertical surfaces', () => {
+  const wall = { transform: { matrix: new Matrix4().makeRotationX(Math.PI / 2).elements } }
+  const table = { transform: { matrix: new Matrix4().elements, position: new Vector3(1, 2, 3) } }
+  const frame = (...poses) => ({ getHitTestResults: () => poses.map((pose) => ({ getPose: () => pose })) })
+  assert.equal(tablePose(frame(null, wall)), undefined)
+  assert.equal(tablePose(frame(wall, table)), table.transform.position)
+})
+
+test('AR keeps the park fixed after placement, handles tracking loss and restores the preview', async (t) => {
+  const { input, play } = setup()
+  const session = new EventTarget()
+  const park = new Group(),
+    marker = new Group()
+  const modes = []
+  let cancelled = false
+  Object.assign(session, {
+    inputSources: [],
+    async requestReferenceSpace() {
+      return {}
+    },
+    async requestHitTestSource() {
+      return {
+        cancel() {
+          cancelled = true
+        },
+      }
+    },
+    async end() {
+      session.dispatchEvent(new Event('end'))
+    },
+  })
+  const xr = {
+    setReferenceSpaceType() {},
+    setFramebufferScaleFactor() {},
+    getReferenceSpace() {
+      return {}
+    },
+    async setSession() {},
+  }
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { xr: { requestSession: async () => session } },
+  })
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'navigator', original)
+    else delete globalThis.navigator
+  })
+  const controller = parkXR({ xr }, {}, park, marker, input, play, (mode) => modes.push(mode))
+  const transform = { matrix: new Matrix4().elements, position: new Vector3(0, 0, -0.5) }
+  const frame = {
+    getHitTestResults: () => [{ getPose: () => ({ transform }) }],
+    getViewerPose: () => ({ transform: { position: new Vector3(0, 0.3, 0) } }),
+  }
+  await controller.start()
+  controller.update(frame, 0)
+  assert.ok(marker.visible && !park.visible)
+  controller.update({ getViewerPose: () => null }, 16)
+  controller.place()
+  assert.equal(park.visible, false)
+  controller.update(frame, 32)
+  controller.place()
+  transform.position.x = 2
+  controller.update(frame, 64)
+  assert.equal(park.position.x, 0)
+  assert.equal(park.scale.x, unit)
+  const hand = (span) => ({
+    hand: new Map([['thumb-tip', -span], ['index-finger-tip', span]]),
+  })
+  frame.getJointPose = (x) => ({ transform: { position: new Vector3(x, 0.05, -0.5) } })
+  session.inputSources = [hand(0.03), hand(0.007)]
+  controller.update(frame, 70)
+  assert.ok(play.held?.hand)
+  session.inputSources.pop()
+  controller.update(frame, 75)
+  assert.equal(play.held, null)
+  controller.scan()
+  controller.update(frame, 80)
+  controller.place()
+  assert.equal(park.position.x, 2)
+  await controller.stop()
+  assert.ok(cancelled && park.visible && !controller.active)
+  assert.equal(park.scale.x, 1)
+  assert.equal(park.position.length(), 0)
+  assert.equal(modes.at(-1), 'preview')
+})

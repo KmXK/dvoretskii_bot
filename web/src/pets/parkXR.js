@@ -1,0 +1,174 @@
+import { Matrix4, Ray, Vector3 } from 'three'
+import { base, unit } from './parkModel.js'
+import { obstaclesFromDepth } from './parkInput.js'
+
+export function tablePose(frame, source, space) {
+  for (const result of frame.getHitTestResults(source)) {
+    const pose = result.getPose(space)
+    // The local Y axis is the surface normal. Ignore walls and steep slopes.
+    if (pose && pose.transform.matrix[5] > 0.96) return pose.transform.position
+  }
+}
+
+export function parkXR(renderer, overlay, park, marker, input, play, status, tap) {
+  const xr = renderer.xr
+  xr.enabled = true
+  xr.setReferenceSpaceType('local')
+  xr.setFramebufferScaleFactor(0.85)
+  let session, source, disposed, pending, placed, lastSample, handSource
+  const inverse = new Matrix4()
+  const viewPosition = new Vector3()
+  function scan() {
+    input.reset()
+    play.obstacles = []
+    play.lure = null
+    lastSample = -Infinity
+    placed = park.visible = marker.visible = false
+    status('scan')
+  }
+  function place() {
+    if (!marker.visible) return
+    park.position.copy(marker.position)
+    park.position.y += base * unit
+    park.rotation.y = Math.atan2(viewPosition.x - park.position.x, viewPosition.z - park.position.z)
+    park.scale.setScalar(unit)
+    park.updateMatrixWorld()
+    inverse.copy(park.matrixWorld).invert()
+    marker.visible = false
+    placed = park.visible = true
+    status('placed')
+  }
+  function select(event) {
+    if (session.domOverlayState) return
+    if (!placed) return place()
+    if (event.inputSource.hand) return
+    const pose = event.frame.getPose(event.inputSource.targetRaySpace, xr.getReferenceSpace())
+    if (pose) {
+      const matrix = new Matrix4().fromArray(pose.transform.matrix).premultiply(inverse)
+      const ray = new Ray(new Vector3(), new Vector3(0, 0, -1)).applyMatrix4(matrix)
+      if (ray.direction.y < 0) tap(ray.at(-ray.origin.y / ray.direction.y, new Vector3()))
+    }
+  }
+  function restore() {
+    input.reset()
+    play.obstacles = []
+    play.lure = null
+    source?.cancel()
+    session?.removeEventListener('select', select)
+    session = source = handSource = null
+    marker.visible = placed = false
+    park.visible = true
+    park.position.set(0, 0, 0)
+    park.rotation.y = 0
+    park.scale.setScalar(1)
+    if (!disposed) status('preview')
+  }
+
+  async function start() {
+    if (session || pending) return
+    pending = true
+    status('starting')
+    try {
+      const next = await navigator.xr.requestSession('immersive-ar', {
+        requiredFeatures: ['hit-test'],
+        optionalFeatures: ['dom-overlay', 'depth-sensing', 'hand-tracking'],
+        domOverlay: { root: overlay },
+        depthSensing: {
+          usagePreference: ['cpu-optimized'],
+          dataFormatPreference: ['luminance-alpha', 'float32'],
+        },
+      })
+      if (disposed) return next.end()
+      session = next
+      scan()
+      const ready = xr.setSession(next)
+      next.addEventListener('end', restore, { once: true })
+      await ready
+      if (session !== next) return
+      const space = await next.requestReferenceSpace('viewer')
+      const hits = await next.requestHitTestSource({ space })
+      if (session !== next) return hits.cancel()
+      source = hits
+      next.addEventListener('select', select)
+    } catch (error) {
+      await session?.end().catch(() => {})
+      if (!disposed)
+        status(error.name === 'NotAllowedError' || error.name === 'SecurityError' ? 'denied' : 'unsupported')
+    } finally {
+      pending = false
+    }
+  }
+
+  function update(frame, time) {
+    const space = xr.getReferenceSpace()
+    const pose = frame.getViewerPose(space)
+    if (!source || !pose) {
+      input.reset()
+      play.obstacles = []
+      if (marker.visible) {
+        marker.visible = false
+        status('scan')
+      }
+      return
+    }
+    if (!placed) {
+      const position = tablePose(frame, source, space)
+      if (!!position !== marker.visible) status(position ? 'ready' : 'scan')
+      marker.visible = !!position
+      if (position) {
+        marker.position.copy(position)
+        viewPosition.copy(pose.transform.position)
+      }
+      return
+    }
+
+    // Keep an active grip on the same hand, regardless of input source order.
+    let closest,
+      gap = Infinity
+    for (const controller of session.inputSources) {
+      if (!controller.hand || (play.held?.hand && controller !== handSource)) continue
+      const tip = (name) => {
+        const joint = frame.getJointPose(controller.hand.get(name), space)
+        return joint && new Vector3().copy(joint.transform.position).applyMatrix4(inverse)
+      }
+      const thumb = tip('thumb-tip'),
+        index = tip('index-finger-tip')
+      if (!thumb || !index) continue
+      const distance = thumb.distanceTo(index)
+      if (distance < gap) {
+        closest = { controller, thumb, index }
+        gap = distance
+      }
+    }
+    if (handSource !== closest?.controller) {
+      input.hand()
+      handSource = closest?.controller
+    }
+    if (closest) input.hand(closest.thumb, closest.index)
+    if (time - lastSample < 110) return
+    lastSample = time
+    play.obstacles = []
+    if (session.enabledFeatures?.includes('depth-sensing') && session.depthUsage === 'cpu-optimized') {
+      const view = pose.views[0]
+      const depth = frame.getDepthInformation?.(view)
+      if (depth && depth.isValid !== false) play.obstacles = obstaclesFromDepth(view, depth, inverse)
+    }
+  }
+
+  return {
+    start,
+    update,
+    scan,
+    place,
+    get active() {
+      return !!session
+    },
+    stop() {
+      return session?.end()
+    },
+    dispose() {
+      disposed = true
+      session?.end().catch(() => {})
+    },
+  }
+}
