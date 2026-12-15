@@ -193,23 +193,13 @@ class AiPersonaFeature(Feature):
     @subcommand(
         "allow",
         description="Открыть/закрыть для всех в этом чате",
-        admin=True,
+        chat_admin=True,
     )
     async def _persona_allow(self, ctx: FeatureContext):
-        chats = self._allowed_chats()
-        if chats is None:
-            return False
-        if ctx.message is not None and ctx.message.chat.type == "private":
-            await ctx.reply(self.private_allow_message)
-            return
-        if ctx.chat_id in chats:
-            chats.remove(ctx.chat_id)
-            await chats.save()
-            await ctx.reply(self.allow_off_message)
-            return
-        chats.add(ctx.chat_id)
-        await chats.save()
-        await ctx.reply(self.allow_on_message)
+        from steward.features.settings import SettingsFeature
+        if ctx.chat_id > 0:
+            return await ctx.reply(self.private_allow_message)
+        await SettingsFeature().cb_card(ctx, self.persona_name, "direct")
 
     @on_message
     async def _persona_on_trigger(self, ctx: FeatureContext) -> bool:

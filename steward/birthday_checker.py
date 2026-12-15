@@ -69,10 +69,15 @@ class BirthdayChecker:
         now = datetime.now(TIMEZONE)
         day, month = now.day, now.month
 
+        from steward.features.birthday import BirthdayFeature
         for b in self._repository.db.birthdays:
+            if not self._repository.is_capability_enabled(b.chat_id, BirthdayFeature):
+                continue
             if b.day == day and b.month == month:
                 try:
                     text = await self._make_greeting(b, now.year)
+                    if not self._repository.is_capability_enabled(b.chat_id, BirthdayFeature):
+                        continue
                     await self._bot.send_message(b.chat_id, f"{SIREN_LINE}\n\n{text}\n\n{SIREN_LINE}")
                 except Exception:
                     logger.exception(f"Failed to congratulate {b.name} in chat {b.chat_id}")

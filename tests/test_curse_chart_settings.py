@@ -55,11 +55,11 @@ async def test_telegram_daily_chart_toggle_is_limited_to_chat_admins():
     feature.repository = repository
     feature._render_curse_options = AsyncMock()
 
-    regular_user = MagicMock(repository=repository, user_id=DEFAULT_USER_ID)
+    regular_user = MagicMock(repository=repository, user_id=DEFAULT_USER_ID, chat_id=CHAT_ID)
     regular_user.toast = AsyncMock()
     await feature.cb_chart_toggle(regular_user, CHAT_ID)
 
-    regular_user.toast.assert_awaited_once_with("Только chat-admin или global-admin")
+    regular_user.toast.assert_awaited_once_with("Только администратор чата или бота")
     assert repository.chat_settings_for(CHAT_ID).curse_daily_chart_enabled is False
 
     repository.db.chat_settings[0].chat_admins.add(DEFAULT_USER_ID)
@@ -80,7 +80,7 @@ async def test_telegram_daily_chart_is_nested_in_curse_options():
     ]
     feature = SettingsFeature()
     feature.repository = repository
-    context = MagicMock(repository=repository, user_id=DEFAULT_USER_ID)
+    context = MagicMock(repository=repository, user_id=DEFAULT_USER_ID, chat_id=CHAT_ID)
     context.edit = AsyncMock()
 
     await feature._render_curse_options(context, CHAT_ID)
@@ -196,8 +196,8 @@ async def test_feature_change_is_shared_idempotent_and_preserves_other_groups(mo
     second.enabled_capabilities.add("fun")
     handler = SettingsFeature()
     handler.repository = through_telegram
-    handler.paginate = AsyncMock()
-    ctx = MagicMock(repository=through_telegram, user_id=DEFAULT_USER_ID)
+    handler.cb_card = AsyncMock()
+    ctx = MagicMock(repository=through_telegram, user_id=DEFAULT_USER_ID, chat_id=CHAT_ID)
     await handler.cb_feat_toggle(ctx, CHAT_ID, "transcribe", "autovideo")
     assert second == settings
 

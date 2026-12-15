@@ -37,7 +37,7 @@ def test_admins_page_shows_only_humans_from_selected_chat():
         User(id=3, username="helper_bot", chat_ids=[CHAT_ID], is_bot=True),
     ]
     feature = _settings_feature(repo)
-    ctx = MagicMock(repository=repo, user_id=1)
+    ctx = MagicMock(repository=repo, user_id=1, chat_id=CHAT_ID)
 
     members, render, _ = feature.admins_page(ctx, str(CHAT_ID))
     text = render(members)
@@ -57,7 +57,7 @@ async def test_admin_toggle_rejects_bot():
     ]
     repo.db.chat_settings = [ChatSettings(chat_id=CHAT_ID)]
     feature = _settings_feature(repo)
-    ctx = MagicMock(repository=repo, user_id=1)
+    ctx = MagicMock(repository=repo, user_id=1, chat_id=CHAT_ID)
     ctx.toast = AsyncMock()
 
     await feature.cb_admin_toggle(ctx, CHAT_ID, 3)

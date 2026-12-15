@@ -32,6 +32,9 @@ class WatchDelayedAction(DelayedAction):
     is_private: bool
 
     async def execute(self, context: DelayedActionContext):
+        from steward.features.watch import WatchFeature
+        if not context.repository.is_capability_enabled(self.chat_id, WatchFeature):
+            return
         now = datetime.now(tz=ZoneInfo("Europe/Minsk"))
         time_str = now.strftime("%d.%m.%Y %H:%M")
 

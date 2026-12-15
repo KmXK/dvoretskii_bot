@@ -85,7 +85,10 @@ async def _broadcast_curse_report(
     chart_day: date | None = None,
 ) -> None:
     if debt_formatter is not None:
+        from steward.features.curse import CurseFeature
         for chat_id in _curse_chat_ids(context.repository):
+            if not context.repository.is_capability_enabled(chat_id, CurseFeature):
+                continue
             entries = build_curse_debt_report_entries(context.repository, chat_id)
             if entries:
                 text = debt_formatter(entries)

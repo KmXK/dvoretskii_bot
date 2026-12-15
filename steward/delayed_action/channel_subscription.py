@@ -161,6 +161,9 @@ class ChannelSubscriptionDelayedAction(DelayedAction):
                 )
                 return
 
+            from steward.features.subscribe import SubscribeFeature
+            if not context.repository.is_capability_enabled(subscription.chat_id, SubscribeFeature):
+                return
             if subscription.source == "tiktok":
                 await self._send_tiktok_posts(context, subscription)
                 return

@@ -212,7 +212,9 @@ export default function BirthdaysPage() {
         if (!r.ok) throw new ApiError(r.status, 'delete failed')
       })
       setBirthdays(prev => prev.filter(b => !(b.name === birthday.name && b.chat_id === birthday.chat_id)))
-    } catch { /* noop */ }
+    } catch (e) {
+      setError(e.status === 403 ? 'Удалять дни рождения могут администраторы чата.' : 'Не удалось удалить день рождения.')
+    }
   }, [])
 
   const handleCreated = useCallback((newBirthday) => {

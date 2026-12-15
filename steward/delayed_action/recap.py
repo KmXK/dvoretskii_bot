@@ -56,7 +56,8 @@ class RecapNotice(DelayedAction):
             text = None
             next_fire = preparation
 
-        if text:
+        from steward.features.recap import RecapFeature
+        if text and context.repository.is_capability_enabled(self.chat_id, RecapFeature):
             try:
                 await context.bot.send_message(self.chat_id, text)
             except TelegramError:

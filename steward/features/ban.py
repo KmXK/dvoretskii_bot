@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 
 class BanFeature(Feature):
     command = "ban"
+    only_chat_admin = True
     description = "Бан пользователя (удаление сообщений)"
     help_examples = ["«забань @user на 2 часа» → /ban @user 2h"]
 

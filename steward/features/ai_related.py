@@ -39,6 +39,8 @@ class AiRelatedFeature(Feature):
         if BUTLER_ADDRESS.match(ctx.message.text) or strip_trigger(ctx.message.text, aliases) is not None:
             return False
         ai_message = ctx.repository.db.ai_messages[key]
+        if ai_message.handler == "diana" and not ctx.repository.is_capability_enabled(ctx.chat_id, DianaFeature):
+            return False
         if not await is_dialogue_reply(ctx, ai_message):
             return False
         if ai_message.handler == "ai" and self.agent and await self.agent.respond(ctx, ctx.message.text):

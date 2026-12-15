@@ -927,7 +927,7 @@ export default function BillsPage() {
     if (deepLinkConsumed.current) return
 
     const raw = getStartParam()
-    if (raw === 'bills_details') {
+    if (raw === 'bills_details' || new URLSearchParams(location.search).has('details')) {
       deepLinkConsumed.current = true
       setShowPaymentDetails(true)
       return

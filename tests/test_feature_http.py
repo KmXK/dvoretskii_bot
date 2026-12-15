@@ -66,6 +66,8 @@ async def test_birthday_update_and_removal(web_client):
         assert (await web_client.post("/api/birthdays", json={**data, "day": day})).status == 201
         entries = await (await web_client.get("/api/birthdays?chat_id=-10")).json()
         assert entries == [{**data, "day": day, "month_name": "марта"}]
+    assert (await web_client.delete("/api/birthdays", json=data)).status == 403
+    web_client.server.app["repository"].chat_settings_for(-10).chat_admins.add(42)
     assert (await web_client.delete("/api/birthdays", json=data)).status == 200
     assert (await web_client.delete("/api/birthdays", json=data)).status == 404
 
@@ -108,3 +110,92 @@ async def test_blackjack_room_through_registered_websocket(web_client, monkeypat
         assert (await ws.receive_json(timeout=2))["type"] == "left_room"
         await ws.send_json({"type": "list_rooms"})
         assert (await ws.receive_json(timeout=2))["rooms"] == []
+
+
+async def test_settings_admin_from_telegram_is_not_persisted(web_client):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from steward.features.settings import service
+    from telegram.error import TelegramError
+
+    repo = web_client.server.app["repository"]
+    admin = SimpleNamespace(user=SimpleNamespace(id=42), status="administrator")
+    lookup = AsyncMock(return_value=[admin])
+    web_client.server.app["bot"] = SimpleNamespace(get_chat_administrators=lookup)
+    url = "/api/chats/-10/settings"
+
+    async def patch(**change):
+        return (await web_client.patch(url, json={"change": change})).status
+
+    assert (await (await web_client.get(url)).json())["is_chat_admin"]
+    assert await patch(section="ai", enabled=True) == 200
+    assert service.enabled(repo, -10, "summarize")
+    assert not service.enabled(repo, -10, "diana")
+    assert await patch(feature="diana", enabled=True) == 400
+    assert await patch(feature="diana", enabled=True, confirmed=True) == 200
+    assert service.enabled(repo, -10, "diana")
+    assert await patch(section="ai", enabled=False) == 200
+    assert await patch(section="ai", enabled=True) == 200
+    assert not service.enabled(repo, -10, "diana")
+    assert await patch(feature="googledrive", enabled=True) == 403
+    assert not repo.chat_settings_for(-10).chat_admins
+    lookup.return_value = []
+    assert await patch(feature="joke", enabled=True) == 403
+    lookup.side_effect = TelegramError("unavailable")
+    assert await patch(feature="joke", enabled=True) == 403
+    assert not (await (await web_client.get(url)).json())["is_chat_admin"]
+
+
+async def test_settings_typed_options_and_notifications(web_client):
+    from steward.features.settings import service
+    from steward.delayed_action.pretty_time import PrettyTimeDelayedAction
+    repo = web_client.server.app["repository"]
+    repo.chat_settings_for(-10).chat_admins.add(42)
+
+    async def change(feature, key, value):
+        option = dict(feature=feature, key=key, value=value)
+        return (await web_client.patch("/api/chats/-10/settings", json={"option": option})).status
+
+    for _ in range(2):
+        assert await change("prettytime", "schedule", True) == 200
+    assert len([a for a in repo.db.delayed_actions if isinstance(a, PrettyTimeDelayedAction)]) == 1
+    assert await change("prettytime", "chart", True) == 400
+    assert await change("curse", "chart", "no") == 400
+    assert await change("joke", "interval", -1) == 400
+    assert await change("joke", "interval", True) == 400
+    assert await change("joke", "interval", 7200) == 200
+    assert repo.db.joke_settings[-10].total_seconds() == 7200
+    assert not service.enabled(repo, -10, "joke")
+    assert await change("joke", "interval", 0) == 200
+    assert -10 not in repo.db.joke_settings
+    url = "/api/user/me/preferences"
+    assert (await web_client.patch(url, json={"quiet": [24, 42]})).status == 400
+    assert (await web_client.patch(url, json={"quiet": [22, 8]})).status == 200
+    assert (await (await web_client.get(url)).json())["quiet"] == [22, 8]
+
+
+async def test_shared_options_require_extra_permission_and_enabled_feature(web_client):
+    from steward.data.models.role import Role, UserRole
+
+    repo = web_client.server.app["repository"]
+    settings = repo.chat_settings_for(-10)
+    settings.chat_admins.add(42)
+    settings.enabled_capabilities.add("stats")
+    repo.db.roles.append(Role(id=10, name="Идеолог", permissions={"curse.manage"}))
+
+    async def patch(key, action, text):
+        option = dict(feature="curse", key=key, value={"action": action, "text": text})
+        return (await web_client.patch("/api/chats/-10/settings", json={"option": option})).status
+
+    assert await patch("words", "add", "Тест") == 403
+    assert not repo.db.curse_words
+    repo.db.user_roles.append(UserRole(user_id=42, role_id=10))
+    assert await patch("words", "add", "Тест") == 200
+    assert repo.db.curse_words == {"тест"}
+    assert await patch("punishment", "add", "5 приседаний") == 200
+    assert await patch("punishment", "weight", "1 NaN") == 400
+    assert await patch("punishment", "weight", "1 3") == 200
+    assert repo.db.curse_punishments[0].selection_weight == 3
+    settings.disabled_features.add("curse")
+    assert await patch("words", "remove", "тест") == 403
+    assert repo.db.curse_words == {"тест"}

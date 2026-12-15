@@ -132,6 +132,7 @@ class Database:
     tunnel_messages: list[TunnelMessage] = field(default_factory=list)
     paired_devices: list[PairedDevice] = field(default_factory=list)
 
+    help_releases: dict[str, str] = field(default_factory=dict)
     version: int = 46
 
 

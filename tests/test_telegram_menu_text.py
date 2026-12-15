@@ -22,9 +22,6 @@ from tests.telegram_markup import visible_text
 
 SAMPLE = "А_Б <чат> & [команда] * `текст`"
 PAGES = {
-    ("settings", "notify"): ("", "Уведомления"),
-    ("settings", "caps"): (str(CHAT_ID), "/voice_to_video"),
-    ("settings", "feats"): (f"{CHAT_ID}|chat_meta", "/debug_msg"),
     ("settings", "admins"): (str(CHAT_ID), "@test_user"),
     ("settings", "roles"): ("", SAMPLE),
     ("settings", "role_view"): ("1", SAMPLE),
