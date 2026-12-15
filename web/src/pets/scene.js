@@ -1,8 +1,10 @@
+import { supper } from './supper'
+import { parcel } from './parcel'
 import { carrier } from './carrier'
 import { coatCoverage, nextView } from './coverage'
 import * as T from 'three'
 import { careTools, leaves } from './care'
-import { createPet, dispose, rug, rugs, supper, toy } from './model'
+import { createPet, dispose, rug, rugs, toy } from './model'
 import { washroom } from './washroom'
 import { garden, tilt } from './garden'
 import homeImage from './home.webp'
@@ -158,6 +160,8 @@ export function scene(canvas, callbacks) {
       editor ? (tall ? 10.3 : 8.2) : yard ? 9.2 : tall ? 7.34 : 5.86,
       ((yard ? 7.6 : 3.14) * h) / w,
     )
+    const delivery = config.mode === 'box' || config.mode === 'ready'
+    if (delivery) height = Math.max(8.65, (4.54 * h) / w)
     if (config.mode === 'carrier') height = Math.max(8.45, (5.98 * h) / w)
     width = (height * w) / h
     if (camera === orbit) {
@@ -172,21 +176,27 @@ export function scene(canvas, callbacks) {
       orbit.setViewOffset(w, h, 0, Math.min(31, h * 0.058), w, h)
       return
     }
-    const floor = editor ? 0.464 : yard ? 0.634 : studio ? 0.611 : 0.665
+    const [floor, elevation] = delivery
+      ? [0.602, 5.1]
+      : config.mode === 'meal'
+        ? [0.616, 5.82]
+        : yard
+          ? [0.634, (16 * tilt) / Math.sqrt(1 - tilt * tilt)]
+          : [editor ? 0.464 : studio ? 0.611 : 0.665, 3.4]
     Object.assign(camera, {
       left: -width / 2,
       right: width / 2,
       top: height * floor,
       bottom: -height * (1 - floor),
     })
-    camera.position.set(0, yard ? (16 * tilt) / Math.sqrt(1 - tilt * tilt) : 3.4, 16)
+    camera.position.set(0, elevation, 16)
     camera.lookAt(0, 0, 0)
     camera.updateProjectionMatrix()
     if (yardMotion) yardMotion.resize(width, height)
   }
   const observer = new ResizeObserver(resize)
   observer.observe(canvas)
-  let food, meal, crate
+  let food, started, crate, parcelMotion
   function setup(next) {
     if (config.mode === 'yard' && next.mode === 'yard' && config.pets === next.pets) {
       config.room = next.room
@@ -197,6 +207,7 @@ export function scene(canvas, callbacks) {
       config = next
       return
     }
+    const opening = config.mode === 'box' && !config.pet && !!next.pet
     config = next
     music.release()
     tools?.dispose()
@@ -222,14 +233,18 @@ export function scene(canvas, callbacks) {
       if (!yard) rug(group, rugId)
       item = toy(group, yard ? 1 : toyId)
     }
-    animals = (yard ? pets : [pet]).map((p, i) => {
+    animals = (yard ? pets : pet ? [pet] : []).map((p, i) => {
       const animal = createPet(group, p, dirty, yard)
       animal.slot = i
       return animal
     })
+    parcelMotion =
+      mode === 'box' || mode === 'ready'
+        ? parcel(group, animals[0], opening, matchMedia('(prefers-reduced-motion: reduce)').matches)
+        : null
     crate = mode === 'carrier' ? carrier(group, animals[0], pet) : null
     food = mode === 'meal' ? supper(group, pet.kind) : null
-    meal = now()
+    started = now()
     if (yard) {
       yardMotion = garden(animals, item)
       yardMotion.resize(width, height)
@@ -245,7 +260,7 @@ export function scene(canvas, callbacks) {
         uniforms.contact.value = tools.contact
       }
     })
-    debris = dirty ? leaves(animals[0].parts) : null
+    debris = dirty && pet ? leaves(animals[0].parts) : null
     progress = {
       coverage: tools ? coatCoverage(animals[0].parts) : null,
       ratio: 0,
@@ -271,6 +286,12 @@ export function scene(canvas, callbacks) {
     draw(now())
   }
   function draw(t, dt = 0) {
+    if (parcelMotion) {
+      animals[0]?.animate(t, 0, 0, 0, 0, dt)
+      parcelMotion(t - started)
+      renderer.render(world, camera)
+      return
+    }
     if (!animals.length) return
     if (yardMotion) {
       yardMotion.update(dt)
@@ -308,7 +329,7 @@ export function scene(canvas, callbacks) {
       const footprint = [tools ? 3.06 : 3.26, 3.21, 3.55][config.pet.kind]
       if (!crate) animal.root.scale.setScalar(Math.min(1, width / (2.78 + (footprint - 2.78) * side)))
       const flight = T.MathUtils.clamp((jump - t) * 1.6, 0, 1)
-      const age = t - meal
+      const age = t - started
       const nibble = food
         ? T.MathUtils.smoothstep(age, 0, 0.65) * (1 - T.MathUtils.smoothstep(age, 2.4, 3))
         : 0
@@ -321,9 +342,7 @@ export function scene(canvas, callbacks) {
         dt,
       )
       if (food) {
-        animal.head.rotation.x += nibble * (0.59 + 0.085 * Math.sin(age * 15))
-        animal.head.position.y -= nibble * (animal.kind === 0 ? 0.33 : 0.68)
-        food.scale.setScalar(1 - T.MathUtils.smoothstep(age, 0.7, 2.45))
+        food(age, nibble, animal.head)
       }
     }
     renderer.render(world, camera)
@@ -512,7 +531,7 @@ export function scene(canvas, callbacks) {
     last = point
   }
   function down(e) {
-    if (pointer != null || !animals.length) return
+    if (pointer != null || !animals.length || food || parcelMotion) return
     pointer = e.pointerId
     last = null
     canvas.setPointerCapture(pointer)
@@ -598,9 +617,8 @@ export function scene(canvas, callbacks) {
     renderer.setViewport(0, 0, canvas.clientWidth, canvas.clientHeight)
     dispose(studio)
     draw(now())
-    const url = print.toDataURL('image/webp', 0.9)
-    prints.set(key, url)
-    return url
+    prints.set(key, print)
+    return print
   }
   return {
     portrait,
@@ -610,6 +628,7 @@ export function scene(canvas, callbacks) {
       yardMotion = null
       tools?.dispose()
       tools = null
+      parcelMotion = null
       group = null
       config = {}
     },

@@ -29,7 +29,7 @@ import { coats, rarity } from './fur'
 import { bows, rugs } from './model'
 import Art from './icons'
 import ShareCard from './ShareCard'
-import { Album, Parcel, Weather } from './Home'
+import { Album, Weather } from './Home'
 import './game.css'
 import './home.css'
 
@@ -467,7 +467,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
   }, [read, invite, write])
   useEffect(() => {
     if (!stage.current) return
-    if (kind == null) {
+    if (kind == null && !(home && box)) {
       stage.current.clear()
       return
     }
@@ -475,7 +475,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
     stage.current.setup({
       room,
       mode: box ? (home.clean ? 'ready' : 'box') : mode,
-      pet: { kind, coat, ears: earStyle, bow: option('bow', bow) },
+      pet: kind == null ? null : { kind, coat, ears: earStyle, bow: option('bow', bow) },
       pets: home.pets,
       rugId: option('rug', decor.rug),
       toyId: option('toy', decor.toy),
@@ -513,8 +513,10 @@ export default function Game({ read, write, exit, telegram, invite }) {
         className={care ? 'paw-wash' : freshResult ? 'paw-finished' : ''}
       >
         <canvas
-          style={{ visibility: pet ? 'visible' : 'hidden' }}
-          className={box ? 'in-parcel' : ''}
+          style={{
+            visibility: pet || (home && box) ? 'visible' : 'hidden',
+            pointerEvents: box ? 'none' : undefined,
+          }}
           ref={canvas}
           aria-label="Питомцы в 3D"
         />
@@ -539,7 +541,14 @@ export default function Game({ read, write, exit, telegram, invite }) {
         ) : (
           <>
             {yard && <Weather setWinter={setWinter} />}
-            {box && <Parcel open={!!pet} busy={busy} unwrap={() => send('open', {}, parcel)} />}
+            {box && !pet && (
+              <button
+                aria-label="Посылка"
+                className="paw-unwrap"
+                disabled={busy}
+                onClick={() => send('open', {}, parcel)}
+              />
+            )}
             <header>
               {exit || mode !== 'home' ? (
                 <button

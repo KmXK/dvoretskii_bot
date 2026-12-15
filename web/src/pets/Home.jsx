@@ -1,24 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, History, PawPrint, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, History, X } from 'lucide-react'
 import { book } from './book'
 import { coats, grades } from './fur'
 
-export function Parcel({ open, busy, unwrap }) {
-  return (
-    <button
-      aria-label="Посылка"
-      className={'parcel ' + (open ? 'opened' : '')}
-      onClick={unwrap}
-      disabled={busy || open}
-    >
-      <i />
-      <i />
-      <span>
-        <PawPrint fill="currentColor" size={35} />
-      </span>
-    </button>
-  )
-}
 export function Album({ home, stage, close, history }) {
   const focus = home.delivery[0] ?? home.seen.at(-1)
   const first = focus ? focus.kind * 3 + Math.floor(focus.coat / 6) : 0
@@ -32,9 +16,10 @@ export function Album({ home, stage, close, history }) {
   }, [home, stage, first])
   const go = (page) => handle.current.go(page)
   const kind = Math.floor(page / 3)
+  const shut = () => handle.current.close(close)
   return (
-    <div className="paw-modal scrapbook" onClick={close}>
-      <section role="dialog" aria-label="Альбом" onClick={(e) => e.stopPropagation()}>
+    <div className="paw-modal scrapbook" onClick={shut}>
+      <section role="dialog" aria-modal="true" aria-label="Альбом" onClick={(e) => e.stopPropagation()}>
         <div className="paw-row">
           <button onClick={history}>
             <History size={17} />
@@ -44,7 +29,7 @@ export function Album({ home, stage, close, history }) {
             {home.completed ? '🏅 ' : null}
             {home.seen.length} / 54
           </b>
-          <button aria-label="Закрыть" onClick={close}>
+          <button aria-label="Закрыть" onClick={shut}>
             <X />
           </button>
         </div>
@@ -56,8 +41,8 @@ export function Album({ home, stage, close, history }) {
           ))}
         </div>
         <article>
-          <canvas ref={paper} aria-label="Страница альбома" />
-          <span className="sr-only">
+          <canvas ref={paper} aria-label="Разворот альбома" />
+          <span className="sr-only" aria-live="polite">
             {coats
               .slice((page % 3) * 6, (page % 3) * 6 + 6)
               .map(

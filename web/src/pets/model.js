@@ -1,3 +1,4 @@
+import { shadow } from './props'
 import * as T from 'three'
 import { eyelids } from './expression'
 import { dirt, fibres, furMaterial } from './fur'
@@ -112,42 +113,6 @@ export function toy(parent, id) {
     oval(item, '#ffe9b8', 0, 0.46, 0, 0.077, 0.077, 0.077)
   }
   return item
-}
-
-export function supper(parent, kind) {
-  const dish = group(parent, 0, 0.12, kind === 0 ? 1.83 : 1.55)
-  shadow(dish, 0, 0, 1.15, 0.84).position.y = -0.095
-  oval(dish, '#ef9385', 0, 0, 0, 0.421, 0.163, 0.34)
-  oval(dish, '#fff0cc', 0, 0.09, 0, 0.422, 0.073, 0.34)
-  const food = group(dish, 0, 0.14, 0)
-  for (let i = 0; i < 15; i++) {
-    const r = 0.063 * Math.sqrt(i)
-    oval(
-      food,
-      kind === 0 ? (i % 2 ? '#96bf53' : '#ff9645') : kind === 1 ? '#995831' : '#ef8968',
-      r * Math.sin(i * 2.4),
-      0.088 - r * 0.23,
-      r * Math.cos(i * 2.4),
-      0.072,
-      0.066,
-      kind === 0 ? 0.108 : 0.068,
-    )
-  }
-  return food
-}
-function shadow(parent, x = 0, z = 0, w = 3.1, d = 3.8) {
-  const geo = new T.PlaneGeometry(w, d)
-  const mat = new T.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    uniforms: { contact: { value: 1 } },
-    vertexShader: `varying vec2 v;void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader: `uniform float contact;varying vec2 v;void main(){float r=length(v-.5)*2.;
-    gl_FragColor=vec4(.31,.14,.066,.46*contact*(1.-smoothstep(.2,.94,r)));}`,
-  })
-  const m = mesh(parent, geo, mat, x, 0.018, z)
-  m.rotation.x = -Math.PI / 2
-  return m
 }
 
 function eye(head, face, s, kind, small) {
