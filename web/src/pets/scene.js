@@ -1,3 +1,4 @@
+import { inRoom, interpolateView, samePet, sceneFade, viewDuration } from './transitions'
 import { supper } from './supper'
 import { parcel } from './parcel'
 import { carrier } from './carrier'
@@ -93,6 +94,8 @@ function sound() {
 
 export function scene(canvas, callbacks) {
   const renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true })
+  const fade = sceneFade(canvas)
+  const lowMotion = matchMedia('(prefers-reduced-motion: reduce)')
   const still = new T.OrthographicCamera(-2, 2, 3, -3, 0.1, 80)
   const orbit = new T.PerspectiveCamera(36, 1, 0.1, 40)
   let camera = still,
@@ -145,13 +148,30 @@ export function scene(canvas, callbacks) {
     if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio)
     for (const pet of animals) pet.furDetail(full)
   }
-  function resize() {
+  let view, cameraMove, aspect
+  function frameRoom(next) {
+    view = next
+    height = view.height
+    width = height * aspect
+    Object.assign(still, {
+      left: -width / 2,
+      right: width / 2,
+      top: height * view.floor,
+      bottom: -height * (1 - view.floor),
+    })
+    still.position.set(0, view.elevation, 16)
+    still.lookAt(0, 0, 0)
+    still.updateProjectionMatrix()
+    yardMotion?.resize(width, height)
+  }
+  function resize(animate = false) {
     const w = canvas.clientWidth,
       h = canvas.clientHeight
     if (!w || !h) return
+    cameraMove = null
     pixelRatio = Math.min(window.devicePixelRatio, 1.85, 1500 / Math.max(w, h))
     detail(!reduced)
-    renderer.setSize(w, h, false)
+    if (!animate) renderer.setSize(w, h, false)
     const editor = config.mode === 'edit',
       studio = config.mode === 'studio',
       yard = config.mode === 'yard'
@@ -163,7 +183,6 @@ export function scene(canvas, callbacks) {
     const delivery = config.mode === 'box' || config.mode === 'ready'
     if (delivery) height = Math.max(8.65, (4.54 * h) / w)
     if (config.mode === 'carrier') height = Math.max(8.45, (5.98 * h) / w)
-    width = (height * w) / h
     if (camera === orbit) {
       focus = tall ? 1.49 : config.pet.kind === 0 ? 1.041 : 1.22
       height = Math.max(
@@ -183,20 +202,33 @@ export function scene(canvas, callbacks) {
         : yard
           ? [0.634, (16 * tilt) / Math.sqrt(1 - tilt * tilt)]
           : [editor ? 0.464 : studio ? 0.611 : 0.665, 3.4]
-    Object.assign(camera, {
-      left: -width / 2,
-      right: width / 2,
-      top: height * floor,
-      bottom: -height * (1 - floor),
-    })
-    camera.position.set(0, elevation, 16)
-    camera.lookAt(0, 0, 0)
-    camera.updateProjectionMatrix()
-    if (yardMotion) yardMotion.resize(width, height)
+    aspect = w / h
+    const to = { height, floor, elevation }
+    if (animate && view && !lowMotion.matches) {
+      cameraMove = { from: view, to, elapsed: 0 }
+      frameRoom(view)
+    } else frameRoom(to)
   }
-  const observer = new ResizeObserver(resize)
+  const observer = new ResizeObserver(() => resize())
   observer.observe(canvas)
-  let food, started, crate, parcelMotion
+  let food,
+    dish,
+    age = 0,
+    crate,
+    parcelMotion,
+    completed
+
+  function setMeal() {
+    if (dish) dispose(dish)
+    food = dish = null
+    if (config.mode === 'meal') {
+      dish = new T.Group()
+      group.add(dish)
+      food = supper(dish, config.pet.kind, lowMotion.matches)
+      target = Math.round(angle / (2 * Math.PI)) * 2 * Math.PI - 0.115
+      if (lowMotion.matches) angle = target
+    }
+  }
   function setup(next) {
     if (config.mode === 'yard' && next.mode === 'yard' && config.pets === next.pets) {
       config.room = next.room
@@ -207,9 +239,29 @@ export function scene(canvas, callbacks) {
       config = next
       return
     }
-    const opening = config.mode === 'box' && !config.pet && !!next.pet
-    config = next
+    const sameModel = samePet(config.pet, next.pet)
+    const sameRoom = config.room === next.room && config.toyId === next.toyId && config.rugId === next.rugId
+    const shared = inRoom(config.mode) && inRoom(next.mode) && sameModel
+    if (sameRoom && sameModel && config.mode === next.mode && (shared || parcelMotion)) return
+
+    const opening = !!parcelMotion && !config.pet && !!next.pet && next.mode === 'box'
+    pointer = null
     music.release()
+    completed = false
+    age = 0
+    if (shared && sameRoom) {
+      config = next
+      setMeal()
+      resize(true)
+      draw(now())
+      return
+    }
+    if (group && !opening && !lowMotion.matches) {
+      // WebGL's default drawing buffer is discarded after compositing.
+      renderer.render(world, camera)
+      fade.capture(backgrounds[config.room])
+    }
+    config = next
     tools?.dispose()
     if (group) dispose(group)
     yardMotion = null
@@ -239,12 +291,10 @@ export function scene(canvas, callbacks) {
       return animal
     })
     parcelMotion =
-      mode === 'box' || mode === 'ready'
-        ? parcel(group, animals[0], opening, matchMedia('(prefers-reduced-motion: reduce)').matches)
-        : null
+      mode === 'box' || mode === 'ready' ? parcel(group, animals[0], opening, lowMotion.matches) : null
+    if (parcelMotion) completed = !opening
     crate = mode === 'carrier' ? carrier(group, animals[0], pet) : null
-    food = mode === 'meal' ? supper(group, pet.kind) : null
-    started = now()
+    food = dish = null
     if (yard) {
       yardMotion = garden(animals, item)
       yardMotion.resize(width, height)
@@ -278,17 +328,26 @@ export function scene(canvas, callbacks) {
       debris.show(false)
       for (const m of animals[0].parts) m.userData.mask.reset(false)
     }
-    pointer = null
-    angle = target = crate ? -0.34 : tools ? 0.48 : -0.115
+    if (!shared) angle = target = crate ? -0.34 : tools ? 0.48 : -0.115
+    setMeal()
     love = jump = secret = 0
     hint = false
     if (mode === 'album') jump = now() + 0.625
     draw(now())
   }
   function draw(t, dt = 0) {
+    age += dt
+    if (cameraMove) {
+      cameraMove.elapsed += dt
+      frameRoom(interpolateView(cameraMove.from, cameraMove.to, cameraMove.elapsed))
+      if (cameraMove.elapsed >= viewDuration) cameraMove = null
+    }
     if (parcelMotion) {
       animals[0]?.animate(t, 0, 0, 0, 0, dt)
-      parcelMotion(t - started)
+      if (parcelMotion(age) && !completed) {
+        completed = true
+        callbacks.revealed()
+      }
       renderer.render(world, camera)
       return
     }
@@ -323,13 +382,18 @@ export function scene(canvas, callbacks) {
         daylight.copy(windowLight).applyQuaternion(group.quaternion)
         sun.position.copy(daylight).multiplyScalar(10)
         daylight.applyQuaternion(inverseView.copy(orbit.quaternion).invert())
-      } else if (crate) crate(t, angle, config.leaving)
-      else animal.root.rotation.y = angle
+      } else if (crate) {
+        const departed = crate(dt, angle, config.leaving)
+        if (!config.leaving) completed = false
+        else if (departed && !completed) {
+          completed = true
+          callbacks.departed()
+        }
+      } else animal.root.rotation.y = angle
       const side = Math.abs(Math.sin(angle))
       const footprint = [tools ? 3.06 : 3.26, 3.21, 3.55][config.pet.kind]
       if (!crate) animal.root.scale.setScalar(Math.min(1, width / (2.78 + (footprint - 2.78) * side)))
       const flight = T.MathUtils.clamp((jump - t) * 1.6, 0, 1)
-      const age = t - started
       const nibble = food
         ? T.MathUtils.smoothstep(age, 0, 0.65) * (1 - T.MathUtils.smoothstep(age, 2.4, 3))
         : 0
@@ -341,16 +405,20 @@ export function scene(canvas, callbacks) {
         4 * flight * (1 - flight),
         dt,
       )
-      if (food) {
-        food(age, nibble, animal.head)
+      if (food && food(age, nibble, animal.head) && !completed) {
+        completed = true
+        callbacks.fed()
       }
     }
     renderer.render(world, camera)
   }
   function loop(ms) {
     frame = requestAnimationFrame(loop)
-    if (document.hidden || config.reading) return
-    const elapsed = ms - lastFrame
+    if (document.hidden || config.reading) {
+      lastFrame = 0
+      return
+    }
+    const elapsed = lastFrame ? ms - lastFrame : 0
     const dt = T.MathUtils.clamp(elapsed / 1000, 0, 0.06)
     // Skip isolated hitches during shader compilation and after a hidden tab.
     if (!reduced && animals.length && lastFrame && elapsed < 400) {
@@ -531,7 +599,7 @@ export function scene(canvas, callbacks) {
     last = point
   }
   function down(e) {
-    if (pointer != null || !animals.length || food || parcelMotion) return
+    if (pointer != null || !animals.length || food || parcelMotion || config.leaving) return
     pointer = e.pointerId
     last = null
     canvas.setPointerCapture(pointer)
@@ -593,6 +661,7 @@ export function scene(canvas, callbacks) {
       }
       return out.toDataURL('image/jpeg', 0.91)
     } finally {
+      if (pair && progress.finished) animals[0].finishCoat(progress.dry)
       if (reduced) detail(false)
     }
   }
@@ -623,12 +692,13 @@ export function scene(canvas, callbacks) {
   return {
     portrait,
     clear() {
+      fade.cancel()
       if (group) dispose(group)
       animals = []
       yardMotion = null
       tools?.dispose()
       tools = null
-      parcelMotion = null
+      parcelMotion = cameraMove = food = dish = crate = null
       group = null
       config = {}
     },
@@ -650,10 +720,12 @@ export function scene(canvas, callbacks) {
     },
     update(changes) {
       if (changes.sound === false) music.release()
+      if (changes.leaving && !config.leaving) pointer = null
       Object.assign(config, changes)
     },
     destroy() {
       cancelAnimationFrame(frame)
+      fade.cancel()
       observer.disconnect()
       music.dispose()
       tools?.dispose()

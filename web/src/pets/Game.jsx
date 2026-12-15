@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Camera,
@@ -204,6 +204,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
     editing = mode === 'edit'
   const [winter, setWinter] = useState(false)
   const [leaving, setLeaving] = useState(false)
+  const [revealing, setRevealing] = useState(false)
   const [rescueCarrier, setRescueCarrier] = useState(false)
   const [clock, setClock] = useState(0)
   const delivery = home?.delivery[0]
@@ -236,6 +237,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
     earStyle = pet?.ears,
     bow = pet?.bow
   function reset() {
+    setRevealing(false)
     setMode('home')
     setPanel('')
     setPick(null)
@@ -281,6 +283,12 @@ export default function Game({ read, write, exit, telegram, invite }) {
       setBusy(false)
     }
   }
+  function unwrap() {
+    send('open', {}, () => {
+      setRevealing(true)
+      parcel()
+    })
+  }
   function parcel() {
     setPanel('')
     setMode(home.pets.length ? 'box' : 'home')
@@ -291,15 +299,14 @@ export default function Game({ read, write, exit, telegram, invite }) {
     setPanel('')
     setMode('carrier')
   }
-  function release() {
-    setLeaving(true)
-    setTimeout(
-      () =>
-        send('release', { rescue: rescueCarrier }, (data) => choose(data.favorite)).finally(() =>
-          setLeaving(false),
-        ),
-      1100,
+  function departed() {
+    send('release', { rescue: rescueCarrier }, (data) => choose(data.favorite)).finally(() =>
+      setLeaving(false),
     )
+  }
+  function fed() {
+    setMode('home')
+    showTip('Вкусно! ♥')
   }
   function decision() {
     return (
@@ -381,9 +388,14 @@ export default function Game({ read, write, exit, telegram, invite }) {
     }
     const elapsed = (performance.now() - session.start) / 1000
     const token = session.token
+    const finishedAt = performance.now()
     setTip('')
     send('finish', { token, strokes }, (data) => {
-      setSession({ ...session, elapsed })
+      setSession({
+        ...session,
+        elapsed,
+        resultDelay: Math.max(0, (pet.kind === 0 ? 2200 : 1150) - (performance.now() - finishedAt)),
+      })
       setVisit(data.album[0])
       setMode('album')
       setPanel('result')
@@ -410,8 +422,11 @@ export default function Game({ read, write, exit, telegram, invite }) {
       setMode('studio')
     } else setPanel(id)
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     events.current = {
+      departed,
+      fed,
+      revealed: () => setRevealing(false),
       done,
       choose,
       spark,
@@ -465,7 +480,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
       stage.current?.destroy()
     }
   }, [read, invite, write])
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!stage.current) return
     if (kind == null && !(home && box)) {
       stage.current.clear()
@@ -481,7 +496,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
       toyId: option('toy', decor.toy),
     })
   }, [mode, box, kind, coat, earStyle, bow, home, pick, room, decor])
-  useEffect(() => {
+  useLayoutEffect(() => {
     stage.current?.update({
       reading: panel === 'album',
       leaving,
@@ -490,14 +505,9 @@ export default function Game({ read, write, exit, telegram, invite }) {
       tool: care ? tool : 'hand',
     })
   })
-  useEffect(() => {
-    if (mode !== 'meal') return
-    const id = setTimeout(() => {
-      setMode('home')
-      showTip('Вкусно! ♥')
-    }, 3400)
-    return () => clearTimeout(id)
-  }, [mode])
+  useLayoutEffect(() => {
+    if (!freshResult) sparks.current.replaceChildren()
+  }, [freshResult, mode])
   useEffect(() => {
     const tick = () => setClock(Date.now())
     tick()
@@ -509,7 +519,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
   return (
     <div className="paws" style={{ '--image': 'url(' + backgrounds[room] + ')' }}>
       <main
-        data-hop={freshResult && pet.kind === 0}
+        style={freshResult ? { '--result-delay': session.resultDelay + 'ms' } : undefined}
         className={care ? 'paw-wash' : freshResult ? 'paw-finished' : ''}
       >
         <canvas
@@ -542,12 +552,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
           <>
             {yard && <Weather setWinter={setWinter} />}
             {box && !pet && (
-              <button
-                aria-label="Посылка"
-                className="paw-unwrap"
-                disabled={busy}
-                onClick={() => send('open', {}, parcel)}
-              />
+              <button aria-label="Посылка" className="paw-unwrap" disabled={busy} onClick={unwrap} />
             )}
             <header>
               {exit || mode !== 'home' ? (
@@ -593,8 +598,8 @@ export default function Game({ read, write, exit, telegram, invite }) {
                 )}
               </div>
             </header>
-            {freshResult && !photo && (
-              <div className="paw-praise" role="status">
+            {freshResult && (
+              <div className="paw-praise" role="status" inert={!!photo}>
                 <Sparkles size={17} />{' '}
                 {['Шёрстка пахнет солнышком!', 'Лапки так и блестят!', 'Теперь можно мурчать!'][pet.kind]}
               </div>
@@ -621,25 +626,27 @@ export default function Game({ read, write, exit, telegram, invite }) {
               <footer>
                 {box ? (
                   !pet ? (
-                    <button className="paw-cta" disabled={busy} onClick={() => send('open', {}, parcel)}>
+                    <button className="paw-cta" disabled={busy} onClick={unwrap}>
                       Открыть коробку
                     </button>
                   ) : (
-                    <>
-                      <div className="paw-tag">
-                        {pet.name} · {coats[pet.coat][0]}
-                        <small>
-                          {kinds[pet.kind]} · {rarity(home.tiers, pet.coat)}
-                        </small>
-                      </div>
-                      {home.clean ? (
-                        decision()
-                      ) : (
-                        <button className="paw-cta" disabled={busy} onClick={() => begin(false, true)}>
-                          Почистить
-                        </button>
-                      )}
-                    </>
+                    !revealing && (
+                      <>
+                        <div className="paw-tag">
+                          {pet.name} · {coats[pet.coat][0]}
+                          <small>
+                            {kinds[pet.kind]} · {rarity(home.tiers, pet.coat)}
+                          </small>
+                        </div>
+                        {home.clean ? (
+                          decision()
+                        ) : (
+                          <button className="paw-cta" disabled={busy} onClick={() => begin(false, true)}>
+                            Почистить
+                          </button>
+                        )}
+                      </>
+                    )
                   )
                 ) : (
                   <>
@@ -686,7 +693,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
                   >
                     Отмена
                   </button>
-                  <button className="paw-cta" disabled={leaving || busy} onClick={release}>
+                  <button className="paw-cta" disabled={leaving || busy} onClick={() => setLeaving(true)}>
                     Отправить
                   </button>
                 </div>
@@ -780,8 +787,12 @@ export default function Game({ read, write, exit, telegram, invite }) {
             {panel === 'album' && (
               <Album home={home} stage={stage} close={reset} history={() => setPanel('history')} />
             )}
-            {panel && panel !== 'album' && !photo && (
-              <div className={'paw-modal ' + (panel === 'result' ? 'paw-result' : '')} onClick={reset}>
+            {panel && panel !== 'album' && (
+              <div
+                inert={!!photo}
+                className={'paw-modal ' + (panel === 'result' ? 'paw-result' : '')}
+                onClick={reset}
+              >
                 <section
                   className="paw-sheet"
                   role="dialog"

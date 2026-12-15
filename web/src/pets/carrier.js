@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { carrierMotion } from './transitions.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 
 function outline(w, h, r) {
@@ -105,20 +106,16 @@ export function carrier(parent, animal, pet) {
   ctx.fillStyle = gradient
   ctx.fillRect(0, 0, 128, 128)
   Object.assign(shadow.material, { map: new T.CanvasTexture(tex), transparent: true, depthWrite: false })
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
-  let start, depart
-  return (t, angle, leaving) => {
-    start ??= t
-    const age = t - start
-    const closed = reduced || leaving ? 1 : T.MathUtils.smoothstep(age, 0.28, 1.23)
+  const advance = carrierMotion(matchMedia('(prefers-reduced-motion: reduce)').matches)
+  return (dt, angle, leaving) => {
+    const { closed, latched, travel } = advance(dt, leaving)
     door.rotation.y = 1.36 * (1 - closed)
-    clasp.rotation.z = -1.42 * (1 - T.MathUtils.smoothstep(age, 1.21, 1.5))
-    depart = leaving ? (depart ?? t) : null
-    const travel = depart === null ? 0 : T.MathUtils.smoothstep(t - depart, 0, 1.04)
+    clasp.rotation.z = -1.42 * (1 - latched)
     shell.rotation.y = angle + 0.13 * (1 - closed)
     shell.rotation.z = -0.07 * Math.sin(travel * Math.PI)
     shell.position.set(6 * travel ** 2, 1.2 * travel, 0)
     shadow.position.x = shell.position.x
     shadow.material.opacity = 0.67 * (1 - travel)
+    return travel === 1
   }
 }

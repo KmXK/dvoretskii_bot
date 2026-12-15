@@ -1,7 +1,6 @@
 import * as T from 'three'
 import { block, part, paw } from './props'
 import { coverPrint, pagePrint } from './albumPrints'
-
 import { leaf, bend } from './leaf.js'
 
 const { clamp, smoothstep } = T.MathUtils
@@ -49,7 +48,7 @@ function binding(parent) {
   return { front, back }
 }
 
-export function book(canvas, home, stage, initial, changed) {
+export function book(canvas, home, stage, initial, changed, fadeOut) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true })
   const width = Math.min(1152, Math.ceil(canvas.clientWidth * Math.max(2, devicePixelRatio)))
   renderer.setSize(width, Math.round(width * 1.24), false)
@@ -71,10 +70,11 @@ export function book(canvas, home, stage, initial, changed) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
   let current = initial,
     turn,
+    pending,
     drag,
     frame,
     last,
-    start,
+    age = 0,
     closing,
     opened = reduced ? 1 : 0
   function texture(spread, verso) {
@@ -87,24 +87,26 @@ export function book(canvas, home, stage, initial, changed) {
   }
   function draw(time) {
     frame = null
-    start ??= time
-    if (closing) {
-      opened = closing.from * (1 - smoothstep(time - closing.start, 0, 520))
-      if (opened === 0) return closing.done()
-      schedule()
-    } else if (opened < 1) {
-      opened = smoothstep(time - start, 280, 1220)
-      schedule()
-    }
     const dt = Math.min(0.1, (time - (last ?? time)) / 1000)
     last = time
+    if (closing && !turn) {
+      closing.age += dt
+      opened = closing.from * (1 - smoothstep(closing.age, 0, 0.52))
+      fadeOut(smoothstep(closing.age, 0.45, 0.65))
+      if (closing.age >= 0.65) return closing.done()
+      schedule()
+    } else if (opened < 1) {
+      age += dt
+      opened = smoothstep(age, 0.21, 1.12)
+      schedule()
+    }
     if (turn) {
       if (drag) turn.value += (turn.goal - turn.value) * (1 - Math.exp(-dt * 32))
       else {
-        turn.start ??= time
+        turn.elapsed = turn.elapsed == null ? 0 : turn.elapsed + dt
         turn.from ??= turn.value
-        const duration = 180 + 390 * Math.abs(turn.goal - turn.from)
-        turn.value = T.MathUtils.lerp(turn.from, turn.goal, smoothstep(time - turn.start, 0, duration))
+        const duration = closing ? 0.15 : 0.16 + 0.34 * Math.abs(turn.goal - turn.from)
+        turn.value = T.MathUtils.lerp(turn.from, turn.goal, smoothstep(turn.elapsed, 0, duration))
       }
       if (Math.abs(turn.goal - turn.value) > 0.003) schedule()
       else if (!drag) {
@@ -113,6 +115,12 @@ export function book(canvas, home, stage, initial, changed) {
           changed(current)
         }
         turn = null
+        if (closing) schedule()
+        else if (pending != null) {
+          const page = pending
+          pending = null
+          go(page)
+        }
       }
     }
     const closed = 1 - opened
@@ -137,14 +145,19 @@ export function book(canvas, home, stage, initial, changed) {
       reverse.material.map = texture(backwards ? current : turn.page, true)
       bend(curl, amount, turn.corner)
     }
-    if (!closing && !turn && queue.length && (opened === 0 || opened === 1)) {
+    if (!closing && queue.length && (opened === 0 || opened === 1)) {
       queue.shift()()
       schedule()
     }
     renderer.render(world, camera)
   }
   function go(page) {
-    if (page < 0 || page > 8 || page === current || drag || closing || turn) return
+    if (page < 0 || page > 8 || drag || closing) return
+    if (turn) {
+      pending = page
+      return
+    }
+    if (page === current) return
     if (reduced || opened < 1) {
       current = page
       changed(page)
@@ -192,11 +205,20 @@ export function book(canvas, home, stage, initial, changed) {
   schedule()
   return {
     go,
+    step(direction) {
+      go((pending ?? (turn?.goal ? turn.page : current)) + direction)
+    },
     close(done) {
       if (closing) return
       if (reduced || !opened) return done()
-      drag = turn = null
-      closing = { done, from: opened, start: performance.now() }
+      drag = pending = null
+      if (turn) {
+        turn.goal = turn.value >= 0.5 ? 1 : 0
+        turn.from = turn.value
+        turn.elapsed = 0
+      }
+      last = null
+      closing = { done, from: opened, age: 0 }
       schedule()
     },
     destroy() {

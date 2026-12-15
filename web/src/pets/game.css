@@ -635,10 +635,7 @@
   overflow: visible;
   text-align: center;
   pointer-events: none;
-  animation: paw-reveal 0.38s 1.15s both;
-}
-.paw-finished[data-hop='true'] .paw-result .paw-sheet {
-  animation-delay: 2.2s;
+  animation: paw-reveal 0.38s var(--result-delay) both;
 }
 .paw-finished .paw-result button {
   pointer-events: auto;
@@ -720,5 +717,38 @@
   }
   .paw-praise svg {
     display: none;
+  }
+}
+
+.paw-modal[inert],
+.paw-praise[inert] {
+  visibility: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .paws footer,
+  .paw-tag,
+  .paw-tag + .paw-cta,
+  .paw-progress,
+  .paw-sheet,
+  .paw-photo > div {
+    animation: paw-reveal 0.26s ease-out both;
+  }
+  .paw-modal:not(.paw-result) {
+    animation: paw-fade-in 0.2s ease-out;
+  }
+  @keyframes paw-fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .paw-finished .paw-result .paw-sheet,
+  .paw-praise {
+    animation: none;
+  }
+  .paw-fx {
+    animation-duration: 1ms;
+    animation-delay: 0s !important;
   }
 }

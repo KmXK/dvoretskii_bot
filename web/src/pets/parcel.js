@@ -54,7 +54,7 @@ export function parcel(parent, animal, opening, still) {
   }
   return (age) => {
     const t = still || !opening ? 2 : age
-    const reveal = animal ? T.MathUtils.smoothstep(t, 0, 0.76) : 0
+    const reveal = animal ? T.MathUtils.smoothstep(t, 0, 0.51) : 0
     const lift = animal ? T.MathUtils.smoothstep(t, 0.32, 1.03) : 0
     box.rotation.y = -0.32 + 0.21 * reveal
     box.rotation.z = animal || still ? 0 : 0.047 * Math.sin(age * 19) * Math.max(0, Math.cos(age * 2)) ** 6
@@ -73,5 +73,6 @@ export function parcel(parent, animal, opening, still) {
         -0.41,
       )
     }
+    return lift >= 0.76
   }
 }

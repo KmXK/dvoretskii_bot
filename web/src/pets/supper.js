@@ -37,7 +37,7 @@ function salmon(bite) {
 }
 
 const treats = [carrot, biscuit, salmon]
-export function supper(parent, kind) {
+export function supper(parent, kind, still = false) {
   const dish = new T.Group()
   parent.add(dish)
   const distance = kind === 0 ? 1.94 : 1.61
@@ -129,7 +129,11 @@ export function supper(parent, kind) {
     const bite = Math.cos(((age - 0.81) * 2 * Math.PI) / interval)
     head.rotation.x += nibble * (0.46 + 0.082 * bite)
     head.position.y -= nibble * ([0.11, 0.58, 0.73][kind] + 0.049 * bite)
-    dish.position.z = distance + 0.87 * (1 - T.MathUtils.smoothstep(age, 0, 0.4))
+    const arrive = T.MathUtils.smoothstep(age, 0, 0.42)
+    const leave = T.MathUtils.smoothstep(age, 2.92, 3.4)
+    const visible = still ? 1 : arrive * (1 - leave)
+    dish.scale.setScalar(visible)
+    dish.position.z = distance + 0.87 * (1 - visible)
     for (const [i, portion] of portions.entries()) {
       const t = age - 0.77 - i * interval
       const eat = T.MathUtils.smoothstep(t, 0, 0.26)
@@ -137,5 +141,6 @@ export function supper(parent, kind) {
       portion.position.set(0, 0.46 * eat, -0.23 * eat)
       portion.visible = eat < 1
     }
+    return leave === 1
   }
 }

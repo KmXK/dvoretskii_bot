@@ -7,21 +7,25 @@ export function Album({ home, stage, close, history }) {
   const focus = home.delivery[0] ?? home.seen.at(-1)
   const first = focus ? focus.kind * 3 + Math.floor(focus.coat / 6) : 0
   const [page, setPage] = useState(first)
-  const paper = useRef(),
+  const modal = useRef(),
+    paper = useRef(),
     handle = useRef()
   useEffect(() => {
-    const volume = book(paper.current, home, stage.current, first, setPage)
+    const volume = book(paper.current, home, stage.current, first, setPage, (fade) => {
+      if (modal.current) modal.current.style.opacity = 1 - fade
+    })
     handle.current = volume
     return () => volume.destroy()
   }, [home, stage, first])
   const go = (page) => handle.current.go(page)
   const kind = Math.floor(page / 3)
   const shut = () => handle.current.close(close)
+  const showHistory = () => handle.current.close(history)
   return (
-    <div className="paw-modal scrapbook" onClick={shut}>
+    <div ref={modal} className="paw-modal scrapbook" onClick={shut}>
       <section role="dialog" aria-modal="true" aria-label="Альбом" onClick={(e) => e.stopPropagation()}>
         <div className="paw-row">
-          <button onClick={history}>
+          <button onClick={showHistory}>
             <History size={17} />
             История ухода
           </button>
@@ -55,11 +59,15 @@ export function Album({ home, stage, close, history }) {
               .join(', ')}
           </span>
           <div className="paw-row">
-            <button aria-label="Назад по альбому" disabled={!page} onClick={() => go(page - 1)}>
+            <button aria-label="Назад по альбому" disabled={!page} onClick={() => handle.current.step(-1)}>
               <ChevronLeft />
             </button>
             {page + 1} / 9
-            <button aria-label="Дальше по альбому" disabled={page === 8} onClick={() => go(page + 1)}>
+            <button
+              aria-label="Дальше по альбому"
+              disabled={page === 8}
+              onClick={() => handle.current.step(1)}
+            >
               <ChevronRight />
             </button>
           </div>
