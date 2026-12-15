@@ -5,6 +5,7 @@ import { garden } from '../src/pets/garden.js'
 import { height, unit, width, depth, edgeX, edgeZ, placementMarker } from '../src/pets/parkModel.js'
 import { parkInput, obstaclesFromDepth } from '../src/pets/parkInput.js'
 import { parkXR, tablePose } from '../src/pets/parkXR.js'
+import { depthMask } from '../src/pets/parkDepth.js'
 
 function setup() {
   const animal = { kind: 1, root: new Group(), animate() {} }
@@ -229,4 +230,43 @@ test('twelve pets fit at full size in three rows and stay on the lawn through a 
       assert.ok(Math.abs(root.position.z) + 1.8 * fullSize < depth / 2)
     }
   }
+})
+
+test('occlusion uses each eye’s own depth buffer and releases it on exit', () => {
+  const park = new Group()
+  const left = depthMask(park, 0)
+  const right = depthMask(park, 1)
+  const view = { projectionMatrix: new PerspectiveCamera().projectionMatrix.elements }
+  const depth = {
+    width: 2,
+    height: 1,
+    data: new Uint16Array([0, 847]).buffer,
+    rawValueToMeters: 0.001,
+    normDepthBufferFromNormView: { matrix: new Matrix4().makeScale(-1, 1, 1).elements },
+  }
+  left.update(view, depth, 'luminance-alpha')
+  const { material } = left.mesh
+  assert.ok(left.mesh.visible && !right.mesh.visible)
+  assert.ok(!left.mesh.layers.test(right.mesh.layers))
+  assert.ok(material.depthWrite && !material.colorWrite && left.mesh.renderOrder < 0)
+  const { image, meters, depthUV } = material.uniforms
+  assert.deepEqual([...image.value.image.data], [0, 847])
+  assert.equal(meters.value, 0.001)
+  assert.equal(depthUV.value.elements[0], -1)
+  const texture = image.value
+  let freed = false
+  texture.addEventListener('dispose', () => {
+    freed = true
+  })
+  left.update(
+    view,
+    { ...depth, width: 1, data: new Float32Array([0.75]).buffer, rawValueToMeters: 1 },
+    'float32',
+  )
+  assert.ok(freed)
+  assert.equal(image.value.image.data[0], 0.75)
+  assert.equal(meters.value, 1)
+  left.dispose()
+  right.dispose()
+  assert.equal(park.children.length, 0)
 })

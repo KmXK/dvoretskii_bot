@@ -1,5 +1,6 @@
 import { Matrix4, Ray, Vector3 } from 'three'
 import { base, unit } from './parkModel.js'
+import { depthMask } from './parkDepth.js'
 import { obstaclesFromDepth } from './parkInput.js'
 
 export function tablePose(frame, source, space) {
@@ -17,7 +18,13 @@ export function parkXR(renderer, overlay, park, marker, input, play, status, tap
   xr.setFramebufferScaleFactor(0.85)
   let session, source, disposed, pending, placed, lastSample, handSource
   const inverse = new Matrix4()
+  const masks = []
+  function clearMasks() {
+    for (const mask of masks) mask.dispose()
+    masks.length = 0
+  }
   function scan() {
+    clearMasks()
     input.reset()
     play.obstacles = []
     play.lure = null
@@ -49,6 +56,7 @@ export function parkXR(renderer, overlay, park, marker, input, play, status, tap
     }
   }
   function restore() {
+    clearMasks()
     input.reset()
     play.obstacles = []
     play.lure = null
@@ -99,6 +107,7 @@ export function parkXR(renderer, overlay, park, marker, input, play, status, tap
   }
 
   function update(frame, time) {
+    for (const mask of masks) mask.mesh.visible = false
     const space = xr.getReferenceSpace()
     const pose = frame.getViewerPose(space)
     if (!source || !pose) {
@@ -145,13 +154,20 @@ export function parkXR(renderer, overlay, park, marker, input, play, status, tap
       handSource = closest?.controller
     }
     if (closest) input.hand(closest.thumb, closest.index)
-    if (time - lastSample < 110) return
-    lastSample = time
-    play.obstacles = []
-    if (session.enabledFeatures?.includes('depth-sensing') && session.depthUsage === 'cpu-optimized') {
-      const view = pose.views[0]
+    if (!session.enabledFeatures?.includes('depth-sensing') || session.depthUsage !== 'cpu-optimized') return
+    // Refresh occlusion every frame. Steering can use a slower, coarser sample.
+    for (const [eye, view] of pose.views.entries()) {
       const depth = frame.getDepthInformation?.(view)
-      if (depth && depth.isValid !== false) play.obstacles = obstaclesFromDepth(view, depth, inverse)
+      if (!depth || depth.isValid === false) {
+        if (!eye) play.obstacles = []
+        continue
+      }
+      const mask = (masks[eye] ??= depthMask(park, eye))
+      mask.update(view, depth, session.depthDataFormat)
+      if (!eye && time - lastSample >= 110) {
+        lastSample = time
+        play.obstacles = obstaclesFromDepth(view, depth, inverse)
+      }
     }
   }
 
@@ -168,6 +184,7 @@ export function parkXR(renderer, overlay, park, marker, input, play, status, tap
     },
     dispose() {
       disposed = true
+      clearMasks()
       session?.end().catch(() => {})
     },
   }
