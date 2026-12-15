@@ -271,6 +271,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
       const data = await write({ action, slot, revision: home.revision, day: home.day, ...fields })
       if (action !== 'begin' && action !== 'invite') setHome(data)
       then?.(data)
+      if (data.achievement) showTip('🏅 ' + data.achievement)
     } catch (e) {
       if (action === 'finish') reset()
       if (e.status === 409) setError(e.message)
@@ -427,7 +428,12 @@ export default function Game({ read, write, exit, telegram, invite }) {
         if (live && data.invitation && !met(data, data.invitation.pet)) {
           data = await write({ action: 'meet', invite, day: data.day, revision: data.revision })
         }
+        if (live && data.seen.length === 54 && !data.completed) {
+          const claim = await write({ action: 'claim', day: data.day, revision: data.revision })
+          data = { ...claim, invitation: data.invitation }
+        }
         if (live) {
+          if (data.achievement) showTip('🏅 ' + data.achievement)
           setHome(data)
           setSlot(data.favorite)
           if (data.invitation) setMode('invitation')
@@ -476,7 +482,13 @@ export default function Game({ read, write, exit, telegram, invite }) {
     })
   }, [mode, box, kind, coat, earStyle, bow, home, pick, room, decor])
   useEffect(() => {
-    stage.current?.update({ name: pet?.name, sound, tool: care ? tool : 'hand' })
+    stage.current?.update({
+      reading: panel === 'album',
+      leaving,
+      name: pet?.name,
+      sound,
+      tool: care ? tool : 'hand',
+    })
   })
   useEffect(() => {
     if (mode !== 'meal') return
@@ -502,7 +514,7 @@ export default function Game({ read, write, exit, telegram, invite }) {
       >
         <canvas
           style={{ visibility: pet ? 'visible' : 'hidden' }}
-          className={box ? 'in-parcel' : carrier ? 'in-carrier' + (leaving ? ' leaving' : '') : ''}
+          className={box ? 'in-parcel' : ''}
           ref={canvas}
           aria-label="Питомцы в 3D"
         />
@@ -528,12 +540,6 @@ export default function Game({ read, write, exit, telegram, invite }) {
           <>
             {yard && <Weather setWinter={setWinter} />}
             {box && <Parcel open={!!pet} busy={busy} unwrap={() => send('open', {}, parcel)} />}
-            {carrier && (
-              <div className={'paw-carrier' + (leaving ? ' leaving' : '')}>
-                <i />
-                <b />
-              </div>
-            )}
             <header>
               {exit || mode !== 'home' ? (
                 <button

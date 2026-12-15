@@ -1,4 +1,5 @@
 from datetime import date
+from unittest.mock import Mock
 
 import pytest
 from aiohttp import web
@@ -17,6 +18,7 @@ async def client(monkeypatch):
     app = web.Application()
     app["repository"] = make_repository()
     app["repository"].db.pet_homes["1"] = PetHome(pets=[Pet()])
+    app["metrics"] = Mock()
     http.register_routes(app)
     async with TestClient(TestServer(app)) as c:
         yield c
@@ -243,3 +245,30 @@ async def test_guest_discoveries_and_full_house(client):
     await act(client, "release", slot=4)
     h = await act(client, "adopt")
     assert len(h["pets"]) == 12 and h["pets"][-1]["kind"] == 2 and not h["delivery"]
+
+
+async def test_album_reward_and_metrics(client, monkeypatch):
+    app = client.server.app
+    metrics = app["metrics"]
+    almost = [Pet(kind=k, coat=c) for k in range(3) for c in range(18)][:-1]
+    repo = app["repository"]
+    repo.db.pet_homes["1"] = PetHome(pets=[Pet()], seen=almost)
+    monkeypatch.setattr(http, "delivery", lambda: Pet(kind=2, coat=17))
+    h = await act(client, "open")
+    assert h["completed"] and h["achievement"] == http.ALBUM_TITLE
+    reward = next(r for r in repo.db.rewards if r.name == http.ALBUM_TITLE)
+    assert repo.db.users[0].reward_ids.count(reward.id) == 1
+    await act(client, "open", status=400)
+    await act(client, "claim", status=400)
+    assert "achievement" not in await act(client, "feed")
+    assert [c.args for c in metrics.inc.call_args_list] == [
+        ("pets_actions_total", {"user_id": "1", "action": "open"}),
+        ("pets_boxes_total", {"user_id": "1", "kind": "2", "tier": "3"}),
+        ("pets_album_total", {"user_id": "1", "event": "discovery"}),
+        ("pets_album_total", {"user_id": "1", "event": "complete"}),
+        ("pets_actions_total", {"user_id": "1", "action": "feed"}),
+    ]
+    repo.db.pet_homes["2"] = PetHome(seen=almost + [Pet(kind=2, coat=17)])
+    await act(client, "claim", uid=2)
+    assert repo.db.users[1].reward_ids == [reward.id]
+    assert sum(r.name == http.ALBUM_TITLE for r in repo.db.rewards) == 1

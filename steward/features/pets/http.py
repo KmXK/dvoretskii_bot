@@ -14,7 +14,9 @@ from telegram.error import TelegramError
 
 from steward.api.auth import require_user
 from steward.data.models.pets import Pet, PetHome, Visit
+from steward.data.models.reward import Reward
 from steward.data.models.user import User
+from steward.framework.collection import ListCollection
 from steward.framework.share import prepare_share, upload_share_image
 from . import links
 
@@ -50,6 +52,23 @@ def remember(home, pets):
         if key not in known:
             home.seen.append(deepcopy(pet))
             known.add(key)
+
+
+ALBUM_SIZE = 3 * sum(len(coats) for _, coats in TIERS)
+ALBUM_TITLE = "Хранитель чистых лапок"
+
+
+def complete_album(repo, user, home):
+    if home.completed or len(home.seen) != ALBUM_SIZE:
+        return False
+    rewards = ListCollection(repo, "rewards")
+    reward = rewards.find_by(name=ALBUM_TITLE, dynamic_key=None)
+    if reward is None:
+        reward = rewards.add(Reward(0, ALBUM_TITLE, "🐾", "Все 54 окраса в альбоме «Чистые лапки»"))
+    if reward.id not in user.reward_ids:
+        user.reward_ids.append(reward.id)
+    home.completed = True
+    return True
 
 
 def today():
@@ -155,13 +174,17 @@ class Homes:
                 if home.revision != data.get("revision") or data.get("day") != stamp:
                     raise web.HTTPConflict(text="Домик обновился. Открой его заново")
                 action = data.get("action")
+                metrics = request.app.get("metrics")
                 if action == "invite":
                     if "visit" in data:
                         visit = home.album[index(data, "visit", len(home.album))]
                         code = links.encode(visit.pet, visit, visit.secret)
                     else:
                         code = links.encode(home.pets[index(data, "slot", len(home.pets))], home)
+                    if metrics:
+                        metrics.inc("pets_actions_total", {"user_id": str(uid), "action": "card" if "visit" in data else "invite"})
                     return web.json_response({"code": code, "url": links.url(request.app.get("bot"), code)})
+                previous = len(home.seen)
                 if action == "begin":
                     daily = data.get("daily") is True
                     invited = data.get("invite")
@@ -176,10 +199,14 @@ class Homes:
                         pet = visitor if daily else home.pets[index(data, "slot", len(home.pets))]
                     session = Session(secrets.token_urlsafe(24), monotonic(), stamp, pet, daily, bool(invited), rescue)
                     self.sessions[uid] = session
+                    if metrics:
+                        metrics.inc("pets_actions_total", {"user_id": str(uid), "action": "begin"})
                     return web.json_response({"token": session.token})
                 if action == "finish":
                     result["reward"] = finish(home, data, user, self.sessions.get(uid), stamp)
                     remember(home, [home.album[0].pet])
+                elif action == "claim":
+                    check(len(home.seen) == ALBUM_SIZE and not home.completed)
                 elif action == "meet":
                     code = data.get("invite")
                     check(code is None or isinstance(code, str))
@@ -225,12 +252,26 @@ class Homes:
                     decorate(home, data, user)
                 else:
                     raise web.HTTPBadRequest(text="Неизвестное действие")
+                if complete_album(repo, user, home):
+                    result["achievement"] = ALBUM_TITLE
                 self.sessions.pop(uid, None)
                 home.revision += 1
                 repo.db.pet_homes[str(uid)] = home
                 if existing is None:
                     repo.db.users.append(user)
                 await repo.save()
+                if metrics:
+                    event = "return" if action == "release" and data.get("rescue") is True else action
+                    if event in {"open", "finish", "adopt", "return", "release", "feed", "decorate"}:
+                        metrics.inc("pets_actions_total", {"user_id": str(uid), "action": event})
+                    if action == "open":
+                        pet = home.delivery[0]
+                        tier = next(i for i, (_, coats) in enumerate(TIERS) if pet.coat in coats)
+                        metrics.inc("pets_boxes_total", {"user_id": str(uid), "kind": str(pet.kind), "tier": str(tier)})
+                    if len(home.seen) > previous:
+                        metrics.inc("pets_album_total", {"user_id": str(uid), "event": "discovery"})
+                    if "achievement" in result:
+                        metrics.inc("pets_album_total", {"user_id": str(uid), "event": "complete"})
             return web.json_response({**asdict(home), **result, "balance": user.monkeys, "prices": PRICES,
                                       "tiers": [[w, len(c)] for w, c in TIERS],
                                       "day": stamp, "guest": asdict(visitor), "story": story},

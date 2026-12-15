@@ -27,6 +27,7 @@ class PetHome:
     pets: list[Pet] = field(default_factory=list)
     delivery: list[Pet] = field(default_factory=list)
     clean: bool = False
+    completed: bool = False
     seen: list[Pet] = field(default_factory=list)
     fed_until: list[int] = field(default_factory=list)
     favorite: int = 0

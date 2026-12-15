@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, History, PawPrint, X } from 'lucide-react'
-import { coats, grades, rarity } from './fur'
+import { book } from './book'
+import { coats, grades } from './fur'
 
 export function Parcel({ open, busy, unwrap }) {
   return (
@@ -18,17 +19,18 @@ export function Parcel({ open, busy, unwrap }) {
     </button>
   )
 }
-function Print({ pet, stage }) {
-  const [src, setSrc] = useState('')
-  useEffect(() => {
-    const id = requestAnimationFrame(() => setSrc(stage.current.portrait(pet)))
-    return () => cancelAnimationFrame(id)
-  }, [pet, stage])
-  return src && <img src={src} alt={pet.name} />
-}
 export function Album({ home, stage, close, history }) {
   const focus = home.delivery[0] ?? home.seen.at(-1)
-  const [page, go] = useState(focus ? focus.kind * 3 + Math.floor(focus.coat / 6) : 0)
+  const first = focus ? focus.kind * 3 + Math.floor(focus.coat / 6) : 0
+  const [page, setPage] = useState(first)
+  const paper = useRef(),
+    handle = useRef()
+  useEffect(() => {
+    const volume = book(paper.current, home, stage.current, first, setPage)
+    handle.current = volume
+    return () => volume.destroy()
+  }, [home, stage, first])
+  const go = (page) => handle.current.go(page)
   const kind = Math.floor(page / 3)
   return (
     <div className="paw-modal scrapbook" onClick={close}>
@@ -38,7 +40,10 @@ export function Album({ home, stage, close, history }) {
             <History size={17} />
             История ухода
           </button>
-          <b>{home.seen.length} / 54</b>
+          <b>
+            {home.completed ? '🏅 ' : null}
+            {home.seen.length} / 54
+          </b>
           <button aria-label="Закрыть" onClick={close}>
             <X />
           </button>
@@ -50,23 +55,20 @@ export function Album({ home, stage, close, history }) {
             </button>
           ))}
         </div>
-        <article key={page}>
-          <div className="prints">
-            {Array.from({ length: 6 }, (_, i) => {
-              const coat = (page % 3) * 6 + i
-              const p = home.seen.find((p) => p.kind === kind && p.coat === coat)
-              const grade = rarity(home.tiers, coat)
-              return (
-                <figure key={coat}>
-                  <div>{p ? <Print stage={stage} pet={p} /> : <b>?</b>}</div>
-                  <figcaption>
-                    {coats[coat][0]}
-                    <small data-grade={grade}>{grade}</small>
-                  </figcaption>
-                </figure>
+        <article>
+          <canvas ref={paper} aria-label="Страница альбома" />
+          <span className="sr-only">
+            {coats
+              .slice((page % 3) * 6, (page % 3) * 6 + 6)
+              .map(
+                ([name], i) =>
+                  name +
+                  (home.seen.some((p) => p.kind === kind && p.coat === (page % 3) * 6 + i)
+                    ? ' открыт'
+                    : ' неизвестен'),
               )
-            })}
-          </div>
+              .join(', ')}
+          </span>
           <div className="paw-row">
             <button aria-label="Назад по альбому" disabled={!page} onClick={() => go(page - 1)}>
               <ChevronLeft />
@@ -77,6 +79,7 @@ export function Album({ home, stage, close, history }) {
             </button>
           </div>
         </article>
+        {home.completed && <center>🐾 Хранитель чистых лапок</center>}
         <small>
           {home.tiers.map(([weight], i) => (
             <span key={i}>

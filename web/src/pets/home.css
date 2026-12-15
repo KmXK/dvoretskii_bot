@@ -131,64 +131,6 @@
     transform: translateY(-11%) scale(0.84);
   }
 }
-.paw-carrier {
-  width: min(77cqw, 54cqh);
-  height: 38%;
-  top: 28%;
-  left: 0;
-  right: 0;
-  margin: auto;
-  position: absolute;
-  border: 13px solid #92ccb9;
-  border-bottom: 25px solid #5ea69a;
-  border-radius: 22% 22% 13% 13%;
-  box-shadow:
-    inset 0 0 0 5px #ffeaca,
-    0 7px 0 #40897c,
-    0 19px 15px -5px #5d311a88;
-  pointer-events: none;
-}
-.paw-carrier i {
-  position: absolute;
-  bottom: 100%;
-  left: 29%;
-  width: 42%;
-  height: 18%;
-  border: 10px solid #508b84;
-  border-bottom: 0;
-  border-radius: 25px 25px 0 0;
-}
-.paw-carrier b {
-  position: absolute;
-  inset: 0;
-  border-radius: 18%;
-  background: repeating-linear-gradient(90deg, transparent 0 11%, #faffed 11% 12.6%, #6a938d 12.6% 13.5%);
-  opacity: 0.69;
-  transform-origin: left;
-  animation: shut 0.95s both;
-}
-.in-carrier {
-  transform: scale(0.62);
-  animation: peek 0.8s;
-  pointer-events: none;
-}
-.leaving {
-  animation: away 1.1s both;
-}
-@keyframes away {
-  35% {
-    translate: 0 -4%;
-  }
-  100% {
-    translate: 110cqw 0;
-  }
-}
-@keyframes shut {
-  0%,
-  52% {
-    transform: perspective(600px) rotateY(90deg);
-  }
-}
 .scrapbook {
   display: grid;
   place-items: center;
@@ -227,8 +169,6 @@
   background: #ffefcc;
 }
 .scrapbook article {
-  transform-origin: left;
-  animation: page 0.48s both;
   background: linear-gradient(90deg, #f3d9af, #fff3da 7%, #fff5dc 95%, #f9dfbc);
   border-radius: 5px 5px 12px 5px;
   color: var(--ink);
@@ -237,9 +177,11 @@
     0 6px #ffe5ba,
     0 10px 9px #703524;
   position: relative;
-  padding: 5% 5% 0 8%;
+  padding: 0;
 }
 .scrapbook article:before {
+  z-index: 1;
+  pointer-events: none;
   content: '';
   position: absolute;
   inset: 8% auto 8% -7px;
@@ -253,60 +195,20 @@
   );
   border-radius: 3px;
 }
-.prints {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: min(2cqh, 4cqw);
-}
-.prints figure {
-  background: #fffdfa;
-  padding: 5px;
-  transform: rotate(-3deg);
-  box-shadow: 0 2px 5px #70342142;
-  text-align: center;
-  border-radius: 2px;
-  font-size: clamp(11px, 3.2cqw, 15px);
-}
-.prints figure:nth-child(even) {
-  transform: rotate(3deg);
-}
-.prints figure:before {
-  position: absolute;
-  content: '';
-  width: 38%;
-  height: 12px;
-  background: #f4bd869e;
-  top: -6px;
-  left: 31%;
-  transform: rotate(-7deg);
-}
-.prints figure:nth-child(3n):before {
-  background: #8ecabc99;
-}
-.prints figure div {
-  display: grid;
-  place-items: center;
-  background: radial-gradient(#fff6db, #efc799);
-  height: min(13cqh, 25cqw);
-  color: #bf9263;
-  font-size: 36px;
-}
-.prints figure img {
-  height: min(13cqh, 25cqw);
-  object-fit: contain;
-}
-.prints small {
+.paws .scrapbook article canvas {
   display: block;
-  color: #9c735a;
+  position: relative;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 720/972;
+  border-radius: 6px;
+  touch-action: pan-y;
 }
-.prints [data-grade='Редкий'] {
-  color: #8863ab;
+.scrapbook article .paw-row {
+  padding: 0 12px;
 }
-.prints [data-grade='Сказочный'] {
-  color: #ca5277;
-}
-.prints [data-grade='Необычный'] {
-  color: #34887c;
+.scrapbook center {
+  margin-top: 16px;
 }
 .scrapbook section > small {
   display: grid;
@@ -314,12 +216,6 @@
   margin-top: 16px;
   text-align: center;
   font-size: 12px;
-}
-@keyframes page {
-  from {
-    transform: perspective(900px) rotateY(-65deg);
-    filter: brightness(0.7);
-  }
 }
 .paws .weather {
   padding: 0 14px;
@@ -376,8 +272,6 @@
 @media (prefers-reduced-motion: reduce) {
   .parcel,
   .in-parcel,
-  .in-carrier,
-  .paw-carrier b,
   .scrapbook article,
   .paw-sky i {
     animation: none !important;
@@ -385,22 +279,6 @@
 }
 .paw-finished .paw-result .paw-decision .paw-cta {
   background: linear-gradient(#ff936c, #ed7159);
-}
-.paws main:has(.in-carrier):before {
-  content: '';
-  position: absolute;
-  inset: 28% 0 auto;
-  margin: auto;
-  width: min(77cqw, 54cqh);
-  height: 38%;
-  border-radius: 22% 22% 13% 13%;
-  background:
-    radial-gradient(ellipse 66% 25% at 50% 88%, #f7cfad 10%, #dc9881 79%, transparent 80%),
-    linear-gradient(115deg, #397571, #729991 65%, #528482);
-  box-shadow: inset 0 0 42px #1f544e;
-}
-.paws main:has(.in-carrier.leaving):before {
-  animation: away 1.1s both;
 }
 .paws .parcel.opened i {
   width: 32%;

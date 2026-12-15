@@ -1,3 +1,4 @@
+import { carrier } from './carrier'
 import { coatCoverage, nextView } from './coverage'
 import * as T from 'three'
 import { careTools, leaves } from './care'
@@ -157,6 +158,7 @@ export function scene(canvas, callbacks) {
       editor ? (tall ? 10.3 : 8.2) : yard ? 9.2 : tall ? 7.34 : 5.86,
       ((yard ? 7.6 : 3.14) * h) / w,
     )
+    if (config.mode === 'carrier') height = Math.max(8.45, (5.98 * h) / w)
     width = (height * w) / h
     if (camera === orbit) {
       focus = tall ? 1.49 : config.pet.kind === 0 ? 1.041 : 1.22
@@ -184,7 +186,7 @@ export function scene(canvas, callbacks) {
   }
   const observer = new ResizeObserver(resize)
   observer.observe(canvas)
-  let food, meal
+  let food, meal, crate
   function setup(next) {
     if (config.mode === 'yard' && next.mode === 'yard' && config.pets === next.pets) {
       config.room = next.room
@@ -225,6 +227,7 @@ export function scene(canvas, callbacks) {
       animal.slot = i
       return animal
     })
+    crate = mode === 'carrier' ? carrier(group, animals[0], pet) : null
     food = mode === 'meal' ? supper(group, pet.kind) : null
     meal = now()
     if (yard) {
@@ -261,7 +264,7 @@ export function scene(canvas, callbacks) {
       for (const m of animals[0].parts) m.userData.mask.reset(false)
     }
     pointer = null
-    angle = target = tools ? 0.48 : -0.115
+    angle = target = crate ? -0.34 : tools ? 0.48 : -0.115
     love = jump = secret = 0
     hint = false
     if (mode === 'album') jump = now() + 0.625
@@ -299,10 +302,11 @@ export function scene(canvas, callbacks) {
         daylight.copy(windowLight).applyQuaternion(group.quaternion)
         sun.position.copy(daylight).multiplyScalar(10)
         daylight.applyQuaternion(inverseView.copy(orbit.quaternion).invert())
-      } else animal.root.rotation.y = angle
+      } else if (crate) crate(t, angle, config.leaving)
+      else animal.root.rotation.y = angle
       const side = Math.abs(Math.sin(angle))
       const footprint = [tools ? 3.06 : 3.26, 3.21, 3.55][config.pet.kind]
-      animal.root.scale.setScalar(Math.min(1, width / (2.78 + (footprint - 2.78) * side)))
+      if (!crate) animal.root.scale.setScalar(Math.min(1, width / (2.78 + (footprint - 2.78) * side)))
       const flight = T.MathUtils.clamp((jump - t) * 1.6, 0, 1)
       const age = t - meal
       const nibble = food
@@ -326,7 +330,7 @@ export function scene(canvas, callbacks) {
   }
   function loop(ms) {
     frame = requestAnimationFrame(loop)
-    if (document.hidden) return
+    if (document.hidden || config.reading) return
     const elapsed = ms - lastFrame
     const dt = T.MathUtils.clamp(elapsed / 1000, 0, 0.06)
     // Skip isolated hitches during shader compilation and after a hidden tab.
@@ -465,7 +469,7 @@ export function scene(canvas, callbacks) {
         dy = 18 / rect.height
       h = hit(x, y + dy) ?? hit(x, y - dy) ?? hit(x - dx, y) ?? hit(x + dx, y)
     }
-    if (first) config.rotating = !h && config.mode !== 'yard'
+    if (first) config.rotating = !!crate || (!h && config.mode !== 'yard')
     if (tools && !config.rotating && !progress.finished) {
       tools.place(h, config.tool, first ? 0 : point.x - last.x, first ? 0 : point.y - last.y)
       callbacks.cursor(config.tool === 'hand' ? point : null)

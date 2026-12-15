@@ -70,7 +70,7 @@ def _selector(ctx, scope, metric, source, by_member):
             raise ValueError("Этот показатель не привязан к пользователю")
         labels.append(f'user_id="{ctx.user_id}"')
     elif scope == "chat" and ctx.chat_id < 0:
-        if name.startswith(("poker_", "belarus_", "casino_")) or name == "bot_handler_calls_total":
+        if name.startswith(("poker_", "belarus_", "casino_", "pets_")) or name == "bot_handler_calls_total":
             raise ValueError("Этот показатель не привязан к чату")
         if by_member and name.startswith("tennis_"):
             raise ValueError("У тенниса нет разбивки по игрокам")

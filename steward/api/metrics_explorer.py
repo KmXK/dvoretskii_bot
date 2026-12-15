@@ -40,6 +40,18 @@ _MAX_DIM_VALUES = 10
 
 # Известные значения лейблов-измерений: (метрика, лейбл, значение) -> (имя, эмодзи)
 _SUB_META = {
+    **{("pets_actions_total", "action", key): (f"Чистые лапки · {name}", "🐾") for key, name in {
+        "open": "открыли коробку", "begin": "начали уход", "finish": "завершили уход",
+        "adopt": "оставили дома", "return": "отправили после ухода", "release": "отправили из дома",
+        "feed": "покормили", "decorate": "изменили обстановку или бантик",
+        "invite": "создали приглашение", "card": "подготовили карточку результата",
+    }.items()},
+    **{("pets_boxes_total", "kind", str(i)): (f"Коробки · {name}", "📦")
+       for i, name in enumerate(("кролики", "щенки", "котята"))},
+    **{("pets_boxes_total", "tier", str(i)): (f"Коробки · {name}", "📦")
+       for i, name in enumerate(("обычные", "необычные", "редкие", "сказочные"))},
+    ("pets_album_total", "event", "discovery"): ("Альбом · новые фотографии", "📖"),
+    ("pets_album_total", "event", "complete"): ("Альбом · собрали все окрасы", "🏅"),
     **{("party_events_total", "game", key): (name, "🎲") for key, name in TITLES.items()},
     **{("party_events_total", "event", key): (name, "🎲") for key, name in EVENT_LABELS.items()},
     ("bot_messages_total", "action_type", "chat"): ("Сообщения: текст", "💬"),

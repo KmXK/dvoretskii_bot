@@ -1,4 +1,7 @@
 METRIC_META = {
+    "pets_actions_total": ("Чистые лапки · действия", "🐾"),
+    "pets_boxes_total": ("Чистые лапки · коробки", "📦"),
+    "pets_album_total": ("Чистые лапки · альбом", "📖"),
     "party_events_total": ("Игры для компании · события комнат", "🎲"),
     "belarus_solo_rounds_total": ("Свободная игра: ответы", "📍"),
     "belarus_solo_games_total": ("Свободная игра: партии", "🗺️"),
