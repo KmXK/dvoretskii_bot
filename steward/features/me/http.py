@@ -98,7 +98,7 @@ async def handle_profile(request: web.Request):
         "rewards": user_rewards,
         "stats": stats,
         "stand": stand,
-        "pet": home.pets[home.favorite].name if (home := repository.db.pet_homes.get(user_id)) else None,
+        "pet": home.pets[home.favorite].name if (home := repository.db.pet_homes.get(user_id)) and home.pets else None,
     })
 
 

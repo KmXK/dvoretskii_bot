@@ -1,15 +1,21 @@
 import { coatCoverage, nextView } from './coverage'
 import * as T from 'three'
 import { careTools, leaves } from './care'
-import { createPet, dispose, rug, rugs, toy } from './model'
+import { createPet, dispose, rug, rugs, supper, toy } from './model'
 import { washroom } from './washroom'
 import { garden, tilt } from './garden'
 import homeImage from './home.webp'
 import mint from './mint.webp'
 import moon from './moon.webp'
+import winter from './winter.webp'
 import yardImage from './yard.webp'
 
-export const backgrounds = [homeImage, mint, moon, yardImage]
+import greenhouse from './room3.webp'
+import kitchen from './room4.webp'
+import library from './room5.webp'
+
+export const backgrounds = [homeImage, mint, moon, greenhouse, kitchen, library, yardImage, winter]
+export const yardRoom = backgrounds.indexOf(yardImage)
 
 function sound() {
   let context, buffer, stroke, previous
@@ -178,7 +184,12 @@ export function scene(canvas, callbacks) {
   }
   const observer = new ResizeObserver(resize)
   observer.observe(canvas)
+  let food, meal
   function setup(next) {
+    if (config.mode === 'yard' && next.mode === 'yard' && config.pets === next.pets) {
+      config.room = next.room
+      return
+    }
     // Keep the camera and rug in place for the reward and the photo.
     if (config.mode === 'care' && progress.finished && next.mode === 'album') {
       config = next
@@ -197,14 +208,15 @@ export function scene(canvas, callbacks) {
     pitch = desiredPitch = 0.328
     resize()
     const { mode, pets, pet, rugId, toyId } = config
-    const evening = config.room === 2
+    const wash = [0, 1, 2, 1, 0, 2][config.room]
+    const evening = wash === 2
     sun.color.set(evening ? 0xffbe80 : 0xfff2dc)
     sun.position.set(evening ? -8 : -4, 7, 5)
     const yard = mode === 'yard',
-      dirty = mode === 'care' || mode === 'album' || mode === 'invitation'
-    world.background = mode === 'care' ? new T.Color([0xefbc9a, 0xb6d6c3, 0x85799c][config.room]) : null
-    if (mode === 'care') washroom(group, config.room, rugs[rugId], images[3])
-    else {
+      dirty = mode === 'box' || mode === 'care' || mode === 'album' || mode === 'invitation'
+    world.background = mode === 'care' ? new T.Color([0xefbc9a, 0xb6d6c3, 0x85799c][wash]) : null
+    if (mode === 'care') washroom(group, wash, rugs[rugId], images[yardRoom])
+    else if (!['box', 'ready', 'carrier'].includes(mode)) {
       if (!yard) rug(group, rugId)
       item = toy(group, yard ? 1 : toyId)
     }
@@ -213,11 +225,13 @@ export function scene(canvas, callbacks) {
       animal.slot = i
       return animal
     })
-    if (reduced) detail(false)
+    food = mode === 'meal' ? supper(group, pet.kind) : null
+    meal = now()
     if (yard) {
       yardMotion = garden(animals, item)
       yardMotion.resize(width, height)
     }
+    if (reduced) detail(false)
     tools = mode === 'care' ? careTools(world, camera) : null
     group.traverse((m) => {
       const uniforms = m.material?.uniforms
@@ -290,14 +304,23 @@ export function scene(canvas, callbacks) {
       const footprint = [tools ? 3.06 : 3.26, 3.21, 3.55][config.pet.kind]
       animal.root.scale.setScalar(Math.min(1, width / (2.78 + (footprint - 2.78) * side)))
       const flight = T.MathUtils.clamp((jump - t) * 1.6, 0, 1)
+      const age = t - meal
+      const nibble = food
+        ? T.MathUtils.smoothstep(age, 0, 0.65) * (1 - T.MathUtils.smoothstep(age, 2.4, 3))
+        : 0
       animal.animate(
         t,
-        T.MathUtils.clamp((love - t) * 3, 0, 1),
+        food ? nibble : T.MathUtils.clamp((love - t) * 3, 0, 1),
         T.MathUtils.clamp((secret - t) * 2, 0, 1),
         0,
         4 * flight * (1 - flight),
         dt,
       )
+      if (food) {
+        animal.head.rotation.x += nibble * (0.59 + 0.085 * Math.sin(age * 15))
+        animal.head.position.y -= nibble * (animal.kind === 0 ? 0.33 : 0.68)
+        food.scale.setScalar(1 - T.MathUtils.smoothstep(age, 0.7, 2.45))
+      }
     }
     renderer.render(world, camera)
   }
@@ -550,7 +573,42 @@ export function scene(canvas, callbacks) {
       if (reduced) detail(false)
     }
   }
+  // Reuse the live renderer and lighting for the album prints.
+  const prints = new Map()
+  function portrait(pet) {
+    const key = [pet.kind, pet.coat, pet.ears].join(':')
+    if (prints.has(key)) return prints.get(key)
+    const studio = new T.Scene()
+    studio.add(world.children[0].clone(), sun.clone())
+    const model = createPet(studio, { ...pet, bow: 0 })
+    const top = pet.kind === 0 ? (pet.ears ? 3.7 : 2.38) : 3.05
+    const lens = new T.OrthographicCamera(-top / 2, top / 2, top, 0, 0.1, 30)
+    lens.position.set(0, 0, 10)
+    model.root.rotation.y = -0.2
+    const print = document.createElement('canvas')
+    print.width = print.height = 228
+    renderer.setViewport(0, 0, 228, 228)
+    renderer.render(studio, lens)
+    const size = Math.round(228 * renderer.getPixelRatio())
+    print.getContext('2d').drawImage(canvas, 0, canvas.height - size, size, size, 0, 0, 228, 228)
+    renderer.setViewport(0, 0, canvas.clientWidth, canvas.clientHeight)
+    dispose(studio)
+    draw(now())
+    const url = print.toDataURL('image/webp', 0.9)
+    prints.set(key, url)
+    return url
+  }
   return {
+    portrait,
+    clear() {
+      if (group) dispose(group)
+      animals = []
+      yardMotion = null
+      tools?.dispose()
+      tools = null
+      group = null
+      config = {}
+    },
     setup,
     photo,
     turn: () => {

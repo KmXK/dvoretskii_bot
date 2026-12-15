@@ -6,7 +6,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from steward.api.auth import SESSION_COOKIE, make_session_token
 from steward.data.models.db import parse_from_dict, serialize_to_dict
-from steward.data.models.pets import Pet
+from steward.data.models.pets import Pet, PetHome
 from steward.features.pets import http
 from tests.conftest import make_repository
 
@@ -16,6 +16,7 @@ async def client(monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-bot")
     app = web.Application()
     app["repository"] = make_repository()
+    app["repository"].db.pet_homes["1"] = PetHome(pets=[Pet()])
     http.register_routes(app)
     async with TestClient(TestServer(app)) as c:
         yield c
@@ -41,7 +42,8 @@ async def act(client, action, status=200, uid=1, **fields):
 async def test_private_house_and_wardrobe(client):
     assert (await client.get("/api/pets")).status == 401
     assert (await client.post("/api/pets", json={})).status == 401
-    await act(client, "save", name="Котя", kind=2, ears=0, coat=17, slot=1)
+    client.server.app["repository"].db.pet_homes["1"].pets.append(Pet(kind=2, coat=17))
+    await act(client, "save", name="Котя", slot=1)
     await act(client, "save", status=409, revision=0)
     await act(client, "favorite", slot=1)
     await act(client, "decorate", slot=1, category="bow", item=2, price=0, status=400)
@@ -51,7 +53,7 @@ async def test_private_house_and_wardrobe(client):
     assert h["balance"] == 65 and h["owned"] == ["bow2", "rug5"]
     assert h["favorite"] == 1 and h["pets"][1]["bow"] == 2 and h["rug"] == 5
     other = await state(client, 2)
-    assert len(other["pets"]) == 1 and other["balance"] == 100
+    assert not other["pets"] and other["balance"] == 100
     assert other["guest"] == h["guest"]
     db = parse_from_dict(serialize_to_dict(client.server.app["repository"].db))
     assert db.pet_homes["1"].pets[1] == Pet("Котя", 2, 17, 0, 2)
@@ -60,11 +62,11 @@ async def test_private_house_and_wardrobe(client):
 
 async def test_bounded_input(client):
     for changes in ({"coat": -1}, {"coat": 18}, {"kind": True}, {"slot": 12}, {"name": "a\nb"}, {"name": ""}):
-        body = {"name": "A", "kind": 0, "coat": 1, "ears": 1, **changes}
+        body = {"name": "A", **changes}
         await act(client, "save", status=400, **body)
     await act(client, "decorate", category=[], item=0, status=400)
     await act(client, "favorite", slot=-1, status=400)
-    await act(client, "save", name="A", kind=1, coat=0, ears=1)
+    await act(client, "save", name="A")
     client.server.app["repository"].db.users[0].monkeys = 5
     await act(client, "decorate", category="toy", item=3, price=15, status=400)
     assert (await state(client))["balance"] == 5
@@ -104,7 +106,7 @@ async def test_album_keeps_original_pet_and_decor(client, monkeypatch):
     monkeypatch.setattr(http, "monotonic", lambda: 20)
     await act(client, "finish", **session, strokes=[24, 0, 70, 5])
     await act(client, "decorate", category="room", item=0)
-    await act(client, "save", name="Новое имя", kind=2, coat=9, ears=0)
+    await act(client, "save", name="Новое имя")
     home = await state(client)
     visit = home["album"][0]
     assert visit["pet"]["name"] == "Булочка" and visit["secret"]
@@ -131,17 +133,17 @@ async def test_invite_snapshot_and_shared_result(client, monkeypatch):
     from steward.features.pets import links
 
     monkeypatch.setattr(http, "monotonic", lambda: 10)
-    await act(client, "save", name="Луна", kind=2, ears=0, coat=17)
+    client.server.app["repository"].db.pet_homes["1"].pets = [Pet("Луна", 2, 17)]
     invite = await act(client, "invite")
     code = invite["code"]
     assert len(code) < 490 and links.decode(code)["secret"] is None
-    await act(client, "save", name="Слива", kind=2, ears=1, coat=5)
+    await act(client, "save", name="Слива")
     response = await client.get("/api/pets?invite=" + code, cookies=auth(2))
     home = await response.json()
     card = home["invitation"]
     assert set(card) == {"pet", "secret", "rug", "toy", "room"}
     assert card["pet"]["name"] == "Луна" and card["pet"]["coat"] == 17
-    assert home["pets"][0]["name"] == "Булочка"
+    assert not home["pets"]
     await act(client, "begin", uid=2, daily=True, invite=code, status=400)
     await act(client, "begin", uid=2, invite=code[:-4] + "abc", status=400)
     await act(client, "invite", uid=2, visit=0, status=400)
@@ -169,6 +171,7 @@ async def test_telegram_card_has_playable_link(monkeypatch):
     bot = SimpleNamespace(username="pets_test_bot")
     app = web.Application()
     app["repository"] = make_repository()
+    app["repository"].db.pet_homes["1"] = PetHome(pets=[Pet()])
     app["bot"] = bot
     http.register_routes(app)
     mock_upload = AsyncMock(return_value="file")
@@ -188,3 +191,55 @@ async def test_telegram_card_has_playable_link(monkeypatch):
         result = mock_prepare.await_args.args[2]
         assert result.reply_markup.inline_keyboard[0][0].url == snapshot["url"]
         assert "Булочка" in result.caption
+
+
+@pytest.mark.parametrize("keep", [True, False])
+async def test_delivery(client, monkeypatch, keep):
+    monkeypatch.setattr(http, "monotonic", lambda: 10)
+    await act(client, "save", name="Обход", slot=1, status=400)
+    h = await act(client, "open")
+    pet, = h["delivery"]
+    assert pet in h["seen"] or (pet["kind"], pet["coat"]) == (0, 0)
+    await act(client, "open", status=400)
+    await act(client, "adopt", status=400)
+    await act(client, "release", rescue=True, status=400)
+    s = await act(client, "begin", rescue=True)
+    monkeypatch.setattr(http, "monotonic", lambda: 20)
+    h = await act(client, "finish", **s, strokes=[12, 0, 40, 0])
+    assert h["clean"] and h["album"][0]["pet"] == pet and not h["reward"]
+    repo = client.server.app["repository"]
+    assert parse_from_dict(serialize_to_dict(repo.db)).pet_homes["1"].delivery == [Pet(**pet)]
+    if keep:
+        assert (await act(client, "adopt"))["pets"][1] == pet
+        await act(client, "favorite", slot=1)
+        await act(client, "feed", slot=1)
+        await act(client, "feed", slot=1, status=400)
+        h = await act(client, "release")
+        assert h["favorite"] == 0 and h["fed_until"][0] > 0
+    else:
+        await act(client, "release", rescue=True)
+    h = await act(client, "release")
+    assert not h["delivery"] and not h["pets"] and h["seen"] and h["album"][0]["pet"] == pet
+    assert (await act(client, "open"))["delivery"]
+
+
+def test_tier_distribution(monkeypatch):
+    monkeypatch.setattr(http.secrets, "choice", lambda seq: seq[0])
+    for roll, coat in [(0, 0), (59, 0), (60, 9), (86, 13), (97, 16), (99, 16)]:
+        monkeypatch.setattr(http.secrets, "randbelow", lambda n: roll if n == 100 else 0)
+        assert http.delivery().coat == coat
+
+
+async def test_guest_discoveries_and_full_house(client):
+    code = (await act(client, "invite"))["code"]
+    seen = await act(client, "meet", uid=2, invite=code)
+    assert seen["seen"] == [seen["invitation"]["pet"]]
+    h = await act(client, "meet", uid=2)
+    assert any(p["kind"] == h["guest"]["kind"] and p["coat"] == h["guest"]["coat"] for p in h["seen"])
+    assert not h["pets"] and not h["album"] and h["balance"] == 100
+    home = PetHome(pets=[Pet() for _ in range(12)], delivery=[Pet(kind=2)], clean=True)
+    client.server.app["repository"].db.pet_homes["1"] = home
+    await act(client, "adopt", status=400)
+    await act(client, "release", slot=4)
+    h = await act(client, "adopt")
+    assert len(h["pets"]) == 12 and h["pets"][-1]["kind"] == 2 and not h["delivery"]

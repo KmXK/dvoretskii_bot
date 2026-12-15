@@ -24,7 +24,11 @@ class Visit:
 
 @dataclass
 class PetHome:
-    pets: list[Pet] = field(default_factory=lambda: [Pet()])
+    pets: list[Pet] = field(default_factory=list)
+    delivery: list[Pet] = field(default_factory=list)
+    clean: bool = False
+    seen: list[Pet] = field(default_factory=list)
+    fed_until: list[int] = field(default_factory=list)
     favorite: int = 0
     room: int = 0
     rug: int = 0

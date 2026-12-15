@@ -113,7 +113,7 @@ class MeFeature(Feature):
             stand = f"{stand_name}: {stand_description}"
         text = f"Профиль\n\n🐵 Обезьянки: {monkeys}\nПользователь: {stand}\nДостижения: {emojis}"
         home = self.repository.db.pet_homes.get(str(user_id))
-        if home:
+        if home and home.pets:
             pet = home.pets[home.favorite]
             text += f"\nЛюбимец: {'🐰🐶🐱'[pet.kind]} {html_module.escape(pet.name)}"
         kb = Keyboard.row(self.cb("me:rewards").button("Достижения", user_id=user_id))

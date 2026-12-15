@@ -501,3 +501,7 @@ export function fibres(geo, part) {
   hairs.setAttribute('uv', new T.Float32BufferAttribute(tex, 2))
   return hairs
 }
+export const grades = ['Обычный', 'Необычный', 'Редкий', 'Сказочный']
+export function rarity(tiers, coat) {
+  return grades[tiers.findIndex(([, count]) => (coat -= count) < 0)]
+}

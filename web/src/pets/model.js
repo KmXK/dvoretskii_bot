@@ -81,7 +81,59 @@ export function toy(parent, id) {
     oval(item, '#f78238', -0.24, 0.16, 0.22, 0.14, 0.057, 0.12)
     oval(item, '#453333', -0.125, 0.25, 0.26, 0.034, 0.045, 0.03)
   }
+  if (id === 4) {
+    oval(item, '#b390df', 0, 0, 0, 0.26, 0.26, 0.26)
+    for (let i = 0; i < 10; i++) {
+      const strand = mesh(
+        item,
+        new T.TorusGeometry(0.257, 0.014, 6, 36),
+        new T.MeshPhongMaterial({ color: '#edc7ff' }),
+        0,
+        0,
+        0,
+      )
+      strand.rotation.set(i * 0.42, i * 0.16, 0)
+    }
+  }
+  if (id === 5) {
+    oval(item, '#99afcf', 0, 0, 0, 0.32, 0.2, 0.21)
+    for (const side of [-1, 1]) {
+      oval(item, '#ffb4bc', -0.15, 0.18, side * 0.12, 0.094, 0.12, 0.08)
+      oval(item, '#483042', -0.223, 0.049, side * 0.147, 0.028, 0.032, 0.03)
+    }
+    oval(item, '#ff889a', -0.319, 0, 0, 0.052, 0.04, 0.05)
+    oval(item, '#eb9cac', 0.39, 0, -0.05, 0.17, 0.025, 0.025).rotation.y = 0.4
+  }
+  if (id === 6) {
+    for (const [i, c] of ['#ee7a85', '#ffb04e', '#ffde77', '#83cec0', '#9392db'].entries()) {
+      const radius = 0.32 - i * 0.047
+      oval(item, c, 0, i * 0.123 - 0.15, 0, radius, 0.091, radius)
+    }
+    oval(item, '#ffe9b8', 0, 0.46, 0, 0.077, 0.077, 0.077)
+  }
   return item
+}
+
+export function supper(parent, kind) {
+  const dish = group(parent, 0, 0.12, kind === 0 ? 1.83 : 1.55)
+  shadow(dish, 0, 0, 1.15, 0.84).position.y = -0.095
+  oval(dish, '#ef9385', 0, 0, 0, 0.421, 0.163, 0.34)
+  oval(dish, '#fff0cc', 0, 0.09, 0, 0.422, 0.073, 0.34)
+  const food = group(dish, 0, 0.14, 0)
+  for (let i = 0; i < 15; i++) {
+    const r = 0.063 * Math.sqrt(i)
+    oval(
+      food,
+      kind === 0 ? (i % 2 ? '#96bf53' : '#ff9645') : kind === 1 ? '#995831' : '#ef8968',
+      r * Math.sin(i * 2.4),
+      0.088 - r * 0.23,
+      r * Math.cos(i * 2.4),
+      0.072,
+      0.066,
+      kind === 0 ? 0.108 : 0.068,
+    )
+  }
+  return food
 }
 function shadow(parent, x = 0, z = 0, w = 3.1, d = 3.8) {
   const geo = new T.PlaneGeometry(w, d)
@@ -235,10 +287,21 @@ function geometry(id, build) {
   return templates.get(id)
 }
 
-function bowOn(head, pet) {
+function bowOn(head, face, pet) {
   if (pet.bow) {
-    const bow = group(head, 0.392, 0.412, 0.342)
-    bow.rotation.z = -0.42
+    // Raycast in the same local space as the eyes, before posing the head.
+    const x = pet.ears ? 0.296 : 0.314
+    const y = [0.388, 0.369, 0.337][pet.kind]
+    const hit = new T.Raycaster(new T.Vector3(x, y, 2), new T.Vector3(0, 0, -1)).intersectObject(
+      face,
+      false,
+    )[0]
+    if (!hit) return
+    const bow = group(head)
+    const normal = hit.normal.clone().normalize()
+    bow.position.copy(hit.point).addScaledVector(normal, 0.063)
+    bow.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), normal)
+    bow.rotateZ(-0.13)
     for (const s of [-1, 1])
       oval(bow, bows[pet.bow], s * 0.108, 0, 0, 0.103, 0.119, 0.074).rotation.z = s * 0.4
     oval(bow, '#ffe7ac', 0, 0, 0.055, 0.073, 0.073, 0.066)
@@ -322,7 +385,7 @@ export function createPet(parent, pet, dirty = false, small = false) {
     )
     puff.rotation.x = -0.45
   }
-  bowOn(head, pet)
+  bowOn(head, face, pet)
   const coatLayers = [body, ...body.children]
   const cheeks = [face, ...face.children]
   const flaps = ears.map((pivot) => {
