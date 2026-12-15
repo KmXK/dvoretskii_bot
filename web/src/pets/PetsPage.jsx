@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import { useAuth } from '../context/useAuth'
 import Game from './Game'
+import { openShareDialog } from './share'
 
 const write = (data) => api.post('/api/pets', data)
 
@@ -22,7 +23,8 @@ export default function PetsPage() {
       headers: { 'Content-Type': 'image/jpeg' },
     })
     if (!res.ok) throw Error('Не удалось подготовить фото для Telegram')
-    webApp.shareMessage((await res.json()).id)
+    const { id } = await res.json()
+    await openShareDialog(id, window.Telegram?.WebView, webApp)
   }
   return (
     <Game
