@@ -1,7 +1,7 @@
 import re
 
 
-BUTLER_ADDRESS = re.compile(r"^\s*дворецкий(?:[\s,.:;!?…—–-]+|$)", re.I)
+BUTLER_ADDRESS = re.compile(r"^\s*(?:уважаемый\s+)?дворецкий(?:[\s,.:;!?…—–-]+|$)", re.I)
 
 
 def is_direct_request(message) -> bool:

@@ -18,7 +18,7 @@ from steward.features.pasha import PashaFeature
 from steward.features.react import ReactFeature
 from steward.features.shazam import ShazamFeature
 from steward.framework import FeatureContext
-from tests.conftest import DEFAULT_USER_ID, invoke, make_context, make_repository
+from tests.conftest import DEFAULT_USER_ID, invoke, make_context, make_repository, make_text_context
 
 
 @pytest.mark.parametrize(("feature", "command", "expected"), [
@@ -135,13 +135,18 @@ async def test_highcast_cleanup_targets_the_original_message():
     ctx.message.delete.assert_awaited_once()
 
 
+@pytest.mark.parametrize("address", ["Паша, привет", "Пашка, привет"])
+async def test_common_names_do_not_trigger_pasha(address):
+    assert not await PashaFeature().chat(make_text_context(address))
+
+
 @pytest.mark.parametrize(("feature_cls", "address"), [
-    (PashaFeature, "Пашка, привет"),
+    (PashaFeature, "Пашок, привет"),
+    (PashaFeature, "ПП, привет"),
     (DianaFeature, "Диана, привет"),
 ])
 async def test_named_persona_wins_over_existing_dialogue(monkeypatch, feature_cls, address):
     from steward.features import _persona
-    from tests.conftest import make_text_context
 
     ctx = make_text_context(address)
     ctx.message.chat.type = "private"

@@ -36,7 +36,9 @@ async def test_unaddressed_messages_stay_out_of_ai(monkeypatch, text, reply_kind
     ctx.message.reply_text.assert_not_awaited()
 
 
-@pytest.mark.parametrize("first", ["ДВОРЕЦКИЙ! Подскажи", "/ai", "/ai@testbot"])
+@pytest.mark.parametrize("first", [
+    "ДВОРЕЦКИЙ! Подскажи", "Уважаемый дворецкий, Подскажи", "/ai", "/ai@testbot",
+])
 async def test_addressed_conversation_continues_across_replies(monkeypatch, first):
     ctx = make_context(first[1:], "Подскажи") if first.startswith("/") else make_text_context(first)
     repo = ctx.repository

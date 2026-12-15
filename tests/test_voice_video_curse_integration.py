@@ -273,7 +273,7 @@ async def test_short_private_recordings_reach_the_same_agent_once(kind, monkeypa
     pending.request_clicked = kind == "clicked"
     pending.is_video_note = kind == "circle"
     pending.duration = 16 if kind == "long" else 15
-    text = "Дворецкий, Привет" if kind == "addressed_group" else "Привет"
+    text = "Уважаемый Дворецкий, Привет" if kind == "addressed_group" else "Привет"
     monkeypatch.setattr(feature, "_resolve_audio_path", AsyncMock(return_value=Path("/tmp/audio.ogg")))
     monkeypatch.setattr(feature, "_remove_audio_path", lambda _: None)
     monkeypatch.setattr("steward.features.voice_video.transcribe_voice", AsyncMock(return_value="@testuser: " + text))
