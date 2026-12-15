@@ -152,7 +152,7 @@ export function scene(canvas, callbacks) {
     )
     width = (height * w) / h
     if (camera === orbit) {
-      focus = tall ? 1.49 : config.pet.kind === 0 ? 1.01 : 1.22
+      focus = tall ? 1.49 : config.pet.kind === 0 ? 1.041 : 1.22
       height = Math.max(
         tall ? 5.85 : config.pet.kind === 0 ? 4 : 5.16,
         ((config.pet.kind === 0 && !tall ? 3.2 : 3.03) * h) / w,
@@ -232,9 +232,10 @@ export function scene(canvas, callbacks) {
     progress = {
       // A portion of each mesh is inside the body or touching the rug.
       washGoal: visibleCells * 0.76,
-      brushGoal: visibleCells * 0.68,
+      brushGoal: visibleCells * 0.76,
       cleaned: 0,
       washed: false,
+      rotated: false,
       brushed: 0,
       secret: false,
       finished: false,
@@ -357,7 +358,7 @@ export function scene(canvas, callbacks) {
         hint = false
         callbacks.tool('brush')
         callbacks.tip('Осталось расчесать шерстку')
-      } else if (!hint && p.cleaned / p.washGoal > 0.52) {
+      } else if (!hint && !p.rotated && p.cleaned / p.washGoal > 0.52) {
         hint = true
         callbacks.tip('Веди по коврику вбок или вверх-вниз')
       }
@@ -448,6 +449,7 @@ export function scene(canvas, callbacks) {
       }
     } else if (config.rotating) {
       if (last) {
+        if (tools) progress.rotated = true
         target += (point.x - last.x) * 0.014
         if (tools) desiredPitch = T.MathUtils.clamp(desiredPitch + (point.y - last.y) * 0.005, -0.056, 0.89)
       }
@@ -542,6 +544,7 @@ export function scene(canvas, callbacks) {
     setup,
     photo,
     turn: () => {
+      if (tools) progress.rotated = true
       target += Math.PI * 0.67
     },
     update(changes) {

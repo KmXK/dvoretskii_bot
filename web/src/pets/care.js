@@ -92,9 +92,9 @@ export function careTools(parent, camera) {
 export function leaves(parts) {
   const anchors = []
   for (const [part, x, z, color, angle] of [
-    ['body', -0.32, -0.61, 0xaf6624, 0.53],
-    ['body', 0.46, -0.39, 0xe6a638, -0.74],
-    ['head', -0.318, 0.028, 0xa65a28, -0.38],
+    ['body', 0.16, -0.664, 0x9f5425, 0.53],
+    ['body', 0.48, -0.56, 0xe6a638, -0.74],
+    ['body', -0.215, -1.148, 0x99512c, -0.38],
   ]) {
     const skin = parts.find((m) => m.userData.part === part)
     const ray = new T.Raycaster(new T.Vector3(x, 3, z), new T.Vector3(0, -1, 0))
@@ -102,18 +102,27 @@ export function leaves(parts) {
     if (!hit) continue
     const leaf = new T.Group()
     skin.add(leaf)
-    leaf.position.copy(hit.point).addScaledVector(hit.face.normal, 0.024)
+    leaf.position.copy(hit.point).addScaledVector(hit.face.normal, 0.086)
     leaf.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), hit.face.normal)
     leaf.rotateY(angle)
-    leaf.rotateX(0.41)
+    leaf.rotateX(0.63)
     const blade = new T.Shape()
     blade.moveTo(0, -0.116)
-    blade.bezierCurveTo(-0.11, -0.043, -0.092, 0.056, 0, 0.146)
-    blade.bezierCurveTo(0.091, 0.059, 0.11, -0.04, 0, -0.116)
+    blade.quadraticCurveTo(-0.095, -0.076, -0.113, 0.04)
+    blade.lineTo(-0.052, 0.035)
+    blade.quadraticCurveTo(-0.045, 0.116, 0, 0.181)
+    blade.quadraticCurveTo(0.045, 0.116, 0.052, 0.035)
+    blade.lineTo(0.113, 0.04)
+    blade.quadraticCurveTo(0.095, -0.076, 0, -0.116)
     const mesh = new T.Mesh(
       new T.ShapeGeometry(blade),
       new T.MeshStandardMaterial({ color, side: T.DoubleSide }),
     )
+    const positions = mesh.geometry.attributes.position
+    for (let i = 0; i < positions.count; i++) {
+      positions.setZ(i, Math.abs(positions.getX(i)) * 0.47)
+    }
+    mesh.geometry.computeVertexNormals()
     mesh.rotation.x = -Math.PI / 2
     leaf.add(mesh)
     const stem = new T.Mesh(

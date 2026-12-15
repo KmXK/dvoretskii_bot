@@ -56,6 +56,8 @@ export function dirt(part, dirty, skin) {
             0.023 * Math.sin(z * 0.77 - x * 0.85)
           const face = part === 'head' && z / size > 0.69 + wave && y / size < 0.66 + wave
           if (face || part === 'tail') {
+            // The muzzle starts damp, so brushing it reveals the dry coat.
+            if (face) data[i + 3] = 192
             cells.delete(i)
             continue
           }
@@ -333,15 +335,15 @@ const fragmentShader = `
         occlusion-=.265*spot(vec2(x*1.78,(y-.751)*8.))*smoothstep(.66,.93,z);
         c=mix(c,cream,.22*(1.-smoothstep(.14,.41,y)));
         occlusion-=.16*spot(vec2((abs(x-.292)-.072)*76.,(y-.147)*11.))*smoothstep(.89,1.08,z);
-        float digits=spot(vec2((abs(x-.608)-.061)*74.,(y-.14)*12.));
-        occlusion-=.23*digits*spot(vec2((z-.132)*10.,0.));
+        float digits=spot(vec2((abs(x-.672)-.062)*74.,(y-.14)*12.));
+        occlusion-=.23*digits*spot(vec2((z+.01)*10.,0.));
         float haunch=smoothstep(.43,.75,x);
-        float thigh=spot(vec2((z+.51)*2.66,(y-.62)*2.74));
-        float crease=z+.041+1.44*(y-.463)*(y-.463);
+        float thigh=spot(vec2((z+.623)*2.66,(y-.62)*2.74));
+        float crease=z+.132+1.44*(y-.463)*(y-.463);
         float fold=spot(vec2(crease*7.,(y-.535)*2.8));
         occlusion+=haunch*(.093*thigh-.19*fold);
-        occlusion-=.108*spot(vec2((z+.44)*3.,(y-.265)*12.))*haunch;
-        c=mix(c,cream,.21*spot(vec2((z+.39)*2.33,(y-.116)*6.))*smoothstep(.39,.57,x));
+        occlusion-=.108*spot(vec2((z+.54)*3.,(y-.265)*12.))*haunch;
+        c=mix(c,cream,.21*spot(vec2((z+.47)*2.33,(y-.116)*6.))*smoothstep(.39,.57,x));
       }
       float toe=abs(x-(kind==0?.292:kind==1?.36:.277));
       float cleft=spot(vec2((toe-(kind==2?.048:.071))*65.,(y-.087)*13.));
@@ -351,15 +353,16 @@ const fragmentShader = `
       c=mix(c,accent,pattern==0?(kind==0?.30:.48):.67);
       if(pointed)c=mix(c,vec3(.93,.622,.527),.81*smoothstep(.851,.958,sin(a)+wave)*smoothstep(-.105,.18,y));
       occlusion-=.13*smoothstep(.38,1.23,-y);
+      if(kind==0&&!pointed)occlusion-=.095*smoothstep(.06,.81,-y)+.1*rim;
     }
     vec4 mask=texture(dirt,(p-origin)/extent)*(1.-finish);
     float soil=smoothstep(.18,.79,mask.r+.48*(noise(strand*32.)-.5)+.2*(noise(strand*73.)-.5));
     vec2 crumb=vec2(p.x+p.z*.67,p.y-.33*p.z);
     float clods=noise(crumb*18.)*.072+noise(crumb*43.)*.044;
-    c=mix(c,vec3(.308,.206,.141)+clods,soil);
+    c=mix(c,vec3(.299,.198,.135)+clods,soil);
     c=mix(c,vec3(.953,.99,1.),mask.g*(.68+.32*noise(strand*29.)));
-    float wet=mask.a*(1.-soil)*(1.-mask.g);
-    c*=1.-wet*(.226+.082*noise(strand*vec2(57.,9.)));
+    float wet=smoothstep(.04,.77,mask.a)*(1.-soil)*(1.-mask.g);
+    c*=1.-wet*(.335+.049*noise(strand*vec2(57.,9.)));
     float silk=mask.b*(1.-soil)*(1.-wet);
     c+=silk*(vec3(.038,.024,.009)+.044*noise(strand*vec2(119.,11.)));
     vec3 lit=c*(.858+.197*L)+vec3(.068,.056,.037)*smoothstep(.33,1.,L);

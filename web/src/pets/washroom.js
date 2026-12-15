@@ -78,9 +78,9 @@ export function washroom(group, room, trim, garden) {
     return mesh
   }
   for (let i = 0; i < 4; i++) {
-    const panel = plane(12.01, 6.1, walls[Number(i < 2)])
+    const panel = plane(13.81, 6.1, walls[Number(i < 2)])
     panel.rotation.y = (Math.PI * i) / 2
-    panel.position.set(0, 3, -6).applyQuaternion(panel.quaternion)
+    panel.position.set(0, 3, -6.9).applyQuaternion(panel.quaternion)
   }
   const planks = paint(1024, 1024, (ctx) => {
     for (let x = 0; x < 1024; x += 64) {
@@ -101,7 +101,7 @@ export function washroom(group, room, trim, garden) {
   })
   planks.wrapS = planks.wrapT = T.RepeatWrapping
   planks.repeat.set(2, 2)
-  const floor = plane(12, 12, planks)
+  const floor = plane(13.8, 13.8, planks)
   floor.rotation.x = -Math.PI / 2
   floor.position.y = -0.024
   const mat = paint(1024, 1024, (ctx) => {
@@ -130,7 +130,7 @@ export function washroom(group, room, trim, garden) {
       for (let j = -1; j <= 1; j++) dot(x + j * 16, y - 26 + j * j * 6, 6, '#c2935b75')
     }
   })
-  const rug = plane(5.5, 5.5, mat)
+  const rug = plane(6.32, 6.32, mat)
   rug.material.alphaTest = 0.5
   rug.rotation.x = -Math.PI / 2
   const bowl = new T.Mesh(
@@ -149,7 +149,7 @@ export function washroom(group, room, trim, garden) {
     ),
     new T.MeshStandardMaterial({ color: 0xb1ce97 }),
   )
-  bowl.position.set(2.05, 0, 1.38)
+  bowl.position.set(-2.25, 0, 0.63)
   group.add(bowl)
   const lip = new T.Mesh(
     new T.TorusGeometry(0.488, 0.036, 12, 64),

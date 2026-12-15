@@ -107,7 +107,7 @@ function eye(head, face, s, kind, small) {
   const socket = group(head, x, y, contact.point.z)
   socket.rotation.order = 'YXZ'
   socket.rotation.y = s * (rabbit ? 1.555 : 0.493)
-  socket.rotation.z = s * (rabbit ? 0.017 : 0.12)
+  socket.rotation.z = s * (rabbit ? 0.351 : 0.12)
   const open = group(socket, 0, 0, rabbit ? -0.027 : 0)
   const w = rabbit ? 0.085 : dog ? 0.124 : 0.14,
     h = rabbit ? 0.085 : dog ? 0.125 : 0.133
@@ -273,7 +273,7 @@ export function createPet(parent, pet, dirty = false, small = false) {
   shadow(root, 0, -0.13, rabbit ? 3 : 2.55, 3.98)
   const body = fur(pose, 'body')
   const baseHeight = [1.268, 1.827, 1.846][kind]
-  const head = group(pose, 0, baseHeight, [0.748, 0.511, 0.729][kind])
+  const head = group(pose, 0, baseHeight, [0.865, 0.511, 0.729][kind])
   if (rabbit) head.scale.set(0.966, 1.014, 0.918)
   if (dog) head.scale.set(0.938, 0.973, 0.892)
   if (cat) head.scale.set(0.792, 0.863, 0.771)
@@ -290,14 +290,15 @@ export function createPet(parent, pet, dirty = false, small = false) {
     const ear = fur(attach, 'ear', earShape(kind, tall), 0, 0, 0, pet.ears)
     ear.scale.x = s
     if (rabbit && !tall) {
-      ear.scale.y = 1.016
-      ear.scale.z = 1.117
+      ear.scale.y = 0.978
+      ear.scale.z = 1.065
+      ear.position.z = 0.055
     }
     ears.push(attach)
     if (!small) {
       pawShadows.push(
-        shadow(root, s * [0.314, 0.344, 0.284][kind], [0.862, 0.584, 0.532][kind], 0.82, 0.94),
-        shadow(root, s * [0.563, 0.558, 0.298][kind], [-0.403, -0.263, -0.766][kind], 0.86, 1.21),
+        shadow(root, s * [0.314, 0.344, 0.284][kind], [0.949, 0.584, 0.532][kind], 0.82, 0.94),
+        shadow(root, s * [0.626, 0.558, 0.298][kind], [-0.477, -0.263, -0.766][kind], 0.86, 1.21),
       )
     }
   }
@@ -314,7 +315,7 @@ export function createPet(parent, pet, dirty = false, small = false) {
       ],
       0,
       0.43,
-      -1.12,
+      -1.216,
     )
     puff.rotation.x = -0.45
   }
@@ -372,7 +373,7 @@ export function createPet(parent, pet, dirty = false, small = false) {
     body.scale.y = 1 + 0.009 * breathing + (rabbit ? 0 : 0.021 * step ** 2)
     head.rotation.z = 0.022 * Math.sin(t * 1.76) + affection * 0.054 - 0.025 * turning + 0.094 * lean
     head.rotation.x =
-      (rabbit ? 0.033 : -0.023) + 0.021 * Math.sin(t * 2.72) + affection * (rabbit ? 0.217 : 0.133)
+      (rabbit ? 0.048 : -0.023) + 0.021 * Math.sin(t * 2.72) + affection * (rabbit ? 0.171 : 0.133)
     head.rotation.y =
       (rabbit ? 0.092 : 0.059) * Math.sin(t * 1.24) + 0.118 * secret + 0.084 * turning + 0.135 * lean
     if (rabbit) {
@@ -380,10 +381,9 @@ export function createPet(parent, pet, dirty = false, small = false) {
       head.rotation.z += 0.151 * curious
       head.rotation.x += 0.037 * curious - 0.195 * upright
       head.rotation.y = T.MathUtils.lerp(head.rotation.y, -0.181, curious)
-      head.position.z = 0.748 + 0.051 * affection
+      head.position.z = 0.865 + 0.051 * affection
     }
-    head.position.y =
-      baseHeight - (rabbit ? 0.106 : 0.061) * affection + 0.015 * breathing + 0.029 * step ** 2
+    head.position.y = baseHeight - (rabbit ? 0.13 : 0.061) * affection + 0.015 * breathing + 0.029 * step ** 2
     head.position.y += 0.131 * upright - 0.076 * settle - 0.039 * curious
     sniff(t, affection > 0.3 || jump > 0.1 || Math.sin(1.7 * t) > 0.485, dt)
     for (const m of coatLayers) {
@@ -402,12 +402,12 @@ export function createPet(parent, pet, dirty = false, small = false) {
       const liftEar = Math.max(0, s * lean) + (lop && s > 0 ? 0.84 * tilt(age - 0.118) : 0)
       if (lop)
         for (const layer of flaps[i])
-          layer.material.uniforms.curl.value = 0.45 * flick + 0.35 * relaxed + 0.66 * liftEar
+          layer.material.uniforms.curl.value = 0.45 * flick + 0.272 * relaxed + 0.66 * liftEar
       ears[i].rotation.z =
         s *
           (swing * Math.sin(t * 2.5 + i * 2.75) +
             (lop
-              ? 0.078 + 0.19 * flick + relaxed * 0.203 + 0.168 * liftEar
+              ? 0.078 + 0.19 * flick + relaxed ** 2 * 0.203 + 0.128 * liftEar
               : affection * (tall ? -0.21 : 0.239)) +
             jump * (lop ? 0.177 : 0.286) +
             step * (rabbit ? 0.122 : 0.053)) -
@@ -416,7 +416,7 @@ export function createPet(parent, pet, dirty = false, small = false) {
         0.045 * Math.sin(t * 3.1 + i) +
         0.14 * secret -
         0.065 * lift -
-        (lop ? 0.146 * relaxed + 0.079 * flick + (s < 0 ? 0.248 * curious : 0) : 0)
+        (lop ? 0.272 * relaxed + 0.079 * flick + (s < 0 ? 0.248 * curious : 0) : 0)
     }
   }
   animate(0)

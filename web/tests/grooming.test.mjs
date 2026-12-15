@@ -88,3 +88,17 @@ test('the final wash wets the remaining dirt but leaves brushed patches dry', ()
   }
   assert.ok(wet && dry && edge)
 })
+
+test('brushing dries the clean muzzle, and replay restores its damp coat', () => {
+  const mask = dirt('head', true, new SphereGeometry(1, 64, 32))
+  const { data, width } = mask.texture.image
+  const nose = 4 * (width / 2 + width * (width / 2 + width * (width - 1)))
+  assert.equal(data[nose], 0)
+  assert.ok(data[nose + 3] > 0)
+  mask.stroke(new Vector3(0, 0, 1), 0.28, 'brush')
+  assert.equal(data[nose + 3], 0)
+  mask.reset(true)
+  assert.ok(data[nose + 3] > 0)
+  mask.reset(false)
+  assert.ok(data.every((byte) => !byte))
+})
