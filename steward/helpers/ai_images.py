@@ -80,9 +80,14 @@ class ImageRequest:
     source_id: int | None = None
 
 
-async def photo_parts(ctx, sources, edit_source=None):
+def jpeg_part(data: bytes):
+    encoded = base64.b64encode(data).decode("ascii")
+    return {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + encoded}}
+
+
+async def photo_parts(ctx, sources, edit_source=None, *, limit=MAX_IMAGES):
     """Sources are ordered by relevance, starting with the current message."""
-    selected = list(sources.items())[:MAX_IMAGES]
+    selected = list(sources.items())[:limit]
     photos = await asyncio.gather(*(load_photo(ctx, msg) for _, msg in selected))
     parts = []
     for (mid, _), data in zip(selected, photos):
@@ -95,8 +100,7 @@ async def photo_parts(ctx, sources, edit_source=None):
             parts.append({"type": "text", "text": label + " недоступно."})
             continue
         parts.append({"type": "text", "text": label})
-        encoded = base64.b64encode(data).decode("ascii")
-        parts.append({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + encoded}})
+        parts.append(jpeg_part(data))
     return parts
 
 

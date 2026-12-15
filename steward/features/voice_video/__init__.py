@@ -4,6 +4,7 @@ import logging
 import random
 import tempfile
 import uuid
+from functools import partial
 from pathlib import Path
 
 from steward.bot.context import ChatBotContext
@@ -14,6 +15,7 @@ from steward.features.voice_video.transcription import (
     create_transcription_reply,
     transcribe_voice,
 )
+from steward.features.voice_video.visual import video_collage
 from steward.framework import (
     Button,
     Feature,
@@ -24,8 +26,11 @@ from steward.framework import (
     subcommand,
 )
 from steward.helpers.ai_address import BUTLER_ADDRESS, is_direct_request
+from steward.helpers.ai_context import RecordingInput
+from steward.helpers.ai_images import same_topic
 from steward.helpers.curse_processing import process_transcribed_curse_text
 from steward.helpers.message_origin import resolve_message_author
+from steward.helpers.tg_update_helpers import local_reply
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +88,9 @@ class _PendingVoiceRequest:
     duration: int | None = None
     transcribe_clicked: bool = False
     request_clicked: bool = False
+    chat_id: int | None = None
+    message_id: int | None = None
+    reply_id: int | None = None
 
     @property
     def request_allowed(self) -> bool:
@@ -92,13 +100,20 @@ class _PendingVoiceRequest:
         )
 
 
+def _topic_reply(message):
+    reply = local_reply(message)
+    return reply if reply and same_topic(message, reply) else None
+
+
 class _RouterMessageProxy:
-    def __init__(self, base_message, from_user, text: str):
+    def __init__(self, base_message, from_user, text: str, recording: RecordingInput):
         self._base_message = base_message
         self.from_user = from_user
         self.text = text
         self.entities = ()
-        self.reply_to_message = None
+        self.recording_input = recording
+        self.sender_chat = None if recording.via_button else base_message.sender_chat
+        self.reply_to_message = _topic_reply(base_message)
         self.chat = base_message.chat
 
     def __getattr__(self, name):
@@ -194,6 +209,9 @@ class VoiceVideoFeature(Feature):
             speaker_first_name=author.first_name,
             is_video_note=is_video_note,
             duration=duration,
+            chat_id=message.chat.id,
+            message_id=message.id,
+            reply_id=getattr(_topic_reply(message), "id", None),
             transcribe_clicked=True,
         )
         self._pending[request_id] = pending
@@ -203,6 +221,7 @@ class VoiceVideoFeature(Feature):
         keyboard = self._build_actions_keyboard(request_id, pending)
         bot_message = await ctx.reply(
             _voice_prompt_phrase(),
+            reply_to_message_id=message.id,
             keyboard=keyboard,
             markdown=False,
         )
@@ -249,7 +268,8 @@ class VoiceVideoFeature(Feature):
                     return
                 # Claim the request before awaiting the model so the button cannot duplicate it.
                 pending.request_clicked = True
-                if await self._route_voice_to_ai(ctx, initiator, bot_message, ai_text):
+                if await self._route_voice_to_ai(ctx, initiator, ai_text, pending, audio_path):
+                    await self._dismiss_prompt(bot_message)
                     return
                 pending.request_clicked = False
 
@@ -284,14 +304,18 @@ class VoiceVideoFeature(Feature):
                 self._pending.pop(request_id, None)
 
     async def _route_voice_to_ai(
-        self,
-        ctx: FeatureContext,
-        initiator,
-        bot_message,
-        text: str,
+        self, ctx: FeatureContext, initiator, text: str, pending: _PendingVoiceRequest, audio_path: Path,
     ) -> bool:
-        """Передать расшифровку в AiRouterHandler как обычный текст."""
-        router_message = _RouterMessageProxy(initiator, initiator.from_user, text)
+        callback = ctx.callback_query
+        actor = callback.from_user if callback else initiator.from_user
+        recording = RecordingInput(
+            author=pending.speaker_first_name or pending.speaker_fallback_name or pending.speaker_username,
+            duration=pending.duration,
+            via_button=callback is not None,
+            reply_id=pending.reply_id,
+            load_frames=partial(video_collage, audio_path) if pending.is_video_note else None,
+        )
+        router_message = _RouterMessageProxy(initiator, actor, text, recording)
         chat_context = ChatBotContext(
             ctx.repository,
             ctx.bot,
@@ -301,28 +325,24 @@ class VoiceVideoFeature(Feature):
             ctx.metrics,
             router_message,
         )
-        all_handlers = getattr(self, "_all_handlers", [])
-        handled = False
-        for handler in all_handlers:
-            if handler.__class__.__name__ != "AiRouterHandler":
-                continue
-            try:
-                handled = bool(await handler.chat(chat_context))
-            except Exception as e:
-                logger.exception("voice → AI route failed: %s", e)
-                handled = False
-            break
-        # Плейсхолдер «Слушаю...» убираем только если AI реально ответил —
-        # иначе у пользователя бы остался пустой чат.
-        if handled:
-            try:
-                await bot_message.delete()
-            except Exception:
+        for handler in getattr(self, "_all_handlers", []):
+            if handler.__class__.__name__ == "AiRouterHandler":
                 try:
-                    await bot_message.edit_reply_markup(reply_markup=None)
-                except Exception:
-                    pass
-        return handled
+                    return bool(await handler.chat(chat_context))
+                except Exception as e:
+                    logger.exception("voice → AI route failed: %s", e)
+                    return False
+        return False
+
+    @staticmethod
+    async def _dismiss_prompt(bot_message):
+        try:
+            await bot_message.delete()
+        except Exception:
+            try:
+                await bot_message.edit_reply_markup(reply_markup=None)
+            except Exception:
+                pass
 
     @on_callback(
         "voice:action",
@@ -334,7 +354,7 @@ class VoiceVideoFeature(Feature):
             return
         message = callback_query.message
         pending = self._pending.get(request_id)
-        if pending is None:
+        if pending is None or message is None or pending.chat_id != message.chat.id:
             await callback_query.answer(
                 "Голосовое уже не активно — отправь новое",
             )
@@ -359,7 +379,7 @@ class VoiceVideoFeature(Feature):
                 return
             pending.transcribe_clicked = True
         elif action == "request":
-            if pending.request_clicked:
+            if pending.request_clicked or not pending.request_allowed:
                 await callback_query.answer()  # тихо игнорируем повторный клик
                 return
             pending.request_clicked = True
@@ -399,7 +419,7 @@ class VoiceVideoFeature(Feature):
                     await self._remove_voice_prompt(message)
                     return
             elif action == "request":
-                await self._create_router_request(ctx, audio_path)
+                await self._create_router_request(ctx, audio_path, pending)
             if pending.transcribe_clicked and pending.request_clicked:
                 self._pending.pop(request_id, None)
         except Exception as e:
@@ -459,11 +479,13 @@ class VoiceVideoFeature(Feature):
         except Exception as e:
             logger.warning("Unable to remove voice prompt: %s", e)
 
-    async def _create_router_request(self, ctx: FeatureContext, audio_path: Path):
-        callback_query = ctx.callback_query
-        if callback_query is None or callback_query.message is None:
+    async def _create_router_request(
+        self, ctx: FeatureContext, audio_path: Path, pending: _PendingVoiceRequest,
+    ):
+        message = ctx.callback_query.message
+        original = _topic_reply(message)
+        if original and original.id != pending.message_id:
             return
-        message = callback_query.message
         transcription = await transcribe_voice(
             audio_path,
             speaker_name=None,
@@ -471,24 +493,5 @@ class VoiceVideoFeature(Feature):
         )
         if not transcription:
             return
-        request_text = f"дворецкий, {transcription.strip()}"
-        router_message = _RouterMessageProxy(
-            message,
-            callback_query.from_user,
-            request_text,
-        )
-        chat_context = ChatBotContext(
-            ctx.repository,
-            ctx.bot,
-            ctx.client,
-            ctx.update,
-            ctx.tg_context,
-            ctx.metrics,
-            router_message,
-        )
-        all_handlers = getattr(self, "_all_handlers", [])
-        for handler in all_handlers:
-            if handler.__class__.__name__ != "AiRouterHandler":
-                continue
-            await handler.chat(chat_context)
-            return
+        text = _detect_dvoretskii_prefix(transcription) or f"дворецкий, {transcription.strip()}"
+        await self._route_voice_to_ai(ctx, original or message, text, pending, audio_path)

@@ -179,6 +179,19 @@ async def fetch_tg_file_to(
         raise
 
 
+async def _communicate(proc):
+    try:
+        return await proc.communicate()
+    except asyncio.CancelledError:
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+        await proc.communicate()
+        raise
+
+
 async def ffprobe_duration(path: Path) -> float:
     """Return media duration in seconds via ffprobe. Raises on failure."""
     proc = await asyncio.create_subprocess_exec(
@@ -190,7 +203,7 @@ async def ffprobe_duration(path: Path) -> float:
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
     )
-    stdout, _ = await proc.communicate()
+    stdout, _ = await _communicate(proc)
     out = stdout.decode().strip()
     if not out:
         raise RuntimeError(f"ffprobe returned empty duration for {path}")
@@ -239,6 +252,6 @@ async def run_ffmpeg(*args: str) -> None:
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,
     )
-    _, stderr = await proc.communicate()
+    _, stderr = await _communicate(proc)
     if proc.returncode != 0:
         raise RuntimeError(f"ffmpeg failed: {stderr.decode()}")
