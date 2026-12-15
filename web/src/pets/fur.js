@@ -91,7 +91,7 @@ export function direction(uv) {
 const vertexShader = `
   varying vec2 coord;
   varying vec3 n,p;
-  uniform float time,stepSize,liftPhase,secret,motion;
+  uniform float time,stepSize,liftPhase,secret,turn;
   uniform int kind,part;
   void main(){
     p=position;
@@ -100,21 +100,22 @@ const vertexShader = `
     vec3 v=p;
     if(part==2){
       float leg=1.-smoothstep(.1,kind==0?.45:.76,p.y);
-      float stride=stepSize*(smoothstep(-.19,.19,p.z)*2.-1.)*(kind==0?1.:smoothstep(-.14,.14,p.x)*2.-1.);
-      v.z+=.16*stride*leg;
-      float diagonal=(smoothstep(-.19,.19,p.z)*2.-1.)*(smoothstep(-.14,.14,p.x)*2.-1.);
+      float front=smoothstep(-.19,.19,p.z)*2.-1.;
+      float side=smoothstep(-.14,.14,p.x)*2.-1.;
+      float diagonal=front*side;
+      float stride=stepSize*(kind==0?front:diagonal);
+      v.z+=.193*stride*leg;
       v.y+=.138*max(0.,kind==0?stride:diagonal*liftPhase)*leg;
-      if(kind==1){
-        float hips=motion*smoothstep(.03,.81,-p.z);
-        v.y+=.312*hips*smoothstep(.015,.428,p.y+.25*smoothstep(.625,1.02,-p.z));
-        v.z-=.21*hips*leg;
-      }
+      // Take short alternating steps when pivoting on the spot.
+      float pivot=turn*.024*sin(12.*time);
+      v.x-=pivot*side*leg;
+      v.y+=max(0.,pivot*diagonal)*leg;
       float paw=leg*smoothstep(.15,.43,p.z)*secret;
       if(kind==1){
         float lift=paw*smoothstep(.08,.27,p.x);
         v.y+=.235*lift;
         v.z+=.14*lift;
-        v.x+=.246*sin(time*6.)*smoothstep(.916,1.34,-p.z)*smoothstep(.31,.67,p.y);
+        v.x+=.246*sin(time*6.)*smoothstep(1.015,1.42,-p.z)*smoothstep(.31,.67,p.y);
       }
       if(kind==2){
         v.y+=.05*paw*(1.+sign(p.x)*sin(10.*time));
@@ -153,7 +154,7 @@ const fragmentShader = `
     vec2 strand=vec2(u+.034*sin(9.*coord.y+4.*u),coord.y);
     if(part==2)strand=vec2(y*.92+.27*p.x+.071*sin(z*5.+y*4.),z*.51);
     float nap=(noise(strand*vec2(136.,49.))-.5)*.045+(noise(strand*vec2(263.,97.))-.5)*.034;
-    float grain=(hash(gl_FragCoord.xy)-.5)*.027;
+    float grain=(hash(floor((p.xy+p.z*.38)*261.))-.5)*.017;
     float wave=.02*sin(18.*y+6.*z)+.015*cos(27.*x-4.*y)+nap;
     vec3 cream=vec3(1.,.876,.716);
     vec3 c=base;
@@ -224,7 +225,11 @@ const fragmentShader = `
     lit+=vec3(.107,.067,.039)*max(0.,-N.y)+vec3(.068,.051,.035)*rim;
     lit*=occlusion;
     if(part==1&&kind==0)lit+=vec3(.045,.018,.009)*spot(vec2(p.x*3.,(y-.33)*3.));
-    lit+=nap+grain+fluff*.022;
+    // Warm back-scatter on the silhouette and variation along the coat.
+    float soft=noise(strand*vec2(34.,12.))-.5;
+    lit+=nap+grain+fluff*.022+.036*soft;
+    lit+=vec3(.11,.076,.045)*rim*smoothstep(-.4,.74,N.y);
+    if(part==1&&kind!=0)lit+=vec3(.026,.013,.005)*spot(vec2((x-.3)*4.,(y+.19)*6.));
     lit=mix(lit,lit*vec3(1.,.875,.865)+vec3(.061,.039,.08)*rim,warm);
     gl_FragColor=vec4(lit,1.);
   }`
@@ -245,7 +250,7 @@ export function furMaterial(pet, part, mask, fluff = 0) {
     stepSize: 0,
     liftPhase: 0,
     secret: 0,
-    motion: 0,
+    turn: 0,
     warm: 0,
     part: ['tail', 'head', 'body', 'ear'].indexOf(part),
   }

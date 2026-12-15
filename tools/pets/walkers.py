@@ -13,7 +13,7 @@ from skimage.measure import marching_cubes
 OUTPUT = Path(__file__).resolve().parents[2] / "web/src/pets/walkers.glb"
 
 
-def rabbit():
+def sculpt(puppy):
     # Work in game coordinates. Mirror the haunches, shoulders and toe pads
     # before extracting one continuous surface, even where the legs fold.
     unit = 0.021
@@ -36,25 +36,46 @@ def rabbit():
         mix = np.maximum(0, blend - abs(field - dist))
         field[:] = np.minimum(field, dist) - mix**2 / (4 * blend)
 
-    volume((0, 0.84, -0.49), (0.755, 0.785, 0.837), 0.12)
-    volume((0, 0.848, 0.276), (0.664, 0.674, 0.786), 0.22, -0.14)
-    volume((0, 1.18, 0.41), (0.484, 0.445, 0.49), 0.16)
-    volume((0.491, 0.554, -0.566), (0.399, 0.563, 0.621), 0.051, -0.13)
-    volume((0.575, 0.117, -0.356), (0.225, 0.125, 0.479), 0.047)
-    volume((0.309, 0.406, 0.632), (0.209, 0.403, 0.211), 0.083, 0.147)
-    volume((0.306, 0.146, 0.791), (0.224, 0.155, 0.307), 0.066)
-    for i in (-1, 0, 1):
-        volume(
-            (0.306 + i * 0.143, 0.103, 1.012 - abs(i) * 0.045),
-            (0.097, 0.112, 0.157),
-            0.022,
-        )
+    if puppy:
+        # Standing spaniel. Keep the same head socket as the sitting puppy.
+        volume((0, 1.02, -0.25), (0.546, 0.53, 0.914), 0.11)
+        volume((0, 1.035, 0.345), (0.572, 0.599, 0.511), 0.15)
+        volume((0, 1.387, 0.441), (0.49, 0.429, 0.452), 0.137)
+        volume((0, 1.055, -0.633), (0.539, 0.523, 0.531), 0.116)
+        volume((0.34, 0.765, -0.641), (0.261, 0.457, 0.313), 0.093, 0.24)
+        volume((0.345, 0.443, -0.768), (0.172, 0.337, 0.181), 0.075, 0.268)
+        volume((0.351, 0.792, 0.386), (0.24, 0.475, 0.268), 0.088)
+        volume((0.35, 0.411, 0.391), (0.182, 0.345, 0.192), 0.085, -0.106)
+        for paw in (-0.69, 0.485):
+            volume((0.35, 0.137, paw), (0.216, 0.157, 0.296), 0.067)
+            for toe in (-1, 0, 1):
+                volume(
+                    (0.35 + toe * 0.126, 0.104, paw + 0.159 - 0.032 * abs(toe)),
+                    (0.09, 0.114, 0.139),
+                    0.027,
+                )
+        volume((0, 1.325, -1.192), (0.116, 0.118, 0.377), 0.075, -0.48)
+        volume((0, 1.502, -1.478), (0.093, 0.155, 0.099), 0.047, -0.527)
+    else:
+        volume((0, 0.84, -0.49), (0.755, 0.785, 0.837), 0.12)
+        volume((0, 0.848, 0.276), (0.664, 0.674, 0.786), 0.22, -0.14)
+        volume((0, 1.18, 0.41), (0.484, 0.445, 0.49), 0.16)
+        volume((0.491, 0.554, -0.566), (0.399, 0.563, 0.621), 0.051, -0.13)
+        volume((0.575, 0.117, -0.356), (0.225, 0.125, 0.479), 0.047)
+        volume((0.309, 0.406, 0.632), (0.209, 0.403, 0.211), 0.083, 0.147)
+        volume((0.306, 0.146, 0.791), (0.224, 0.155, 0.307), 0.066)
+        for i in (-1, 0, 1):
+            volume(
+                (0.306 + i * 0.143, 0.103, 1.012 - abs(i) * 0.045),
+                (0.097, 0.112, 0.157),
+                0.022,
+            )
     np.maximum(field, 0.009 - y, out=field)
     verts, faces, *_ = marching_cubes(field, 0)
     verts = verts * unit + origin
-    mesh = bpy.data.meshes.new("Lop")
+    mesh = bpy.data.meshes.new("Standing" if puppy else "Lop")
     mesh.from_pydata([(x, -z, y) for x, y, z in verts], [], faces.tolist())
-    obj = bpy.data.objects.new("Lop", mesh)
+    obj = bpy.data.objects.new("Standing" if puppy else "Lop", mesh)
     bpy.context.collection.objects.link(obj)
     bpy.context.view_layer.objects.active = obj
     obj.select_set(True)
@@ -113,9 +134,9 @@ def young_animal(cat):
 
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
-for kind in range(3):
+for kind in range(4):
     bpy.ops.object.select_all(action="DESELECT")
-    obj = rabbit() if kind == 0 else young_animal(kind == 2)
+    obj = sculpt(kind == 3) if kind in (0, 3) else young_animal(kind == 2)
     obj.name = f"Pet{kind}"
     mesh = bmesh.new()
     mesh.from_mesh(obj.data)
@@ -127,7 +148,7 @@ for kind in range(3):
     smooth.factor = 0.62
     smooth.iterations = 4 if not kind else 7
     bpy.ops.object.modifier_apply(modifier=smooth.name)
-    if kind:
+    if kind in (1, 2):
         neck = obj.vertex_groups.new(name="Neck")
         for vertex in obj.data.vertices:
             weight = np.exp(

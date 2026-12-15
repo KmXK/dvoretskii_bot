@@ -116,12 +116,12 @@ function eye(head, face, s, kind, small) {
   if (!small) {
     oval(
       open,
-      rabbit ? '#96867a' : '#fff4de',
+      rabbit ? '#fff2db' : '#fff4de',
       -0.032,
       0.033,
-      0.062,
-      rabbit ? 0.01 : 0.022,
-      rabbit ? 0.007 : 0.02,
+      rabbit ? 0.05 : 0.062,
+      rabbit ? 0.014 : 0.026,
+      rabbit ? 0.012 : 0.024,
       0.004,
       -1,
     )
@@ -207,9 +207,15 @@ function muzzle(head, face, kind, small) {
       0.008,
     )
   const tongue = dog ? oval(nose, '#ed8988', 0, -0.184, 0.024, 0.094, 0.123, 0.039) : null
-  return (t, happy) => {
+  let pant = 0
+  return (t, happy, dt) => {
     nose.position.y = y + 0.006 * Math.sin(t * 13) * (0.5 + 0.5 * Math.sin(t * 3))
-    if (tongue) tongue.visible = happy
+    if (tongue) {
+      pant += (Number(happy) - pant) * (1 - Math.exp(-dt * 12))
+      tongue.visible = pant > 0.04
+      tongue.scale.y = 0.123 * pant
+      tongue.position.y = -0.095 - 0.089 * pant + 0.007 * Math.sin(t * 13)
+    }
   }
 }
 
@@ -250,7 +256,7 @@ export function createPet(parent, pet, dirty = false, small = false) {
     const mask = dirt(part, dirty)
     const key = [kind, part, style, small].join('.')
     const skin = geometry(key, () =>
-      part === 'body' ? bodyGeometry(kind) : surface(profile, part, kind, small, tall),
+      part === 'body' ? bodyGeometry(small && dog ? 3 : kind) : surface(profile, part, kind, small, tall),
     )
     const m = mesh(g, skin, furMaterial(pet, part, mask), x, y, z)
     if (!small) {
@@ -306,22 +312,23 @@ export function createPet(parent, pet, dirty = false, small = false) {
   bowOn(head, pet)
   const coatLayers = [body, ...body.children]
   let affection = 0
-  function animate(t, love = 0, secret = 0, step = 0, jump = 0, dt = 0.033, lift = 0) {
+  function animate(t, love = 0, secret = 0, step = 0, jump = 0, dt = 0.033, lift = 0, turning = 0) {
     affection += (love - affection) * (1 - Math.exp(-dt * 12))
-    const blink = Math.max(affection, Math.pow(Math.max(0, Math.sin(t * 1.59)), 311))
+    const blinkPhase = t * 1.32 + 0.41 * Math.sin(t * 0.92)
+    const blink = Math.max(affection, Math.pow(Math.max(0, Math.sin(blinkPhase)), 199))
     const breathing = Math.sin(t * 2.7)
-    pose.position.y = jump * 0.282 + (rabbit ? 0.147 * Math.max(0, lift) : 0)
-    body.scale.y = 1 + 0.009 * breathing + (rabbit ? 0 : 0.016 * Math.abs(step))
-    head.rotation.z = 0.022 * Math.sin(t * 1.76) + affection * 0.054
+    pose.position.y = jump * 0.282 + (rabbit ? 0.166 * Math.max(0, lift) ** 2 : 0)
+    body.scale.y = 1 + 0.009 * breathing + (rabbit ? 0 : 0.021 * step ** 2)
+    head.rotation.z = 0.022 * Math.sin(t * 1.76) + affection * 0.054 - 0.025 * turning
     head.rotation.x = (rabbit ? 0.006 : -0.023) + 0.021 * Math.sin(t * 2.72) + affection * 0.133
-    head.rotation.y = 0.059 * Math.sin(t * 1.24) + 0.118 * secret
-    head.position.y = baseHeight + 0.015 * breathing - 0.061 * affection + 0.025 * Math.abs(step)
-    sniff(t, affection > 0.3 || jump > 0.1 || Math.sin(1.7 * t) > 0.485)
+    head.rotation.y = 0.059 * Math.sin(t * 1.24) + 0.118 * secret + 0.084 * turning
+    head.position.y = baseHeight + 0.015 * breathing - 0.061 * affection + 0.029 * step ** 2
+    sniff(t, affection > 0.3 || jump > 0.1 || Math.sin(1.7 * t) > 0.485, dt)
     for (const m of coatLayers) {
       const u = m.material.uniforms
       u.stepSize.value = step
       u.liftPhase.value = lift
-      u.motion.value = Math.hypot(step, lift)
+      u.turn.value = turning
       u.time.value = t
       u.secret.value = secret
     }
@@ -330,11 +337,12 @@ export function createPet(parent, pet, dirty = false, small = false) {
       const swing = rabbit && !tall ? 0.066 : 0.025
       ears[i].rotation.z =
         s *
-        (swing * Math.sin(t * 2.5 + i * 2.75) +
-          affection * (tall ? -0.21 : 0.239) +
-          jump * 0.286 +
-          step * 0.126)
-      ears[i].rotation.x = 0.045 * Math.sin(t * 3.1 + i) + 0.14 * secret
+          (swing * Math.sin(t * 2.5 + i * 2.75) +
+            affection * (tall ? -0.21 : 0.239) +
+            jump * 0.286 +
+            step * (rabbit ? 0.122 : 0.053)) -
+        turning * 0.024
+      ears[i].rotation.x = 0.045 * Math.sin(t * 3.1 + i) + 0.14 * secret - 0.065 * lift
     }
   }
   animate(0)

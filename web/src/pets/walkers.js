@@ -6,7 +6,7 @@ export function loadWalkers() {
   loading ??= import('three/addons/loaders/GLTFLoader.js')
     .then(async ({ GLTFLoader }) => {
       const { scene } = await new GLTFLoader().loadAsync(modelsUrl)
-      for (let kind = 0; kind < 3; kind++) {
+      for (let kind = 0; kind < 4; kind++) {
         const geometry = scene.getObjectByName('Pet' + kind).geometry
         geometry.computeVertexNormals()
         bodies[kind] = geometry

@@ -168,7 +168,7 @@ export function scene(canvas, callbacks) {
     if (yardMotion) {
       yardMotion.update(dt)
     } else {
-      angle += (target - angle) * (1 - Math.exp(-dt * 11))
+      angle += T.MathUtils.clamp((target - angle) * (1 - Math.exp(-dt * 12)), -dt * 5.2, dt * 5.2)
       const animal = animals[0]
       animal.root.rotation.y = angle
       const side = Math.abs(Math.sin(angle))
@@ -187,7 +187,7 @@ export function scene(canvas, callbacks) {
   }
   function loop(ms) {
     frame = requestAnimationFrame(loop)
-    if (ms - lastFrame < (yardMotion ? 12 : 30) || document.hidden) return
+    if (document.hidden) return
     const dt = Math.min(0.06, (ms - lastFrame) / 1000)
     lastFrame = ms
     draw(ms / 1000, dt)
