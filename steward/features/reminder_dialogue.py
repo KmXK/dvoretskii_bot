@@ -10,6 +10,7 @@ from steward.delayed_action.reminder import CompletedReminder, ReminderDelayedAc
 from steward.framework import Feature, FeatureContext, Keyboard, on_callback, on_message
 from steward.helpers import reminder_ai
 from steward.helpers.ai_address import BUTLER_ADDRESS
+from steward.helpers.media import picture
 from steward.helpers.reminder_request import describe_reminder, next_reminder_id, parse_reminder_request
 from steward.helpers.reminder_time import MINSK
 
@@ -111,7 +112,7 @@ class ReminderDialogue(Feature):
 
     @staticmethod
     def has_poster(message):
-        return reminder_ai.picture(message) is not None
+        return picture(message) is not None
 
     def _forward_batch(self, ctx):
         scope = (ctx.chat_id, ctx.user_id, ctx.message.message_thread_id)
@@ -187,7 +188,7 @@ class ReminderDialogue(Feature):
 
     async def start_reminder(self, ctx, request, *, source=None):
         message = ctx.message
-        attachment = reminder_ai.picture(message) or reminder_ai.picture(source)
+        attachment = picture(message) or picture(source)
         draft = Draft(ctx.chat_id, ctx.user_id, (source or message).message_id)
         if source:
             draft.context = self._excerpt(source)

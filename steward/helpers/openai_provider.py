@@ -1,6 +1,7 @@
 """Primary OpenAI Responses provider. An exhausted key pool yields no answer."""
 
 import asyncio
+import base64
 import json
 import logging
 import re
@@ -183,3 +184,29 @@ class FunctionSession:
 
     def observe(self, observation):
         self.items.append({"type": "function_call_output", "call_id": self.call_id, "output": observation})
+
+
+async def generate_image(prompt: str, reference: bytes | None = None) -> bytes | None:
+    """One image per explicit request. Only retry a rejected key, never a timed-out job."""
+    keys = configured_keys()
+    if not keys:
+        return None
+    start = next(_requests) % len(keys)
+    options = dict(model=environ.get("OPENAI_IMAGE_MODEL") or "gpt-image-2.5-sunburst",
+                   prompt=prompt, n=1, size="1024x1024")
+    for key in keys[start:] + keys[:start]:
+        try:
+            async with AsyncOpenAI(
+                api_key=key, base_url="https://api.openai.com/v1", timeout=150.0, max_retries=0,
+            ) as client:
+                if reference is None:
+                    result = await client.images.generate(**options)
+                else:
+                    result = await client.images.edit(image=("source.jpg", reference, "image/jpeg"), **options)
+                return base64.b64decode(result.data[0].b64_json, validate=True)
+        except Exception as exc:
+            status = getattr(exc, "status_code", None)
+            logger.warning("Image request failed (%s, status=%s)", type(exc).__name__, status)
+            if status not in (401, 403, 429):
+                break
+    return None

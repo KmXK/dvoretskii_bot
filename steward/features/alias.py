@@ -138,6 +138,8 @@ class AliasFeature(Feature):
         logger.info(
             "Alias expanded in chat %s: %r -> %r", ctx.chat_id, first, final
         )
+        if ctx.tg_context is not None:
+            ctx.tg_context.alias_expanded = True
         self._patch_message(msg, final)
         # Возвращаем False — раскрытый текст должен пройти весь конвейер
         # (мониторы + командные фичи), как если бы его набрал пользователь.

@@ -151,7 +151,7 @@ def _make_message_mock(
     message.from_user.first_name = "Test"
     message.from_user.last_name = None
     message.from_user.is_bot = False
-    message.message_id = 1
+    message.id = message.message_id = 1
     message.reply_to_message = None
     message.external_reply = None
     message.forward_origin = None
@@ -254,7 +254,7 @@ def make_context(
     return ChatBotContext(
         repository=repo or make_repository(),
         bot=bot,
-        client=MagicMock(),
+        client=MagicMock(get_messages=AsyncMock(return_value=None)),
         update=update,
         tg_context=MagicMock(),
         metrics=metrics or MagicMock(),
@@ -274,7 +274,7 @@ def make_text_context(
     return ChatBotContext(
         repository=repo or make_repository(),
         bot=MagicMock(),
-        client=MagicMock(),
+        client=MagicMock(get_messages=AsyncMock(return_value=None)),
         update=update,
         tg_context=MagicMock(),
         metrics=metrics or MagicMock(),

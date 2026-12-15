@@ -174,18 +174,21 @@ class ReplyProgress:
             await asyncio.sleep(remaining)
 
     async def finish_photo(self, report):
-        """Keep the original reply and topic when turning a waiting message into a chart."""
+        return await self.finish_image(report.png, caption=report.text, fallback=report.fallback or report.text)
+
+    async def finish_image(self, image, *, caption=None, fallback):
+        """Keep the original reply and topic when replacing a waiting message with a photo."""
         await self.stop()
-        if report.png:
+        if image:
             for _ in range(3):
                 await self._wait_retry()
                 if error := self.publish_error():
                     return await self.finish(error)
                 try:
                     if self.message is None:
-                        self.message = await self.target.reply_photo(photo=report.png, caption=report.text)
+                        self.message = await self.target.reply_photo(photo=image, caption=caption)
                     else:
-                        await self.message.edit_media(media=InputMediaPhoto(report.png, caption=report.text))
+                        await self.message.edit_media(media=InputMediaPhoto(image, caption=caption))
                     self.finished = True
                     return self.message
                 except RetryAfter as exc:
@@ -195,9 +198,9 @@ class ReplyProgress:
                         break
                     await self._remove_status()
                 except TelegramError:
-                    logger.debug("Could not send chart", exc_info=True)
+                    logger.debug("Could not send photo", exc_info=True)
                     break
-        return await self.finish(report.fallback or report.text)
+        return await self.finish(fallback)
 
     async def finish(self, text, *, markdown=False, keyboard=None):
         await self.stop()

@@ -10,6 +10,7 @@ from steward.helpers.ai_context import (
     execute_ai_request_streaming,
     register_ai_handler,
 )
+from steward.helpers.ai_images import direct_photo
 from steward.helpers.tg_streaming import stream_reply
 from steward.helpers.tg_update_helpers import local_reply
 from steward.helpers.thinking import ensure_cached as ensure_thinking_phrases
@@ -21,8 +22,11 @@ _ONLINE_PROMPT = BUTLER_PROMPT + (
 )
 
 
-async def search_web(ctx, question, progress):
+async def search_web(ctx, question, progress, *, content=None):
     progress.status = "Ищу источники…"
+    # Only the first photo can be the explicit attachment/reply. Keep background and memory private.
+    if direct_photo(ctx.message) and isinstance(content, list) and content[1]["type"] == "image_url":
+        question = [content[1], {"type": "text", "text": question}]
     messages = [("user", question)]
     reply = local_reply(ctx.message)
     if reply and (quote := reply.text or reply.caption):
@@ -43,8 +47,8 @@ async def _quick_call(prompt: str) -> str:
     return await make_text_query(0, Model.FAST, [("user", prompt)], "")
 
 
-async def ask_streaming(ctx: FeatureContext, full_text: str, *, progress=None):
-    await execute_ai_request_streaming(ctx, full_text, _ai_stream, "ai", progress=progress)
+async def ask_streaming(ctx: FeatureContext, full_text: str, *, progress=None, prepared=None):
+    await execute_ai_request_streaming(ctx, full_text, _ai_stream, "ai", progress=progress, prepared=prepared)
 
 
 class AIFeature(Feature):
@@ -68,4 +72,6 @@ class AIFeature(Feature):
 
     @subcommand("", description="Без аргументов")
     async def empty(self, ctx: FeatureContext):
+        if self.agent and direct_photo(ctx.message) and await self.agent.respond(ctx, ""):
+            return
         await ask_streaming(ctx, ctx.message.text or "")
