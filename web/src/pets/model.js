@@ -106,11 +106,11 @@ function eye(head, face, s, kind, small) {
   const contact = cast.intersectObject(face, false)[0]
   const socket = group(head, x, y, contact.point.z)
   socket.rotation.order = 'YXZ'
-  socket.rotation.y = s * (rabbit ? 1.32 : 0.493)
-  socket.rotation.z = s * (rabbit ? 0.031 : 0.12)
-  const open = group(socket, 0, 0, rabbit ? -0.019 : 0)
-  const w = rabbit ? 0.089 : dog ? 0.124 : 0.14,
-    h = rabbit ? 0.068 : dog ? 0.125 : 0.133
+  socket.rotation.y = s * (rabbit ? 1.555 : 0.493)
+  socket.rotation.z = s * (rabbit ? 0.017 : 0.12)
+  const open = group(socket, 0, 0, rabbit ? -0.027 : 0)
+  const w = rabbit ? 0.085 : dog ? 0.124 : 0.14,
+    h = rabbit ? 0.085 : dog ? 0.125 : 0.133
   oval(open, '#321f1b', 0, 0, -0.013, w * 1.1, h * 1.08, 0.048)
   oval(open, rabbit ? '#1c1010' : dog ? '#774328' : '#9a934c', 0, 0, 0.001, w, h, 0.051, 0.035)
   if (!rabbit) oval(open, '#170f11', 0, 0.016, 0.018, dog ? 0.1 : 0.096, 0.108, 0.046, 0.048)
@@ -121,8 +121,8 @@ function eye(head, face, s, kind, small) {
       -0.032,
       0.033,
       rabbit ? 0.05 : 0.062,
-      rabbit ? 0.014 : 0.026,
-      rabbit ? 0.012 : 0.024,
+      rabbit ? 0.008 : 0.026,
+      rabbit ? 0.007 : 0.024,
       0.004,
       -1,
     )
@@ -272,9 +272,9 @@ export function createPet(parent, pet, dirty = false, small = false) {
   }
   shadow(root, 0, -0.13, rabbit ? 3 : 2.55, 3.98)
   const body = fur(pose, 'body')
-  const baseHeight = [1.198, 1.827, 1.846][kind]
+  const baseHeight = [1.268, 1.827, 1.846][kind]
   const head = group(pose, 0, baseHeight, [0.748, 0.511, 0.729][kind])
-  if (rabbit) head.scale.set(0.976, 0.973, 0.91)
+  if (rabbit) head.scale.set(0.966, 1.014, 0.918)
   if (dog) head.scale.set(0.938, 0.973, 0.892)
   if (cat) head.scale.set(0.792, 0.863, 0.771)
   const face = fur(head, 'head', heads[kind])
@@ -335,6 +335,14 @@ export function createPet(parent, pet, dirty = false, small = false) {
       touchedUntil = time + 0.24
     }
   }
+  // After the reward hop the head tilts first, then the loose ear follows.
+  let landing = -Infinity
+  function celebrate(at) {
+    landing = at
+  }
+  function tilt(age) {
+    return T.MathUtils.smoothstep(age, 0.29, 1.08) * (1 - T.MathUtils.smoothstep(age, 1.15, 2.09))
+  }
   let affection = 0,
     relaxed = 0
   function animate(t, love = 0, secret = 0, step = 0, jump = 0, dt = 0.033, lift = 0, turning = 0) {
@@ -344,6 +352,10 @@ export function createPet(parent, pet, dirty = false, small = false) {
     const blinkPhase = t * 1.32 + 0.41 * Math.sin(t * 0.92)
     const blink = Math.max(affection, Math.pow(Math.max(0, Math.sin(blinkPhase)), 199))
     const breathing = Math.sin(t * 2.7)
+    const age = t - landing
+    const curious = tilt(age)
+    const upright = T.MathUtils.smoothstep(age, -0.46, 0) * (1 - T.MathUtils.smoothstep(age, 0.26, 1.1))
+    const settle = age > 0 && age < 0.3 ? Math.sin((age * Math.PI) / 0.3) ** 2 : 0
     const pressure = earSide * T.MathUtils.smoothstep(touchedUntil - t, 0, 0.2)
     lean += (pressure - lean) * (1 - Math.exp(-dt * 9))
     if (rabbit) {
@@ -360,12 +372,19 @@ export function createPet(parent, pet, dirty = false, small = false) {
     body.scale.y = 1 + 0.009 * breathing + (rabbit ? 0 : 0.021 * step ** 2)
     head.rotation.z = 0.022 * Math.sin(t * 1.76) + affection * 0.054 - 0.025 * turning + 0.094 * lean
     head.rotation.x =
-      (rabbit ? 0.075 : -0.023) + 0.021 * Math.sin(t * 2.72) + affection * (rabbit ? 0.194 : 0.133)
+      (rabbit ? 0.033 : -0.023) + 0.021 * Math.sin(t * 2.72) + affection * (rabbit ? 0.217 : 0.133)
     head.rotation.y =
       (rabbit ? 0.092 : 0.059) * Math.sin(t * 1.24) + 0.118 * secret + 0.084 * turning + 0.135 * lean
-    if (rabbit) head.position.z = 0.748 + 0.051 * affection
+    if (rabbit) {
+      body.scale.y += 0.079 * upright - 0.044 * settle
+      head.rotation.z += 0.151 * curious
+      head.rotation.x += 0.037 * curious - 0.195 * upright
+      head.rotation.y = T.MathUtils.lerp(head.rotation.y, -0.181, curious)
+      head.position.z = 0.748 + 0.051 * affection
+    }
     head.position.y =
       baseHeight - (rabbit ? 0.106 : 0.061) * affection + 0.015 * breathing + 0.029 * step ** 2
+    head.position.y += 0.131 * upright - 0.076 * settle - 0.039 * curious
     sniff(t, affection > 0.3 || jump > 0.1 || Math.sin(1.7 * t) > 0.485, dt)
     for (const m of coatLayers) {
       const u = m.material.uniforms
@@ -379,8 +398,8 @@ export function createPet(parent, pet, dirty = false, small = false) {
       eyes[i](blink)
       const lop = rabbit && !tall
       const swing = lop ? 0.049 : 0.025
-      const flick = lop ? Math.max(0, Math.sin(t * 0.91 + i * 3.1)) ** 38 : 0
-      const liftEar = Math.max(0, s * lean)
+      const flick = lop ? (1 - curious) * Math.max(0, Math.sin(t * 0.91 + i * 3.1)) ** 38 : 0
+      const liftEar = Math.max(0, s * lean) + (lop && s > 0 ? 0.84 * tilt(age - 0.118) : 0)
       if (lop)
         for (const layer of flaps[i])
           layer.material.uniforms.curl.value = 0.45 * flick + 0.35 * relaxed + 0.66 * liftEar
@@ -388,7 +407,7 @@ export function createPet(parent, pet, dirty = false, small = false) {
         s *
           (swing * Math.sin(t * 2.5 + i * 2.75) +
             (lop
-              ? 0.121 + 0.19 * flick + relaxed * 0.203 + 0.168 * liftEar
+              ? 0.078 + 0.19 * flick + relaxed * 0.203 + 0.168 * liftEar
               : affection * (tall ? -0.21 : 0.239)) +
             jump * (lop ? 0.177 : 0.286) +
             step * (rabbit ? 0.122 : 0.053)) -
@@ -397,7 +416,7 @@ export function createPet(parent, pet, dirty = false, small = false) {
         0.045 * Math.sin(t * 3.1 + i) +
         0.14 * secret -
         0.065 * lift -
-        (lop ? 0.146 * relaxed + 0.079 * flick : 0)
+        (lop ? 0.146 * relaxed + 0.079 * flick + (s < 0 ? 0.248 * curious : 0) : 0)
     }
   }
   animate(0)
@@ -409,7 +428,7 @@ export function createPet(parent, pet, dirty = false, small = false) {
     for (const layer of [...parts, ...hairs])
       layer.material.uniforms.finish.value = T.MathUtils.smoothstep(ratio, 0, 1)
   }
-  return { root, parts, animate, head, furDetail, stroke, finishCoat }
+  return { root, parts, animate, head, furDetail, stroke, finishCoat, celebrate }
 }
 
 export function dispose(root) {

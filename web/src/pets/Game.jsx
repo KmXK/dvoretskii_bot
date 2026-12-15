@@ -436,10 +436,11 @@ export default function Game({ read, write, exit, telegram, invite }) {
   }
   function done(strokes) {
     const bounds = canvas.current.getBoundingClientRect()
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * 2 * Math.PI
+    const count = pet.kind === 0 ? 29 : 16
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * 2 * Math.PI
       spark('brush', {
-        delay: 90 * ((i * 7) % 16),
+        delay: 90 * ((i * 7) % count),
         x: bounds.width * (0.5 + 0.32 * Math.cos(a)),
         y: bounds.height * (0.5 + 0.14 * Math.sin(a)),
       })
@@ -533,7 +534,10 @@ export default function Game({ read, write, exit, telegram, invite }) {
   const daily = home && home.paid !== home.day
   return (
     <div className="paws" style={{ '--image': 'url(' + backgrounds[room] + ')' }}>
-      <main className={care ? 'paw-wash' : freshResult ? 'paw-finished' : ''}>
+      <main
+        className={care ? 'paw-wash' : freshResult ? 'paw-finished' : ''}
+        data-hop={freshResult && pet.kind === 0}
+      >
         <canvas ref={canvas} aria-label="Питомцы в 3D" />
         <div className="paw-sparks" aria-hidden="true" ref={sparks} />
         {care && tool === 'hand' && (

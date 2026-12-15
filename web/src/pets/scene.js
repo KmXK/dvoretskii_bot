@@ -239,6 +239,7 @@ export function scene(canvas, callbacks) {
       secret: false,
       finished: false,
       dry: 0,
+      portrait: 0,
       strokes: [0, 0, 0, 0],
     }
     if (mode === 'album' || mode === 'invitation') {
@@ -264,11 +265,12 @@ export function scene(canvas, callbacks) {
         if (dt > 0 && progress.finished && progress.dry < 1) {
           progress.dry = Math.min(1, progress.dry + dt / 0.64)
           animal.finishCoat(progress.dry)
-          // Ease back for the leap so the lop ears clear the sides of the frame.
-          if (config.pet.kind === 0) {
-            orbit.zoom = 1 - 0.081 * T.MathUtils.smoothstep(progress.dry, 0, 1)
-            orbit.updateProjectionMatrix()
-          }
+        }
+        // Give the ears space in flight, then move in for the head tilt.
+        if (progress.finished && config.pet.kind === 0 && progress.portrait < 1) {
+          progress.portrait = T.MathUtils.smoothstep(t - jump, -0.33, 0.26)
+          orbit.zoom = 1 - 0.081 * T.MathUtils.smoothstep(progress.dry, 0, 1) + 0.081 * progress.portrait
+          orbit.updateProjectionMatrix()
         }
         for (const m of animal.parts) m.userData.mask.fade(dt)
         pitch += (desiredPitch - pitch) * (1 - Math.exp(-dt * 12))
@@ -372,9 +374,12 @@ export function scene(canvas, callbacks) {
         p.finished = true
         tools.hide()
         // Lift off once the camera has returned to the front.
-        if (config.pet.kind === 0) jump = t + 1.22
+        if (config.pet.kind === 0) {
+          jump = t + 1.22
+          animals[0].celebrate(jump)
+        }
         if (config.sound) music.play('happy')
-        desiredPitch = 0.272
+        desiredPitch = config.pet.kind === 0 ? 0.312 : 0.272
         target = Math.round(angle / (Math.PI * 2)) * Math.PI * 2 - 0.045
         callbacks.done(p.strokes)
       }

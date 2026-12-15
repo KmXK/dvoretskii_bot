@@ -290,7 +290,7 @@ const fragmentShader = `
       float eyeY=y-(kind==0?.077:.008)-(x-eyeX)*(kind==0?.55:.18);
       float socket=spot(vec2((x-eyeX)*7.,eyeY*8.))*smoothstep(.15,.295,z);
       occlusion-=.205*socket+.12*smoothstep(.437,.62,x);
-      occlusion-=.17*spot(vec2(p.x*19.,(y+.406)*11.))*smoothstep(.46,.79,z);
+      occlusion-=.17*spot(vec2(p.x*19.,(y+(kind==0?.365:.406))*11.))*smoothstep(.46,.79,z);
       if(kind==0){
         occlusion-=.09*spot(vec2((x-.517)*9.,(z-.105)*4.));
         occlusion-=.092*spot(vec2((x-.408)*8.,(y-.099)*14.))*smoothstep(.2,.3,z);
@@ -299,16 +299,17 @@ const fragmentShader = `
         float falloff=smoothstep(.21,.41,z)*spot(vec2((x-.394)*11.,0.));
         occlusion+=falloff*lids*(.23*exp(-180.*lid*lid)-.29*exp(-2900.*(lid-.024)*(lid-.024)));
         c=mix(c,cream,.28*falloff*exp(-140.*(eyeY+.087)*(eyeY+.087)));
+        c=mix(c,cream,.19*falloff*spot(vec2((x-.378)*6.,(eyeY-.159)*8.)));
         float face=smoothstep(.495,.63,z);
-        float philtrum=spot(vec2(x*68.,(y+.343)*23.));
-        float wing=(y+.302-x*.475);
-        float nostril=spot(vec2((x-.057)*12.,wing*77.));
-        float nose=spot(vec2(x*10.,(y+.294)*19.));
-        c=mix(c,vec3(.385,.182,.123),face*clamp(nostril*.72+philtrum*.63+.29*nose,0.,1.));
+        float philtrum=spot(vec2(x*61.,(y+.305)*27.));
+        float wing=(y+.258-x*.612);
+        float nostril=spot(vec2((x-.064)*12.,wing*56.));
+        float nose=spot(vec2(x*10.,(y+.258)*19.));
+        c=mix(c,vec3(.385,.182,.123),face*clamp(nostril*.65+philtrum*.6+.32*nose,0.,1.));
         occlusion-=.13*face*spot(vec2((x-.046)*14.,wing*24.));
-        float jaw=y+.419+.071*sin(min(3.14,x*7.6));
-        occlusion-=.24*face*spot(vec2((x-.184)*5.1,jaw*21.));
-        c+=face*.125*spot(vec2((x-.171)*6.8,(y+.337)*7.));
+        float jaw=y+.412+.059*sin(min(3.14,x*7.6));
+        occlusion-=.159*face*spot(vec2((x-.184)*5.1,jaw*21.));
+        c+=face*.06*spot(vec2((x-.171)*6.8,(y+.337)*7.));
       }
     }
     if(part==2){
@@ -321,15 +322,17 @@ const fragmentShader = `
       c=mix(c,cream,chest*(pattern==1||pattern==4?.91:.335));
       c=mix(c,cream,.19*(1.-smoothstep(.11,.76,y)));
       occlusion-=.237*smoothstep(.19,.9,z)*smoothstep(.73,1.33,y);
-      occlusion-=.21*(1.-smoothstep(.054,.42,y));
+      occlusion-=(kind==0?.15:.21)*(1.-smoothstep(.054,.42,y));
       occlusion-=.104*spot(vec2((z-.53)*3.3,(y-.843)*2.65));
       c=mix(c,cream,(pattern==1||pattern==4?.91:.39)*(1.-smoothstep(.09,.26,y)));
       occlusion-=.15*(1.-smoothstep(.015,.083,y));
       if(kind==0){
+        // Warm light reflected from the rug onto the underside of each foot.
+        c=mix(c,vec3(1.,.769,.495),.24*(1.-smoothstep(.085,.37,y))*step(.15,base.r-base.b));
         // Contact shadow below the chin and warm pale socks.
-        occlusion-=.22*spot(vec2(x*1.78,(y-.702)*6.))*smoothstep(.66,.93,z);
+        occlusion-=.265*spot(vec2(x*1.78,(y-.751)*8.))*smoothstep(.66,.93,z);
         c=mix(c,cream,.22*(1.-smoothstep(.14,.41,y)));
-        occlusion-=.16*spot(vec2((abs(x-.306)-.071)*76.,(y-.147)*11.))*smoothstep(.89,1.08,z);
+        occlusion-=.16*spot(vec2((abs(x-.292)-.072)*76.,(y-.147)*11.))*smoothstep(.89,1.08,z);
         float digits=spot(vec2((abs(x-.608)-.061)*74.,(y-.14)*12.));
         occlusion-=.23*digits*spot(vec2((z-.132)*10.,0.));
         float haunch=smoothstep(.43,.75,x);
@@ -340,7 +343,7 @@ const fragmentShader = `
         occlusion-=.108*spot(vec2((z+.44)*3.,(y-.265)*12.))*haunch;
         c=mix(c,cream,.21*spot(vec2((z+.39)*2.33,(y-.116)*6.))*smoothstep(.39,.57,x));
       }
-      float toe=abs(x-(kind==0?.306:kind==1?.36:.277));
+      float toe=abs(x-(kind==0?.292:kind==1?.36:.277));
       float cleft=spot(vec2((toe-(kind==2?.048:.071))*65.,(y-.087)*13.));
       occlusion-=.13*cleft*smoothstep(kind==0?.98:.52,kind==0?1.13:.64,z);
     }
@@ -367,7 +370,7 @@ const fragmentShader = `
     float soft=noise(strand*vec2(34.,12.))-.5;
     if(kind==0){
       float down=noise((p.xy+.47*p.z)*vec2(23.,17.)+tuft*.4)-.5;
-      nap=nap*.68+down*.042;
+      nap=nap*.49+down*.049;
     }
     lit+=(nap+grain+fluff*.017+.018*soft+.023*tuft)*(1.-.7*soil);
     lit+=vec3(.11,.076,.045)*rim*smoothstep(-.4,.74,N.y);
@@ -378,7 +381,8 @@ const fragmentShader = `
       float sheen=pow(max(0.,dot(N,normalize(daylight+vec3(0.,0.,1.4)))),6.);
       float dry=(1.-wet)*(1.-soil);
       lit+=dry*vec3(.052,.04,.027)*(sheen+rim*max(0.,key));
-      lit+=vec3(.033,.014,.002)*max(0.,-N.y);
+      lit+=vec3(.04,.023,.006)*max(0.,-N.y);
+      if(part==1)lit+=vec3(.049,.021,.005)*spot(vec2(x*2.,(y-.27)*5.))*dry;
       lit-=vec3(.066,.054,.03)*rim*(1.-max(0.,key));
     }
     // Keep detail on pale fur at the sunlit edges.
