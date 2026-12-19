@@ -309,16 +309,17 @@ async def test_chat_and_inline_remember_the_requester_and_source(monkeypatch):
     from steward.features.download.video_cache import CachedMedia
     from steward.helpers.download_previews import thumbnail_id
 
-    request = make_text_context("https://youtu.be/abcd1234")
+    url = "https://youtube.com/shorts/abcdefghijk"
+    request = make_text_context(url)
     now = datetime.now(MSK)
     request.message = request.update.message = request.update.effective_message = Message.de_json({
-        "message_id": 88, "date": int(now.timestamp()), "text": "https://youtu.be/abcd1234",
+        "message_id": 88, "date": int(now.timestamp()), "text": url,
         "chat": {"id": CHAT_ID, "type": "supergroup", "title": "Test"},
         "from": {"id": 987, "is_bot": False, "first_name": "Test"},
     }, None)
     request.metrics = metric_stub()
     loader = AsyncMock(return_value="yt-thumb")
-    monkeypatch.setattr("steward.features.download.build_dispatch", lambda _: {"youtu.be": [loader]})
+    monkeypatch.setattr("steward.features.download.build_dispatch", lambda _: {"youtube.com": [loader]})
     monkeypatch.setattr("steward.features.download.check_limit", lambda *args: None)
     feature = DownloadFeature()
     feature.repository = request.repository

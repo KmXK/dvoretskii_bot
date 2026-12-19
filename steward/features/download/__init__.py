@@ -92,6 +92,7 @@ class DownloadFeature(Feature):
             check_limit(YT_LIMIT, 15, Duration.MINUTE)
             logger.info(f"Получен url: {url}")
             success = False
+            live_stream = False
             error_reported = False
             trim_error = None
             tikwm_error = None
@@ -100,9 +101,8 @@ class DownloadFeature(Feature):
                     preview = await handler(url, ctx.message)
                     success = True
                     break
-                except LiveStreamError as error:
-                    await ctx.reply(str(error), markdown=False)
-                    error_reported = True
+                except LiveStreamError:
+                    live_stream = True
                     break
                 except TikWMError as error:
                     tikwm_error = error
@@ -123,6 +123,8 @@ class DownloadFeature(Feature):
                     continue
                 except Exception as e:
                     logger.exception(e)
+            if live_stream:
+                continue
             if not success and tikwm_error is not None:
                 await ctx.reply(str(tikwm_error), markdown=False)
             elif not success and not error_reported and range_from_link_message(ctx.message, url) is not None:
@@ -149,7 +151,7 @@ class DownloadFeature(Feature):
             return
         try:
             await make_transcribation(self.repository, ctx.callback_query.message, url)
-        except LiveStreamError as error:
-            await ctx.reply(str(error), markdown=False)
+        except LiveStreamError:
+            return
         except Exception as e:
             logger.exception(e)

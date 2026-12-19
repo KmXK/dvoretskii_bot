@@ -426,7 +426,6 @@ _PLANS = {
     "threads.com": [_upload_threads],
     "threads.net": [_upload_threads],
     "youtube.com": [_upload_video],
-    "youtu.be": [_upload_video],
     "pinterest.com": _PINTEREST_PLAN,
     "pin.it": _PINTEREST_PLAN,
     "music.yandex": [_upload_yandex_audio],
@@ -579,6 +578,8 @@ def _record_background_result(
 ) -> None:
     try:
         task.result()
+    except LiveStreamError:
+        return
     except asyncio.CancelledError:
         return
     except Exception as error:
@@ -770,6 +771,9 @@ async def handle_inline_download(
 
     try:
         medias = media_task.result()
+    except LiveStreamError:
+        await _safe_answer(query, [], cache_time=0)
+        return True
     except Exception as e:
         logger.warning("inline-загрузка %s не удалась: %s", url, e)
         error_text = _download_error_text(e)
@@ -820,8 +824,6 @@ class _InlineCaptionMessage:
 
 
 def _download_error_text(error: Exception) -> str:
-    if isinstance(error, LiveStreamError):
-        return str(error)
     return f"{type(error).__name__}: {error}".replace("\n", " ")
 
 
@@ -832,6 +834,14 @@ async def _finish_pending_result(
 ) -> None:
     try:
         medias = await asyncio.shield(pending.task)
+    except LiveStreamError:
+        # Пользователь уже отправил заглушку. Оставляем только исходную ссылку.
+        await bot.edit_message_text(
+            inline_message_id=inline_message_id,
+            text=pending.url,
+            disable_web_page_preview=True,
+        )
+        return
     except Exception as error:
         error_text = _download_error_text(error)
         await bot.edit_message_text(

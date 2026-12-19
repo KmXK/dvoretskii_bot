@@ -56,14 +56,29 @@ def test_ignores_threads_profile_and_unrelated_paths():
     assert find_download_urls("https://www.threads.net/settings") == []
 
 
+def test_only_explicit_youtube_shorts_are_downloadable():
+    short = "https://www.youtube.com/shorts/AbC_123-xYz?si=shared"
+    mobile = "https://m.youtube.com/shorts/abcdefghijk/"
+    text = (
+        "https://youtu.be/abcdefghijk https://youtube.com/watch?v=abcdefghijk "
+        "https://youtube.com/live/abcdefghijk https://youtube.com/playlist?list=abc "
+        "https://youtube.com/shorts/ https://youtube.com/@channel/shorts "
+        "https://youtube.com/watch?v=abcdefghijk&next=/shorts/abcdefghijk "
+        "https://youtube.com.evil.io/shorts/abcdefghijk "
+        f"({short}) https://pin.it/xyz {mobile}"
+    )
+    assert find_download_urls(text) == [
+        (short, "youtube.com"), ("https://pin.it/xyz", "pin.it"), (mobile, "youtube.com"),
+    ]
+
+
 def test_finds_all_supported_hosts():
     text = (
-        "https://youtu.be/abc https://youtube.com/watch?v=1 "
+        "https://youtube.com/shorts/abcdefghijk "
         "https://pin.it/xyz https://ru.pinterest.com/pin/1/ "
         "https://music.yandex.ru/track/1"
     )
     assert [key for _, key in find_download_urls(text)] == [
-        "youtu.be",
         "youtube.com",
         "pin.it",
         "pinterest.com",

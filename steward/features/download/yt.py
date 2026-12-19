@@ -274,7 +274,6 @@ DOWNLOAD_TYPE_MAP = {
     "threads.com": "threads",
     "threads.net": "threads",
     "youtube.com": "youtube",
-    "youtu.be": "youtube",
     "pinterest.com": "pinterest",
     "pin.it": "pinterest",
     "music.yandex": "music",
@@ -286,7 +285,6 @@ _DOWNLOAD_DOMAINS = {
     "threads.com": ("threads.com",),
     "threads.net": ("threads.net",),
     "youtube.com": ("youtube.com",),
-    "youtu.be": ("youtu.be",),
     "pinterest.com": ("pinterest.com",),
     "pin.it": ("pin.it",),
     "music.yandex": ("music.yandex.ru",),
@@ -302,9 +300,11 @@ def find_download_urls(text: str) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     for matched_url in re.findall(URL_REGEX, text):
         url = matched_url.rstrip(".,;:!?)]}>")
-        host = urlparse(url).hostname
+        parsed = urlparse(url)
         for key, domains in _DOWNLOAD_DOMAINS.items():
-            if _host_matches(host, domains):
+            if _host_matches(parsed.hostname, domains):
+                if key == "youtube.com" and not re.fullmatch(r"/shorts/[A-Za-z0-9_-]+/?", parsed.path):
+                    break
                 if key in _THREADS_HOSTS and not _is_threads_post_url(url):
                     break
 
@@ -711,6 +711,9 @@ async def download_video_file(
         "match_filter": reject_live_stream,
         "max_filesize": 250 * 1024 * 1024,
     }
+    if _host_matches(urlparse(url).hostname, _DOWNLOAD_DOMAINS["youtube.com"]):
+        # У ссылки на Short может быть параметр list. Забираем только сам ролик.
+        base_opts["noplaylist"] = True
     if get_comments:
         base_opts["getcomments"] = True
     is_tiktok = video_format == TIKTOK_VIDEO_FORMAT
@@ -1220,7 +1223,6 @@ def build_dispatch(repository: Repository) -> dict[str, list]:
             lambda url, message: load_threads(repository, url, message),
         ],
         "youtube.com": [_bind(make_video_loader("youtube", pre_call=yt_pre))],
-        "youtu.be": [_bind(make_video_loader("youtube", pre_call=yt_pre))],
         "pinterest.com": [
             _bind(make_video_loader("pinterest")),
             _bind(make_images_loader("pinterest")),
