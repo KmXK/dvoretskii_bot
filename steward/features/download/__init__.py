@@ -4,6 +4,7 @@ from pyrate_limiter import BucketFullException
 
 from steward.data.models.download_preview import DownloadPreview
 from steward.helpers.download_previews import remember_preview
+from steward.features.download.livestream import LiveStreamError
 from steward.features.download.tikwm import TikWMError
 from steward.features.download.transcribe import make_transcribation
 from steward.features.download.yt import (
@@ -99,6 +100,10 @@ class DownloadFeature(Feature):
                     preview = await handler(url, ctx.message)
                     success = True
                     break
+                except LiveStreamError as error:
+                    await ctx.reply(str(error), markdown=False)
+                    error_reported = True
+                    break
                 except TikWMError as error:
                     tikwm_error = error
                 except YandexMusicDownloadError as error:
@@ -144,5 +149,7 @@ class DownloadFeature(Feature):
             return
         try:
             await make_transcribation(self.repository, ctx.callback_query.message, url)
+        except LiveStreamError as error:
+            await ctx.reply(str(error), markdown=False)
         except Exception as e:
             logger.exception(e)

@@ -8,6 +8,7 @@ from telegram import Message
 
 from steward.data.repository import Repository
 from steward.features.download.callbacks import download_file
+from steward.features.download.livestream import reject_live_stream
 from steward.helpers.formats import spoiler_block
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.stt import transcribe_audio_bytes
@@ -86,6 +87,7 @@ async def make_transcribation(
                         "outtmpl": filepath,
                         "logger": yt_logger,
                         "format": "bestaudio/best",
+                        "match_filter": reject_live_stream,
                         "max_filesize": 250 * 1024 * 1024,
                         "postprocessors": [
                             {

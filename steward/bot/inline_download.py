@@ -69,6 +69,7 @@ from steward.features.download.image_description import (
     append_image_description,
     describe_image_files,
 )
+from steward.features.download.livestream import LiveStreamError
 from steward.features.download.pinterest import prepare_pin_files, prepare_pin_video
 from steward.features.download.tikwm import TikWMError
 from steward.features.download.video_cache import CachedMedia, cached_animation
@@ -438,6 +439,8 @@ async def _load_medias(url: str, key: str, bot: ExtBot) -> list[CachedMedia]:
     for loader in _PLANS[key]:
         try:
             return await loader(url, bot)
+        except LiveStreamError:
+            raise
         except TikWMError as error:
             tikwm_error = error
         except Exception as e:
@@ -769,7 +772,7 @@ async def handle_inline_download(
         medias = media_task.result()
     except Exception as e:
         logger.warning("inline-загрузка %s не удалась: %s", url, e)
-        error_text = f"{type(e).__name__}: {e}".replace("\n", " ")
+        error_text = _download_error_text(e)
         await _safe_answer(
             query,
             [
@@ -816,6 +819,12 @@ class _InlineCaptionMessage:
         )
 
 
+def _download_error_text(error: Exception) -> str:
+    if isinstance(error, LiveStreamError):
+        return str(error)
+    return f"{type(error).__name__}: {error}".replace("\n", " ")
+
+
 async def _finish_pending_result(
     pending: _PendingCtx,
     inline_message_id: str,
@@ -824,7 +833,7 @@ async def _finish_pending_result(
     try:
         medias = await asyncio.shield(pending.task)
     except Exception as error:
-        error_text = f"{type(error).__name__}: {error}".replace("\n", " ")
+        error_text = _download_error_text(error)
         await bot.edit_message_text(
             inline_message_id=inline_message_id,
             text=f"❌ Не получилось скачать\n{error_text[:300]}",

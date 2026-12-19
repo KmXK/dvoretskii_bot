@@ -33,6 +33,7 @@ from yandex_music.exceptions import YandexMusicError
 from steward.helpers.download_previews import thumbnail_id
 from steward.data.repository import Repository
 from steward.features.download import video_cache
+from steward.features.download.livestream import reject_live_stream
 from steward.features.download.pinterest import prepare_pin_files, prepare_pin_video, send_pin_files
 from steward.features.download.tikwm import advisory_video_id, download_tikwm
 from steward.features.download.callbacks import (
@@ -707,6 +708,7 @@ async def download_video_file(
         "logger": yt_logger,
         "cookiefile": cookie_file,
         "format_sort": ["ext:mp4", "res:1080"],
+        "match_filter": reject_live_stream,
         "max_filesize": 250 * 1024 * 1024,
     }
     if get_comments:
