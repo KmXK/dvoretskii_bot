@@ -69,8 +69,8 @@ bash scripts/deploy-vm.sh
 Для старой конфигурации Yandex Cloud:
 
 ```bash
-make prod         # запустить
-make logs         # логи
+make prod        # запустить
+make logs        # логи
 ```
 
 ### Остановить
