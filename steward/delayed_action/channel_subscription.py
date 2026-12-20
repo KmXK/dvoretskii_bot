@@ -1,7 +1,8 @@
 import logging
 import os
 from dataclasses import dataclass
-from tempfile import TemporaryFile
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from aiohttp import ClientSession, ClientTimeout
 from aiohttp_socks import ProxyConnector
@@ -116,6 +117,8 @@ class ChannelSubscriptionDelayedAction(DelayedAction):
         return subscription.channel_id
 
     async def _send_tiktok_posts(self, context, subscription):
+        from steward.features.download import video_summary
+
         async with tiktok_session() as session:
             profile = await fetch_profile(session, subscription.channel_username)
             if profile.author_id != subscription.channel_id:
@@ -125,13 +128,14 @@ class ChannelSubscriptionDelayedAction(DelayedAction):
                 if video_id <= subscription.last_post_id:
                     continue
                 permalink = f"https://www.tiktok.com/@{profile.username}/video/{video_id}"
-                with TemporaryFile() as file:
+                with NamedTemporaryFile(suffix=".mp4") as file:
+                    sent = None
                     ready = await _download_tiktok_mp4(session, profile.videos[video_id], file)
                     if subscription not in context.repository.db.channel_subscriptions:
                         return
                     if ready:
                         try:
-                            await context.bot.send_video(
+                            sent = await context.bot.send_video(
                                 chat_id=subscription.chat_id,
                                 caption=permalink,
                                 supports_streaming=True,
@@ -142,8 +146,13 @@ class ChannelSubscriptionDelayedAction(DelayedAction):
                             ready = False
                     if not ready:
                         await context.bot.send_message(chat_id=subscription.chat_id, text=permalink)
-                subscription.last_post_id = video_id
-                await context.repository.save()
+                    # Record delivery before optional analysis so a timeout cannot repost it.
+                    subscription.last_post_id = video_id
+                    await context.repository.save()
+                    if sent is not None and video_summary.enabled(context.repository, subscription.chat_id):
+                        path = Path(file.name)
+                        if video_summary.reserve(path):
+                            await video_summary.update_video_caption(sent, path, permalink)
 
     async def execute(self, context: DelayedActionContext):
         try:

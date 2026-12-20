@@ -13,6 +13,8 @@ logger = logging.getLogger(__name__)
 _FPS = 4
 _MAX_CANDIDATES = 24
 _MAX_FRAMES = 4
+_SHEET_FRAMES = 12
+_MAX_SHEETS = 5
 _EDGE = 384
 _MIN_DIFFERENCE = 12  # Mean absolute RGB difference on a 32×32 thumbnail (0–255).
 
@@ -41,7 +43,7 @@ def _distinct(paths: list[Path], limit: int) -> list[Path]:
     return [paths[i] for i in sorted(selected)]
 
 
-def _sheet(paths: list[Path], timestamps: bool) -> bytes:
+def _sheet(paths: list[Path], timestamps: bool, *, first_number: int | None = None) -> bytes:
     count = len(paths)
     with Image.open(paths[0]) as first:
         width, height = first.size
@@ -50,7 +52,7 @@ def _sheet(paths: list[Path], timestamps: bool) -> bytes:
         columns = 3 if width > height else 4
     rows = (count + columns - 1) // columns
     # Leave the frame itself unobstructed, including subtitles.
-    tile_width = max(width, 120) if timestamps else width
+    tile_width = max(width, 164 if first_number else 120) if timestamps else width
     tile_height = height + (28 if timestamps else 0)
     sheet = Image.new("RGB", (columns * tile_width, rows * tile_height))
     for pos, path in enumerate(paths):
@@ -60,8 +62,9 @@ def _sheet(paths: list[Path], timestamps: bool) -> bytes:
             sheet.paste(frame, (x + (tile_width - frame.width) // 2, y))
         if timestamps:
             minutes, seconds = divmod(int(path.stem) / _FPS, 60)
+            number = f"#{first_number + pos}  " if first_number else ""
             ImageDraw.Draw(sheet).text(
-                (x + 5, y + height + 3), f"{int(minutes):02d}:{seconds:05.2f}",
+                (x + 5, y + height + 3), f"{number}{int(minutes):02d}:{seconds:05.2f}",
                 fill="white", font_size=18,
             )
     output = BytesIO()
@@ -74,11 +77,15 @@ def _collage(paths: list[Path], timestamps=False) -> tuple[bytes, int] | None:
     return (_sheet(selected, timestamps), len(selected)) if selected else None
 
 
-def _storyboard(paths: list[Path]) -> tuple[bytes, list[float]] | None:
-    selected = _distinct(paths, 12)
+def _storyboard(paths: list[Path]) -> tuple[list[bytes], list[float]] | None:
+    selected = _distinct(paths, _MAX_SHEETS * _SHEET_FRAMES)
     if not selected:
         return None
-    return _sheet(selected, True), [int(path.stem) / _FPS for path in selected]
+    sheets = [
+        _sheet(selected[start:start + _SHEET_FRAMES], True, first_number=start + 1)
+        for start in range(0, len(selected), _SHEET_FRAMES)
+    ]
+    return sheets, [int(path.stem) / _FPS for path in selected]
 
 
 async def _extract(video_path, tmp_dir, duration, candidates, edge):
@@ -100,12 +107,12 @@ async def _extract(video_path, tmp_dir, duration, candidates, edge):
     return sorted(Path(tmp_dir).glob("*.jpg"))
 
 
-async def video_storyboard(video_path: Path, duration: float) -> tuple[bytes, list[float]] | None:
-    """Up to twelve distinct frames and their actual sampling times in seconds."""
+async def video_storyboard(video_path: Path, duration: float) -> tuple[list[bytes], list[float]] | None:
+    """Chronological collages with a single timeline across all sheets."""
     try:
         async with asyncio.timeout(18):
             with tempfile.TemporaryDirectory(prefix="storyboard_") as tmp_dir:
-                paths = await _extract(video_path, tmp_dir, duration, 64, 448)
+                paths = await _extract(video_path, tmp_dir, duration, 2 * _MAX_SHEETS * _SHEET_FRAMES, 448)
                 return await asyncio.to_thread(_storyboard, paths)
     except Exception as exc:
         logger.warning("Cannot prepare video storyboard (%s)", type(exc).__name__)

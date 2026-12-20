@@ -1,6 +1,6 @@
 from unittest.mock import MagicMock
 
-from steward.features.download.yt import _auto_video_transcription_enabled
+from steward.features.download.video_summary import enabled
 from steward.features.registry import feature_slug, features_in_capability
 from steward.features.settings import SettingsFeature
 from steward.features.transcribe import (
@@ -27,7 +27,7 @@ def test_automatic_video_transcription_uses_its_own_setting():
     repository.is_capability_enabled.return_value = False
     message = MagicMock(chat_id=-1001)
 
-    assert not _auto_video_transcription_enabled(repository, message, supported=True)
+    assert not enabled(repository, message.chat_id)
     repository.is_capability_enabled.assert_called_once_with(
         -1001,
         AutoVideoTranscriptionFeature,

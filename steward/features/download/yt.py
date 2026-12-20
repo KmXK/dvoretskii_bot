@@ -7,7 +7,6 @@ import logging
 import os
 import re
 import tempfile
-import uuid
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from io import BytesIO
@@ -20,29 +19,22 @@ import yt_dlp
 from mutagen.id3 import APIC, ID3, ID3NoHeaderError, TIT2, TPE1
 from PIL import Image
 from aiohttp_socks import ProxyConnector
-from pyrate_limiter import BucketFullException
-from telegram import (
-    InlineKeyboardButton,
-    InlineKeyboardMarkup,
-    InputFile,
-    Message,
-)
+from telegram import Message
 from yandex_music import Client as YandexMusicClient
 from yandex_music.exceptions import YandexMusicError
 
 from steward.helpers.download_previews import thumbnail_id
 from steward.data.repository import Repository
-from steward.features.download import video_cache
-from steward.features.download.livestream import reject_live_stream
+from steward.features.download import video_cache, video_summary
+from steward.features.download.livestream import LiveStreamError, reject_live_stream
 from steward.features.download.pinterest import prepare_pin_files, prepare_pin_video, send_pin_files
-from steward.features.download.tikwm import advisory_video_id, download_tikwm
+from steward.features.download.tikwm import TikWMError, advisory_video_id, download_tikwm
 from steward.features.download.callbacks import (
     download_file,
     download_and_send_medias,
     send_media_files,
+    send_video_file,
 )
-from steward.features.transcribe import AutoVideoTranscriptionFeature
-from steward.features.download.tiktok_summary import MAX_BYTES, MAX_SECONDS, update_tiktok_caption
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.video_trim import range_from_link_message, trim_audio, trim_video
 from steward.helpers.media import (
@@ -52,7 +44,6 @@ from steward.helpers.media import (
     run_ffmpeg,
 )
 
-_TIKTOK_AUTO_LIMIT = "TIKTOK_AUTO_TRANSCRIBE"
 
 logger = logging.getLogger("download_controller")
 yt_logger = logging.getLogger("youtube_dl")
@@ -150,17 +141,6 @@ def _yandex_music_filename(title: str | None) -> str:
     return f"{safe_title.rstrip(' .')}.mp3"
 
 
-def _auto_video_transcription_enabled(
-    repository: Repository,
-    message: Message,
-    supported: bool,
-) -> bool:
-    return supported and repository.is_capability_enabled(
-        message.chat_id,
-        AutoVideoTranscriptionFeature,
-    )
-
-
 def _make_caption(info: Any, limit: int = _CAPTION_LIMIT) -> str | None:
     """Возвращает HTML-caption с описанием под expandable blockquote'ом.
     Шлите с parse_mode='HTML'."""
@@ -214,15 +194,7 @@ def _top_comments_html(info: Any, limit: int = 3) -> str | None:
     return f"<blockquote expandable><b>Топ комментариев</b>\n{body}</blockquote>"
 
 
-async def _auto_transcribe_short_video(
-    repository: Repository,
-    sent_video_msg: Message,
-    filepath: str,
-    info: Any,
-    existing_caption_html: str = "",
-) -> None:
-    await update_tiktok_caption(sent_video_msg, Path(filepath), existing_caption_html)
-
+async def _send_top_comments(sent_video_msg: Message, info: Any):
     top_html = _top_comments_html(info, 3)
     if top_html:
         try:
@@ -574,25 +546,27 @@ async def resolve_instagram_medias(url: str) -> list[tuple[str, bool]]:
     return sorted(set(medias), key=lambda x: medias.index(x))
 
 
-async def load_instagram(repository: Repository, url: str, message: Message) -> str | None:
+async def resolve_instagram_post(url: str):
     meta_task = asyncio.create_task(_extract_info_only(url))
-
     try:
         medias = await resolve_instagram_medias(url)
+        if not medias:
+            raise RuntimeError("Instagram не вернул медиа")
     except BaseException:
         meta_task.cancel()
+        await asyncio.gather(meta_task, return_exceptions=True)
         raise
-
-    if len(medias) == 0:
-        meta_task.cancel()
-        return
-
-    caption = None
     try:
-        info = await meta_task
-        caption = _make_caption(info, _IMAGE_POST_CAPTION_LIMIT)
-    except Exception as e:
-        logger.warning("instagram description fetch failed: %s", e)
+        metadata = await meta_task
+    except Exception as error:
+        logger.warning("instagram description fetch failed: %s", error)
+        metadata = None
+    return medias, metadata
+
+
+async def load_instagram(repository: Repository, url: str, message: Message) -> str | None:
+    medias, metadata = await resolve_instagram_post(url)
+    caption = _make_caption(metadata, _IMAGE_POST_CAPTION_LIMIT)
     return await download_and_send_medias(
         repository,
         message,
@@ -880,7 +854,6 @@ def make_video_loader(
     type_name: str,
     cookie_file: str | None = None,
     pre_call: Callable[[], Any] = lambda: None,
-    auto_transcribe_short: bool = False,
     video_format: str = "(bv+ba)/best",
     fallback_format: str | None = None,
 ):
@@ -888,11 +861,8 @@ def make_video_loader(
         pre_call()
 
         time_range = range_from_link_message(message, url)
-        auto_transcription_enabled = time_range is None and _auto_video_transcription_enabled(
-            repository,
-            message,
-            auto_transcribe_short,
-        )
+        get_comments = (type_name == "tiktok" and time_range is None
+                        and video_summary.enabled(repository, message.chat_id))
 
         logger.info(f"trying get video from {type_name}...")
 
@@ -904,7 +874,7 @@ def make_video_loader(
                 cookie_file=cookie_file,
                 video_format=video_format,
                 fallback_format=fallback_format,
-                get_comments=auto_transcription_enabled,
+                get_comments=get_comments,
             )
 
             if time_range is not None:
@@ -936,53 +906,14 @@ def make_video_loader(
 
             duration = info.get("duration") if isinstance(info, dict) else None
 
-            will_auto_transcribe = False
-            if (
-                auto_transcription_enabled
-                and (not duration or duration <= MAX_SECONDS)
-                and Path(filepath).stat().st_size <= MAX_BYTES
-            ):
-                try:
-                    check_limit(_TIKTOK_AUTO_LIMIT, 2, Duration.MINUTE)
-                    will_auto_transcribe = True
-                except BucketFullException:
-                    logger.info("auto-transcribe rate-limited for %s", type_name)
-
-            reply_markup = None
-            if (
-                time_range is None
-                and not will_auto_transcribe
-                and duration is not None
-                and duration < 3 * 60
-            ):
-                link_id = uuid.uuid4().hex
-                repository.db.saved_links.add(link_id, url)
-                await repository.save()
-                reply_markup = InlineKeyboardMarkup(
-                    [
-                        [
-                            InlineKeyboardButton(
-                                "Текст",
-                                callback_data=f"download:trans|{link_id}",
-                            ),
-                        ],
-                    ]
-                )
-
             caption = _make_caption(info)
-
-            with open(filepath, "rb") as file:
-                sent_video = await message.reply_video(
-                    InputFile(file, filename=f"{type_name} Video"),
-                    allow_sending_without_reply=True,
-                    supports_streaming=True,
-                    width=int(width) if width is not None else None,
-                    height=int(height) if height is not None else None,
-                    reply_markup=reply_markup,
-                    caption=caption,
-                    parse_mode="HTML" if caption else None,
-                )
-
+            manual_url = url if time_range is None and duration is not None and duration < 180 else None
+            sent_video, analyzed = await send_video_file(
+                message, Path(filepath), caption, repository=repository if time_range is None else None,
+                manual_url=manual_url, via_ydl=True, filename=f"{type_name} Video", duration=duration,
+                width=int(width) if width is not None else None,
+                height=int(height) if height is not None else None,
+            )
             preview = thumbnail_id(sent_video)
             if time_range is None and sent_video is not None and sent_video.video is not None:
                 video_cache.put(
@@ -996,10 +927,8 @@ def make_video_loader(
 
             logger.info(f"video {type_name} downloaded successfully")
 
-            if will_auto_transcribe and sent_video is not None:
-                await _auto_transcribe_short_video(
-                    repository, sent_video, filepath, info, caption or ""
-                )
+            if get_comments and analyzed and sent_video is not None:
+                await _send_top_comments(sent_video, info)
             return preview
 
     return wrapper
@@ -1118,7 +1047,7 @@ def make_images_loader(
     type_name: str,
     cookie_file: str | None = None,
 ):
-    async def wrapper(_repository: Repository, url: str, message: Message) -> str | None:
+    async def wrapper(repository: Repository, url: str, message: Message) -> str | None:
         logger.info(f"trying get images from {type_name}...")
 
         with tempfile.TemporaryDirectory(prefix=f"{type_name}_") as dir:
@@ -1159,9 +1088,9 @@ def make_images_loader(
 
             caption = _make_caption(metadata, _IMAGE_POST_CAPTION_LIMIT)
             if pin_files:
-                preview = await send_pin_files(message, pin_files, caption)
+                preview = await send_pin_files(message, pin_files, caption, repository=repository)
             elif images:
-                preview = await send_media_files(message, images, caption=caption, describe_images=True)
+                preview = await send_media_files(message, images, caption=caption, describe_images=True, repository=repository)
             else:
                 preview = None
 
@@ -1178,43 +1107,53 @@ def make_images_loader(
     return wrapper
 
 
-def build_dispatch(repository: Repository) -> dict[str, list]:
-    yt_pre = lambda: check_limit(YT_LIMIT, 1, 10 * Duration.SECOND)
+def download_plans(*, video, gallery, instagram, threads, music):
+    """Both delivery modes use the same source order, formats and fallbacks."""
+    pinterest = [video("pinterest"), gallery("pinterest")]
+    return {
+        "tiktok": [
+            video("tiktok", video_format=TIKTOK_VIDEO_FORMAT, fallback_format=TIKTOK_FALLBACK_FORMAT),
+            gallery("tiktok"),
+        ],
+        "instagram.com": [instagram],
+        "threads.com": [threads],
+        "threads.net": [threads],
+        "youtube.com": [video("youtube")],
+        "pinterest.com": pinterest,
+        "pin.it": pinterest,
+        "music.yandex": [music],
+    }
 
-    def _bind(loader):
+
+async def run_download_plan(loaders, url, target):
+    """Stop at the first successful loader. Never retry a live stream as a gallery."""
+    last_error = None
+    tikwm_error = None
+    for loader in loaders:
+        try:
+            return await loader(url, target)
+        except (LiveStreamError, YandexMusicDownloadError):
+            raise
+        except TikWMError as error:
+            tikwm_error = error
+        except Exception as error:
+            logger.exception("Download failed")
+            last_error = error
+    raise tikwm_error or last_error or RuntimeError("Нет загрузчика")
+
+
+def build_dispatch(repository: Repository) -> dict[str, list]:
+    def bind(loader):
         async def runner(url, message):
             return await loader(repository, url, message)
         return runner
 
-    return {
-        "tiktok": [
-            _bind(make_video_loader(
-                "tiktok",
-                auto_transcribe_short=True,
-                video_format=TIKTOK_VIDEO_FORMAT,
-                fallback_format=TIKTOK_FALLBACK_FORMAT,
-            )),
-            _bind(make_images_loader("tiktok")),
-        ],
-        "instagram.com": [
-            lambda url, message: load_instagram(repository, url, message),
-        ],
-        "threads.com": [
-            lambda url, message: load_threads(repository, url, message),
-        ],
-        "threads.net": [
-            lambda url, message: load_threads(repository, url, message),
-        ],
-        "youtube.com": [_bind(make_video_loader("youtube", pre_call=yt_pre))],
-        "pinterest.com": [
-            _bind(make_video_loader("pinterest")),
-            _bind(make_images_loader("pinterest")),
-        ],
-        "pin.it": [
-            _bind(make_video_loader("pinterest")),
-            _bind(make_images_loader("pinterest")),
-        ],
-        "music.yandex": [
-            lambda url, message: load_yandex_music(repository, url, message),
-        ],
-    }
+    def video(source, **options):
+        if source == "youtube":
+            options["pre_call"] = lambda: check_limit(YT_LIMIT, 1, 10 * Duration.SECOND)
+        return bind(make_video_loader(source, **options))
+
+    return download_plans(
+        video=video, gallery=lambda source: bind(make_images_loader(source)),
+        instagram=bind(load_instagram), threads=bind(load_threads), music=bind(load_yandex_music),
+    )

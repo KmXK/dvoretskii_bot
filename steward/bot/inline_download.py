@@ -8,8 +8,7 @@
 отправляемый placeholder: после выбора он сам заменяется готовым медиа, а
 повторный ввод прогретой ссылки отвечает мгновенно.
 
-Транскрибация: короткие (< 2 мин) тиктоки после отправки получают
-саммари+расшифровку стримингом в caption. Работает через chosen_inline_result
+Короткие видео после отправки получают сводку по кадрам и речи в подписи. Работает через chosen_inline_result
 (нужен включённый inline feedback в BotFather) — inline_message_id приходит
 только у сообщений с inline-клавиатурой, поэтому на видео висит кнопка
 «Источник».
@@ -27,7 +26,6 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
-from pyrate_limiter import BucketFullException
 from telegram import (
     CallbackQuery,
     ChosenInlineResult,
@@ -58,40 +56,30 @@ from telegram.ext import ExtBot
 from steward.data.models.download_preview import DownloadPreview
 from steward.helpers.download_previews import remember_preview, thumbnail_id
 from steward.data.repository import Repository
-from steward.features.download import video_cache
-from steward.features.download.callbacks import (
-    REMOTE_MEDIA_TOTAL_LIMIT,
-    DownloadBudget,
-    download_file,
-    enter_download_contexts,
-)
+from steward.features.download import video_cache, video_summary
+from steward.features.download.callbacks import remote_files
 from steward.features.download.image_description import (
     append_image_description,
     describe_image_files,
 )
 from steward.features.download.livestream import LiveStreamError
 from steward.features.download.pinterest import prepare_pin_files, prepare_pin_video
-from steward.features.download.tikwm import TikWMError
 from steward.features.download.video_cache import CachedMedia, cached_animation
 from steward.helpers.photo_slideshow import build_photo_slideshow
 from steward.features.download.yt import (
-    _TIKTOK_AUTO_LIMIT,
+    download_plans,
     _IMAGE_POST_CAPTION_LIMIT,
     THREADS_MEDIA_HEADERS,
-    TIKTOK_FALLBACK_FORMAT,
-    TIKTOK_VIDEO_FORMAT,
-    _extract_info_only,
+    run_download_plan,
     _gallery_audio_filename,
     _make_caption,
     download_image_files,
     download_video_file,
     download_yandex_audio,
     find_download_urls,
-    resolve_instagram_medias,
+    resolve_instagram_post,
     resolve_threads_medias,
 )
-from steward.features.download.tiktok_summary import MAX_BYTES, MAX_SECONDS, update_tiktok_caption
-from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.media import fetch_tg_file_to, is_video_file
 from steward.metrics import ContextMetrics
 
@@ -288,25 +276,9 @@ async def _upload_resolved_medias(
 ) -> list[CachedMedia]:
     medias = medias[:_MEDIA_LIMIT]
     chat_id = _upload_chat_id()
-    budget = DownloadBudget(REMOTE_MEDIA_TOTAL_LIMIT)
-    contexts = [
-        download_file(
-            media_url,
-            use_proxy=True,
-            request_headers=request_headers,
-            budget=budget,
-        )
-        for media_url, _ in medias
-    ]
-    try:
-        results = await enter_download_contexts(
-            contexts,
-        )
-        exceptions = [result for result in results if isinstance(result, BaseException)]
-        if exceptions:
-            raise ExceptionGroup("", exceptions)
-
-        files = [result for result in results if not isinstance(result, BaseException)]
+    async with remote_files(
+        medias, use_proxy=True, request_headers=request_headers,
+    ) as files:
         description = await describe_image_files(
             [
                 Path(file.name)
@@ -348,33 +320,11 @@ async def _upload_resolved_medias(
             upload_one(file, is_video)
             for file, (_, is_video) in zip(files, medias)
         ]))
-    finally:
-        await asyncio.gather(
-            *[
-                context.__aexit__(None, None, None)
-                for context in contexts
-            ],
-            return_exceptions=True,
-        )
 
 
 async def _upload_instagram(url: str, bot: ExtBot) -> list[CachedMedia]:
-    meta_task = asyncio.create_task(_extract_info_only(url))
-    try:
-        medias = await resolve_instagram_medias(url)
-    except BaseException:
-        meta_task.cancel()
-        raise
-
-    if not medias:
-        meta_task.cancel()
-        raise RuntimeError("инста не отдала ни одного медиа")
-
-    return await _upload_resolved_medias(
-        medias,
-        await meta_task,
-        bot,
-    )
+    medias, metadata = await resolve_instagram_post(url)
+    return await _upload_resolved_medias(medias, metadata, bot)
 
 
 async def _upload_threads(url: str, bot: ExtBot) -> list[CachedMedia]:
@@ -405,45 +355,15 @@ async def _upload_yandex_audio(url: str, bot: ExtBot) -> list[CachedMedia]:
     return [CachedMedia(file_id=msg.audio.file_id, kind="audio", thumbnail_id=thumbnail_id(msg))]
 
 
-# Зеркало build_dispatch из yt.py: на ключ — цепочка загрузчиков,
-# первый успешный побеждает.
-_PINTEREST_PLAN = [
-    partial(_upload_video, type_name="pinterest"),
-    partial(_upload_images, pinterest=True),
-]
-_PLANS = {
-    "tiktok": [
-        partial(
-            _upload_video,
-            video_format=TIKTOK_VIDEO_FORMAT,
-            fallback_format=TIKTOK_FALLBACK_FORMAT,
-        ),
-        _upload_images,
-    ],
-    "instagram.com": [_upload_instagram],
-    "threads.com": [_upload_threads],
-    "threads.net": [_upload_threads],
-    "youtube.com": [_upload_video],
-    "pinterest.com": _PINTEREST_PLAN,
-    "pin.it": _PINTEREST_PLAN,
-    "music.yandex": [_upload_yandex_audio],
-}
+_PLANS = download_plans(
+    video=lambda source, **options: partial(_upload_video, type_name=source, **options),
+    gallery=lambda source: partial(_upload_images, pinterest=source == "pinterest"),
+    instagram=_upload_instagram, threads=_upload_threads, music=_upload_yandex_audio,
+)
 
 
 async def _load_medias(url: str, key: str, bot: ExtBot) -> list[CachedMedia]:
-    last_error: Exception | None = None
-    tikwm_error: TikWMError | None = None
-    for loader in _PLANS[key]:
-        try:
-            return await loader(url, bot)
-        except LiveStreamError:
-            raise
-        except TikWMError as error:
-            tikwm_error = error
-        except Exception as e:
-            logger.exception(e)
-            last_error = e
-    raise tikwm_error or last_error or RuntimeError("нет загрузчика")
+    return await run_download_plan(_PLANS[key], url, bot)
 
 
 def _media_cache_key(url: str, key: str) -> str:
@@ -628,10 +548,7 @@ def _to_results(
                 **options,
                 reply_markup=_source_markup(url),
             ))
-            if (
-                key == "tiktok"
-                and (not m.duration or m.duration <= MAX_SECONDS)
-            ):
+            if not m.duration or m.duration <= video_summary.MAX_SECONDS:
                 if len(_chosen_ctx) >= _CHOSEN_CTX_MAX:
                     _chosen_ctx.pop(next(iter(_chosen_ctx)))
                 _chosen_ctx[rid] = _ChosenCtx(
@@ -797,7 +714,7 @@ async def handle_inline_download(
 
 
 class _InlineCaptionMessage:
-    """Keep the original inline keyboard when updating a TikTok caption."""
+    """Keep the original inline keyboard when updating a video caption."""
 
     def __init__(
         self,
@@ -902,12 +819,10 @@ async def _finish_pending_result(
     )
 
     await _save_pending_preview(pending, media)
-    if media.kind == "video" and (not media.duration or media.duration <= MAX_SECONDS):
-        source = find_supported_url(pending.url)
-        if source and source[1] == "tiktok":
-            await _summarize_inline(
-                bot, inline_message_id, media, _ready_markup(pending.url, len(medias), pending.chat_type),
-            )
+    if media.kind == "video" and (not media.duration or media.duration <= video_summary.MAX_SECONDS):
+        await _summarize_inline(
+            bot, inline_message_id, media, _ready_markup(pending.url, len(medias), pending.chat_type),
+        )
 
 
 async def _save_pending_preview(pending, media):
@@ -1040,17 +955,15 @@ async def handle_chosen_inline_result(
 
 
 async def _summarize_inline(bot, inline_id, ctx, markup):
-    try:
-        check_limit(_TIKTOK_AUTO_LIMIT, 2, Duration.MINUTE)
-    except BucketFullException:
+    if not video_summary.reserve():
         return False
 
     with tempfile.TemporaryDirectory(prefix="inline_trans_") as folder:
         path = Path(folder) / "video.mp4"
         try:
-            await fetch_tg_file_to(bot, ctx.file_id, path, max_bytes=MAX_BYTES)
+            await fetch_tg_file_to(bot, ctx.file_id, path, max_bytes=video_summary.MAX_BYTES)
         except Exception as error:
             logger.warning("Cannot fetch inline video for summary (%s)", type(error).__name__)
             return False
-        await update_tiktok_caption(_InlineCaptionMessage(bot, inline_id, markup), path, ctx.caption or "")
+        await video_summary.update_video_caption(_InlineCaptionMessage(bot, inline_id, markup), path, ctx.caption or "")
     return True

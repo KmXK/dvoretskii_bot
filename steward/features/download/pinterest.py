@@ -128,7 +128,7 @@ async def prepare_pin_files(paths: list[str], metadata: dict | None = None) -> l
     return files
 
 
-async def send_pin_files(message: Message, files: list[PinFile], caption: str | None) -> str | None:
+async def send_pin_files(message: Message, files: list[PinFile], caption: str | None, *, repository=None) -> str | None:
     caption = append_image_description(caption, await describe_image_files(
         [media.path for media in files if media.kind != "video"]
     ))
@@ -137,7 +137,7 @@ async def send_pin_files(message: Message, files: list[PinFile], caption: str | 
     # Flush each consecutive run of ordinary photos/videos in its original place.
     for ordinary, group in groupby(files, lambda media: media.kind in {"photo", "video"}):
         if ordinary:
-            thumb = await send_media_files(message, [str(item.path) for item in group], caption=caption)
+            thumb = await send_media_files(message, [str(item.path) for item in group], caption=caption, repository=repository)
             preview = preview or thumb
             caption = None
             continue

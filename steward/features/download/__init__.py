@@ -13,6 +13,7 @@ from steward.features.download.yt import (
     YandexMusicDownloadError,
     build_dispatch,
     find_download_urls,
+    run_download_plan,
 )
 from steward.framework import (
     Feature,
@@ -91,45 +92,19 @@ class DownloadFeature(Feature):
                 continue
             check_limit(YT_LIMIT, 15, Duration.MINUTE)
             logger.info(f"Получен url: {url}")
-            success = False
-            live_stream = False
-            error_reported = False
-            trim_error = None
-            tikwm_error = None
-            for handler in dispatch[handler_path]:
-                try:
-                    preview = await handler(url, ctx.message)
-                    success = True
-                    break
-                except LiveStreamError:
-                    live_stream = True
-                    break
-                except TikWMError as error:
-                    tikwm_error = error
-                except YandexMusicDownloadError as error:
-                    logger.warning("Yandex Music download failed: %s", error)
-                    await ctx.reply(str(error), markdown=False)
-                    error_reported = True
-                    break
-                except ValueError as error:
-                    if handler_path == "music.yandex":
-                        await ctx.reply(str(error), markdown=False)
-                        error_reported = True
-                        break
-                    if range_from_link_message(ctx.message, url) is not None:
-                        trim_error = str(error)
-                    else:
-                        logger.exception(error)
-                    continue
-                except Exception as e:
-                    logger.exception(e)
-            if live_stream:
+            try:
+                preview = await run_download_plan(dispatch[handler_path], url, ctx.message)
+            except LiveStreamError:
                 continue
-            if not success and tikwm_error is not None:
-                await ctx.reply(str(tikwm_error), markdown=False)
-            elif not success and not error_reported and range_from_link_message(ctx.message, url) is not None:
-                await ctx.reply(trim_error or "Не удалось скачать и обрезать медиа. Попробуй ещё раз.", markdown=False)
-            if success:
+            except (TikWMError, YandexMusicDownloadError) as error:
+                await ctx.reply(str(error), markdown=False)
+            except Exception as error:
+                if handler_path == "music.yandex" and isinstance(error, ValueError):
+                    await ctx.reply(str(error), markdown=False)
+                elif range_from_link_message(ctx.message, url) is not None:
+                    text = str(error) if isinstance(error, ValueError) else "Не удалось скачать и обрезать медиа. Попробуй ещё раз."
+                    await ctx.reply(text, markdown=False)
+            else:
                 download_type = DOWNLOAD_TYPE_MAP.get(handler_path, handler_path)
                 if (isinstance(preview, str) and ctx.message.from_user and not ctx.message.sender_chat
                         and not ctx.message.has_protected_content):

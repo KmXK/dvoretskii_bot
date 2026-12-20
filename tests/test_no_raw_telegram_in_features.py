@@ -74,7 +74,6 @@ BASELINE: dict[str, set[str]] = {
     "bills/__init__.py": {"raw_telegram_send"},
 
     # Download callbacks — old callback_data schemes, not yet on @on_callback.
-    "download/yt.py": {"raw_inline_keyboard", "raw_callback_data_pipe"},
     "download/callbacks.py": {"raw_inline_keyboard"},
 
     # Media-heavy features that still call send_voice/reply_text for media output.

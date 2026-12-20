@@ -587,8 +587,7 @@ async def test_inline_resolved_media_closes_contexts_after_partial_failure(monke
     failed.__aexit__ = AsyncMock(return_value=None)
     contexts = iter([good, failed])
     monkeypatch.setattr(
-        inline_download,
-        "download_file",
+        "steward.features.download.callbacks.download_file",
         MagicMock(side_effect=lambda *args, **kwargs: next(contexts)),
     )
     monkeypatch.setattr(inline_download, "_upload_chat_id", MagicMock(return_value=1))

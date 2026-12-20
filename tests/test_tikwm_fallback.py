@@ -65,7 +65,7 @@ async def test_tiktok_content_advisory_delivers_the_video(provider, monkeypatch,
     if entry == "chat":
         ctx = make_text_context(URL)
         ctx.message.reply_video.return_value = sent
-        monkeypatch.setattr(yt, "_auto_video_transcription_enabled", lambda *args: False)
+        monkeypatch.setattr(yt.video_summary, "enabled", lambda *args: False)
         cache = MagicMock()
         monkeypatch.setattr(yt.video_cache, "put", cache)
         await yt.build_dispatch(ctx.repository)["tiktok"][0](URL, ctx.message)

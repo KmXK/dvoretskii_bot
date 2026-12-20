@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import tempfile
+import uuid
 from contextlib import ExitStack, asynccontextmanager
 from pathlib import Path
 
@@ -10,19 +11,20 @@ from aiohttp_socks import ProxyConnector
 from telegram import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    InputFile,
     InputMediaPhoto,
     InputMediaVideo,
     Message,
 )
 
 from steward.data.repository import Repository
+from steward.features.download import video_summary
 from steward.features.download.image_description import (
     append_image_description,
     describe_image_files,
 )
 from steward.helpers.photo_slideshow import send_photo_slideshow
 from steward.helpers.download_previews import thumbnail_id
-from steward.helpers import morphy
 from steward.helpers.media import is_video_file, media_group_chunks
 from steward.helpers.video_trim import trim_video
 
@@ -126,6 +128,24 @@ async def enter_download_contexts(
     )
 
 
+@asynccontextmanager
+async def remote_files(medias, *, use_proxy, request_headers=None):
+    """Acquire one post with a shared size budget, keeping files alive through delivery."""
+    budget = DownloadBudget(REMOTE_MEDIA_TOTAL_LIMIT)
+    contexts = [
+        download_file(url, use_proxy=use_proxy, request_headers=request_headers, budget=budget)
+        for url, _ in medias
+    ]
+    try:
+        results = await enter_download_contexts(contexts)
+        errors = [item for item in results if isinstance(item, BaseException)]
+        if errors:
+            raise BaseExceptionGroup("Media download failed", errors)
+        yield results
+    finally:
+        await asyncio.gather(*(ctx.__aexit__(None, None, None) for ctx in contexts), return_exceptions=True)
+
+
 async def download_and_send_medias(
     repository: Repository,
     message: Message,
@@ -138,36 +158,10 @@ async def download_and_send_medias(
     transcription_enabled: bool = True,
     time_range: tuple[float, float] | None = None,
 ):
-    import uuid
-
-    logger.info(
-        f"Отправляется {morphy.make_agree_with_number('картинка', len(videos_or_images))}"
-    )
-
-    budget = DownloadBudget(REMOTE_MEDIA_TOTAL_LIMIT)
-    files_tasks = [
-        download_file(
-            url,
-            use_proxy=use_proxy,
-            request_headers=request_headers,
-            budget=budget,
-        )
-        for url, _ in videos_or_images
-    ]
-
-    try:
-        results = await enter_download_contexts(
-            files_tasks,
-        )
-
-        logger.info(results)
-
-        exceptions = [exc for exc in results if isinstance(exc, Exception)]
-        if len(exceptions) > 0:
-            raise ExceptionGroup("", exceptions)  # noqa: F821
-
+    async with remote_files(videos_or_images, use_proxy=use_proxy, request_headers=request_headers) as files:
+        flags = [video for _, video in videos_or_images]
         if time_range is not None:
-            videos = [file for index, file in enumerate(results) if videos_or_images[index][1]]
+            videos = [file for file, video in zip(files, flags) if video]
             if not videos:
                 raise ValueError("По ссылке нет видео для обрезки.")
             with tempfile.TemporaryDirectory(prefix="link_clip_") as directory:
@@ -179,74 +173,38 @@ async def download_and_send_medias(
                     paths.append(str(output))
                 return await send_media_files(message, paths, caption=caption)
 
-        if describe_images:
-            image_paths = [
-                Path(file.name)
-                for index, file in enumerate(results)
-                if not isinstance(file, BaseException)
-                and not videos_or_images[index][1]
-            ]
-            description = await describe_image_files(image_paths)
-            caption = append_image_description(caption, description)
-
-        medias = [
-            InputMediaPhoto(
-                file,
-                caption=caption if i == 0 else None,
-                parse_mode="HTML" if i == 0 and caption else None,
-            )
-            if not videos_or_images[i][1]
-            else InputMediaVideo(
-                file,
-                supports_streaming=True,
-                caption=caption if i == 0 else None,
-                parse_mode="HTML" if i == 0 and caption else None,
-            )
-            for i, file in enumerate(results)
-            if not isinstance(file, BaseException)
-        ]
-
-        reply_markup = None
-        if len(videos_or_images) == 1:
-            assert not isinstance(results[0], BaseException)
-            results[0].seek(0)
-            if videos_or_images[0][1]:
-                if transcription_enabled:
-                    link_id = uuid.uuid4().hex
-                    repository.db.saved_links.add(link_id, videos_or_images[0][0])
-                    await repository.save()
-                    reply_markup = _build_trans_markup(
-                        f"download:trans|no_ydl_{link_id}"
-                    )
-
-                sent = await message.reply_video(
-                    results[0],
-                    allow_sending_without_reply=True,
-                    supports_streaming=True,
-                    disable_notification=True,
-                    reply_markup=reply_markup,
-                    caption=caption,
-                    parse_mode="HTML" if caption else None,
-                )
-            else:
-                sent = await message.reply_photo(
-                    results[0],
-                    allow_sending_without_reply=True,
-                    disable_notification=True,
-                    caption=caption,
-                    parse_mode="HTML" if caption else None,
-                )
-            return thumbnail_id(sent)
-        return await _send_gallery(message, medias, caption, retries_count)
-
-    finally:
-        await asyncio.gather(
-            *[
-                task.__aexit__(None, None, None)
-                for task in files_tasks
-            ],
-            return_exceptions=True,
+        # Direct CDN URLs may require headers, so their manual transcription
+        # button is optional even when automatic summaries are enabled.
+        manual_url = videos_or_images[0][0] if transcription_enabled and flags == [True] else None
+        return await send_media_files(
+            message, [file.name for file in files], retries_count, caption, describe_images,
+            repository=repository, video_flags=flags, manual_url=manual_url,
         )
+
+
+async def send_video_file(
+    message, path: Path, caption, *, repository=None, manual_url=None,
+    filename=None, duration=None, via_ydl=False, **options,
+):
+    auto = video_summary.enabled(repository, message.chat_id) and video_summary.reserve(path, duration)
+    reply_markup = None
+    if not auto and manual_url:
+        link_id = uuid.uuid4().hex
+        repository.db.saved_links.add(link_id, manual_url)
+        await repository.save()
+        prefix = "" if via_ydl else "no_ydl_"
+        reply_markup = _build_trans_markup(f"download:trans|{prefix}{link_id}")
+
+    with path.open("rb") as file:
+        sent = await message.reply_video(
+            InputFile(file, filename=filename) if filename else file,
+            allow_sending_without_reply=True, supports_streaming=True,
+            caption=caption, parse_mode="HTML" if caption else None,
+            reply_markup=reply_markup, **options,
+        )
+    if auto and sent is not None:
+        await video_summary.update_video_caption(sent, path, caption or "")
+    return sent, auto
 
 
 async def send_media_files(
@@ -255,70 +213,50 @@ async def send_media_files(
     retries_count: int = 5,
     caption: str | None = None,
     describe_images: bool = False,
+    *,
+    repository: Repository | None = None,
+    video_flags: list[bool] | None = None,
+    manual_url: str | None = None,
 ):
-    logger.info("Отправляется медиа: %s", len(media_paths))
-
+    paths = [Path(path) for path in media_paths]
+    flags = video_flags if video_flags is not None else [is_video_file(path) for path in paths]
     if describe_images:
-        image_paths = [
-            Path(media_path)
-            for media_path in media_paths
-            if not is_video_file(media_path)
-        ]
-        description = await describe_image_files(image_paths)
+        description = await describe_image_files([p for p, video in zip(paths, flags) if not video])
         caption = append_image_description(caption, description)
 
-    if len(media_paths) == 1:
-        with open(media_paths[0], "rb") as file:
-            if is_video_file(media_paths[0]):
-                sent = await message.reply_video(
-                    file,
-                    allow_sending_without_reply=True,
-                    supports_streaming=True,
-                    disable_notification=True,
-                    caption=caption,
-                    parse_mode="HTML" if caption else None,
-                )
-            else:
+    if len(paths) == 1:
+        if flags[0]:
+            sent, _ = await send_video_file(
+                message, paths[0], caption, repository=repository, manual_url=manual_url, disable_notification=True,
+            )
+        else:
+            with paths[0].open("rb") as file:
                 sent = await message.reply_photo(
-                    file,
-                    allow_sending_without_reply=True,
-                    disable_notification=True,
-                    caption=caption,
-                    parse_mode="HTML" if caption else None,
+                    file, allow_sending_without_reply=True, disable_notification=True,
+                    caption=caption, parse_mode="HTML" if caption else None,
                 )
-
         return thumbnail_id(sent)
 
-    medias: list[InputMediaPhoto | InputMediaVideo] = []
-
     with ExitStack() as stack:
-        for index, media_path in enumerate(media_paths):
-            file = stack.enter_context(open(media_path, "rb"))
-            if is_video_file(media_path):
-                media = InputMediaVideo(
-                    file,
-                    supports_streaming=True,
-                    caption=caption if index == 0 else None,
-                    parse_mode="HTML" if index == 0 and caption else None,
-                )
-            else:
-                media = InputMediaPhoto(
-                    file,
-                    caption=caption if index == 0 else None,
-                    parse_mode="HTML" if index == 0 and caption else None,
-                )
-
+        medias = []
+        for index, (path, video) in enumerate(zip(paths, flags, strict=True)):
+            file = stack.enter_context(path.open("rb"))
+            options = dict(caption=caption if index == 0 else None,
+                           parse_mode="HTML" if index == 0 and caption else None)
+            media = (InputMediaVideo(file, supports_streaming=True, **options)
+                     if video else InputMediaPhoto(file, **options))
             medias.append(media)
+        return await _send_gallery(message, medias, caption, retries_count, paths, repository)
 
-        return await _send_gallery(message, medias, caption, retries_count)
 
-
-async def _send_gallery(message, medias, caption, retries_count):
+async def _send_gallery(message, medias, caption, retries_count, paths, repository):
     slideshow = await send_photo_slideshow(message, medias, caption)
     if slideshow is not None:
         return thumbnail_id(slideshow)
     preview = None
     groups = media_group_chunks(medias)
+    delivered = []
+    offset = 0
     for index, group in enumerate(groups):
         for _ in range(retries_count):
             try:
@@ -330,7 +268,18 @@ async def _send_gallery(message, medias, caption, retries_count):
             else:
                 if preview is None:
                     preview = next((thumb for msg in sent if (thumb := thumbnail_id(msg))), None)
+                for pos, (media, msg) in enumerate(zip(group, sent)):
+                    if isinstance(media, InputMediaVideo):
+                        delivered.append((msg, paths[offset + pos], media.caption or ""))
                 break
+        offset += len(group)
         if index + 1 < len(groups):
             await asyncio.sleep(2)
+
+    # Finish sending all chunks before analysis, outside the upload retry loop.
+    if delivered and video_summary.enabled(repository, message.chat_id):
+        await asyncio.gather(*(
+            video_summary.update_video_caption(msg, path, original)
+            for msg, path, original in delivered if video_summary.reserve(path)
+        ))
     return preview
