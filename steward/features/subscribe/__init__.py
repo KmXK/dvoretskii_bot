@@ -78,6 +78,8 @@ class SubscribeFeature(Feature):
             await self.paginate(ctx, "subs", metadata=str(ctx.chat_id))
         else:
             prompt = f"В этом чате пока нет подписок. {prompt}"
+        if ctx.chat_id == ctx.user_id:
+            prompt += "\nНовости из групп и планы встреч — /news."
         await ctx.message.reply_text(
             prompt, reply_markup=ForceReply(selective=True),
             reply_to_message_id=ctx.message.message_id,

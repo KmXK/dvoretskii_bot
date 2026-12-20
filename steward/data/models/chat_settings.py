@@ -23,3 +23,4 @@ class ChatSettings:
     # Message ID to opaque Mini App reference (w = widget, p = photo).
     crypto_cards: dict[str, str] = field(default_factory=dict)
     crypto: CryptoPreferences = field(default_factory=CryptoPreferences)
+    news_subscribers: set[int] = field(default_factory=set)

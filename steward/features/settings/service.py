@@ -194,6 +194,12 @@ def cards(repo, chat_id, user_id):
             count = sum(x.chat_id == chat_id for x in collection)
             automation = active and count > 0
             status = f"Записей {count}"
+        if key == "news":
+            automation = active and any(
+                s.news_subscribers and (s.chat_id == chat_id if chat_id < 0 else chat_id in s.news_subscribers)
+                for s in repo.db.chat_settings
+            )
+            status = "Подписки в личке · /news"
         automatic = entry.automatic
         if key == "rule":
             automation = active and any(chat_id in r.chats for r in repo.db.rules)

@@ -47,6 +47,8 @@ MONITORS = (
     Entry("ban.BanFeature", "ban", "moderation", 1,
           section="manage", title="Блокировка участников"),
     Entry("ban.BanEnforcerFeature", "banenforcer", shares="ban"),
+    Entry("news.NewsFeature", "news", "ai", 7,
+          section="ai", title="Новости беседы в личке", automatic=True),
     Entry("admin_stats.AdminStatsFeature", "adminstats"),
     Entry("ai_related.AiRelatedFeature", "airelated", "ai", 3,
           section="ai", title="Продолжение диалога с ИИ", automatic=True),

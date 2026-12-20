@@ -45,6 +45,7 @@ from steward.dynamic_rewards import DynamicRewardChecker, ensure_dynamic_rewards
 from steward.bot.inline_hints_updater import InlineHintsUpdater
 from steward.data.repository import Repository
 from steward.features.crypto import CryptoFeature
+from steward.features.news import NewsFeature
 from steward.handlers.handler import Handler
 from steward.helpers.command_validation import ValidationArgumentsError, validate_command_msg
 from steward.helpers.curse_debt import initialize_curse_debts, today_msk
@@ -260,6 +261,9 @@ class Bot:
                 logging.exception(e)
 
         async def post_stop(*_):
+            for handler in self.handlers:
+                if isinstance(handler, NewsFeature):
+                    await handler.stop()
             if avatar_task:
                 avatar_task.cancel()
                 with suppress(asyncio.CancelledError):
@@ -633,9 +637,12 @@ class Bot:
                 user.chat_ids.remove(chat_id)
                 changed = True
         for settings in self.repository.db.chat_settings:
-            if settings.chat_id == chat_id and user_id in settings.chat_admins:
-                settings.chat_admins.discard(user_id)
-                changed = True
+            if settings.chat_id != chat_id:
+                continue
+            for members in (settings.chat_admins, settings.news_subscribers):
+                if user_id in members:
+                    members.discard(user_id)
+                    changed = True
         if changed:
             await self.repository.save()
 
