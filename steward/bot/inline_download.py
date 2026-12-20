@@ -90,7 +90,7 @@ from steward.features.download.yt import (
     resolve_instagram_medias,
     resolve_threads_medias,
 )
-from steward.features.voice_video.transcription import create_transcription_reply
+from steward.features.download.tiktok_summary import MAX_BYTES, MAX_SECONDS, update_tiktok_caption
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.media import fetch_tg_file_to, is_video_file
 from steward.metrics import ContextMetrics
@@ -98,9 +98,7 @@ from steward.metrics import ContextMetrics
 logger = logging.getLogger(__name__)
 
 _MEDIA_LIMIT = 10
-_TRANSCRIBE_MAX_DURATION_SEC = 2 * 60
 _CHOSEN_CTX_MAX = 500
-_EXISTING_CAPTION_KEEP_LIMIT = 250
 _INLINE_QUERY_WAIT_SECONDS = 3
 _PENDING_CTX_MAX = 500
 _PENDING_CALLBACK_PREFIX = "inline:pending|"
@@ -632,8 +630,7 @@ def _to_results(
             ))
             if (
                 key == "tiktok"
-                and m.duration is not None
-                and m.duration <= _TRANSCRIBE_MAX_DURATION_SEC
+                and (not m.duration or m.duration <= MAX_SECONDS)
             ):
                 if len(_chosen_ctx) >= _CHOSEN_CTX_MAX:
                     _chosen_ctx.pop(next(iter(_chosen_ctx)))
@@ -800,9 +797,7 @@ async def handle_inline_download(
 
 
 class _InlineCaptionMessage:
-    """Message-подобный адаптер: create_transcription_reply умеет стримить
-    саммари в caption через .edit_caption — здесь это редактирование
-    inline-сообщения по inline_message_id."""
+    """Keep the original inline keyboard when updating a TikTok caption."""
 
     def __init__(
         self,
@@ -907,6 +902,12 @@ async def _finish_pending_result(
     )
 
     await _save_pending_preview(pending, media)
+    if media.kind == "video" and (not media.duration or media.duration <= MAX_SECONDS):
+        source = find_supported_url(pending.url)
+        if source and source[1] == "tiktok":
+            await _summarize_inline(
+                bot, inline_message_id, media, _ready_markup(pending.url, len(medias), pending.chat_type),
+            )
 
 
 async def _save_pending_preview(pending, media):
@@ -1035,37 +1036,21 @@ async def handle_chosen_inline_result(
     if ctx is None or not chosen.inline_message_id:
         return bool(preview)
 
+    return await _summarize_inline(bot, chosen.inline_message_id, ctx, _source_markup(ctx.url))
+
+
+async def _summarize_inline(bot, inline_id, ctx, markup):
     try:
         check_limit(_TIKTOK_AUTO_LIMIT, 2, Duration.MINUTE)
     except BucketFullException:
-        logger.info("inline auto-transcribe rate-limited")
         return False
 
-    logger.info("inline транскрибация для %s", ctx.url)
-    with tempfile.TemporaryDirectory(prefix="inline_trans_") as dir:
-        video_path = Path(dir) / "video.mp4"
-        await fetch_tg_file_to(bot, ctx.file_id, video_path)
-
-        adapter = _InlineCaptionMessage(
-            bot, chosen.inline_message_id, _source_markup(ctx.url)
-        )
-        # Длинное описание не оставляем — иначе расшифровке не хватит места
-        # в caption и create_transcription_reply уйдёт в reply-флоу, которого
-        # у inline-сообщений нет.
-        existing = (
-            ctx.caption
-            if ctx.caption and len(ctx.caption) <= _EXISTING_CAPTION_KEEP_LIMIT
-            else ""
-        )
-        await create_transcription_reply(
-            repository,
-            adapter,
-            video_path,
-            speaker_user_id=None,
-            speaker_username=None,
-            speaker_fallback_name=None,
-            speaker_first_name=None,
-            caption_message=adapter,
-            existing_caption_html=existing,
-        )
+    with tempfile.TemporaryDirectory(prefix="inline_trans_") as folder:
+        path = Path(folder) / "video.mp4"
+        try:
+            await fetch_tg_file_to(bot, ctx.file_id, path, max_bytes=MAX_BYTES)
+        except Exception as error:
+            logger.warning("Cannot fetch inline video for summary (%s)", type(error).__name__)
+            return False
+        await update_tiktok_caption(_InlineCaptionMessage(bot, inline_id, markup), path, ctx.caption or "")
     return True

@@ -50,7 +50,7 @@ class AutoVideoTranscriptionFeature(Feature):
 
     settings_slug = "autovideo"
     settings_label = "Автотранскрибация видео"
-    description = "Автоматически расшифровывать короткие скачанные видео"
+    description = "Кратко описывать TikTok по кадрам и речи до 2 минут и 50 МиБ"
 
 
 def _parse_output_options(options: str) -> tuple[bool, bool] | None:

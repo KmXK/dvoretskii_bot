@@ -42,7 +42,7 @@ from steward.features.download.callbacks import (
     send_media_files,
 )
 from steward.features.transcribe import AutoVideoTranscriptionFeature
-from steward.features.voice_video.transcription import create_transcription_reply
+from steward.features.download.tiktok_summary import MAX_BYTES, MAX_SECONDS, update_tiktok_caption
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.video_trim import range_from_link_message, trim_audio, trim_video
 from steward.helpers.media import (
@@ -53,7 +53,6 @@ from steward.helpers.media import (
 )
 
 _TIKTOK_AUTO_LIMIT = "TIKTOK_AUTO_TRANSCRIBE"
-_TIKTOK_AUTO_MAX_DURATION_SEC = 5 * 60
 
 logger = logging.getLogger("download_controller")
 yt_logger = logging.getLogger("youtube_dl")
@@ -222,23 +221,7 @@ async def _auto_transcribe_short_video(
     info: Any,
     existing_caption_html: str = "",
 ) -> None:
-    """Стримим расшифровку + саммари прямо в caption видео.
-    Если в caption не влезает — `create_transcription_reply` сам падает в
-    режим отдельного reply-сообщения. Плюс топ-3 комментариев отдельным reply."""
-    try:
-        await create_transcription_reply(
-            repository,
-            sent_video_msg,
-            Path(filepath),
-            speaker_user_id=None,
-            speaker_username=None,
-            speaker_fallback_name=None,
-            speaker_first_name=None,
-            caption_message=sent_video_msg,
-            existing_caption_html=existing_caption_html,
-        )
-    except Exception as e:
-        logger.warning("auto transcription for short tiktok failed: %s", e)
+    await update_tiktok_caption(sent_video_msg, Path(filepath), existing_caption_html)
 
     top_html = _top_comments_html(info, 3)
     if top_html:
@@ -956,8 +939,8 @@ def make_video_loader(
             will_auto_transcribe = False
             if (
                 auto_transcription_enabled
-                and duration is not None
-                and duration < _TIKTOK_AUTO_MAX_DURATION_SEC
+                and (not duration or duration <= MAX_SECONDS)
+                and Path(filepath).stat().st_size <= MAX_BYTES
             ):
                 try:
                     check_limit(_TIKTOK_AUTO_LIMIT, 2, Duration.MINUTE)

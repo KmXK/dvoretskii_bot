@@ -248,3 +248,23 @@ async def generate_image(prompt: str, reference: bytes | None = None) -> bytes |
             if status not in (401, 403, 429):
                 break
     return None
+
+
+async def transcribe_mp3(audio: bytes) -> str | None:
+    """Return None on provider failure so the caller can use the existing STT pool."""
+    keys = configured_keys()
+    if not keys:
+        return None
+    start = next(_requests) % len(keys)
+    for key in keys[start:] + keys[:start]:
+        try:
+            async with AsyncOpenAI(
+                api_key=key, base_url="https://api.openai.com/v1", timeout=20, max_retries=0,
+            ) as client:
+                result = await client.audio.transcriptions.create(
+                    model="gpt-transcribe", file=("clip.mp3", audio, "audio/mpeg"),
+                )
+                return result.text.strip()
+        except Exception as error:
+            logger.warning("OpenAI transcription failed (%s)", type(error).__name__)
+    return None
