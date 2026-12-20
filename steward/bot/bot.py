@@ -639,10 +639,12 @@ class Bot:
         for settings in self.repository.db.chat_settings:
             if settings.chat_id != chat_id:
                 continue
-            for members in (settings.chat_admins, settings.news_subscribers):
-                if user_id in members:
-                    members.discard(user_id)
-                    changed = True
+            if user_id in settings.chat_admins:
+                settings.chat_admins.discard(user_id)
+                changed = True
+            if user_id in settings.news_subscribers:
+                settings.unsubscribe_news(user_id)
+                changed = True
         if changed:
             await self.repository.save()
 

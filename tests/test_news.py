@@ -31,7 +31,7 @@ def feature(monkeypatch):
     handler.bot.get_chat_member.return_value = SimpleNamespace(status="member")
     monkeypatch.setattr(news, "_WINDOW", 0)
     monkeypatch.setattr(news, "make_text_query", AsyncMock(
-        return_value='{"id": 1, "summary": "Миша предложил встретиться в 19:00 <парк>."}'
+        return_value='{"id": 1, "kind": "meeting", "summary": "Миша предложил встретиться в 19:00 <парк>."}'
     ))
     return handler
 
@@ -50,8 +50,10 @@ async def open_menu(feature, chat_id=USER):
 
 async def click(feature, ctx, data):
     query = MagicMock(data=data, message=ctx.message, from_user=ctx.message.from_user)
+    ctx.message.chat.send_message = AsyncMock()
     query.edit_message_text = AsyncMock()
     query.answer = AsyncMock()
+    ctx.update.message_reaction = None
     ctx.update.message = None
     ctx.update.callback_query = query
     callback = CallbackBotContext(ctx.repository, ctx.bot, ctx.client, ctx.update, ctx.tg_context, ctx.metrics, query)
@@ -63,6 +65,9 @@ async def test_real_private_menu_buttons_persist_and_remove(feature):
     ctx, markup = await open_menu(feature)
     button, = markup.inline_keyboard[0]
     assert "Подписаться · Друзья <&>" == button.text
+    options = await click(feature, ctx, button.callback_data)
+    button = options.edit_message_text.await_args.kwargs["reply_markup"].inline_keyboard[1][0]
+    assert "стандартным" in button.text
     query = await click(feature, ctx, button.callback_data)
     reply = query.edit_message_text.await_args.kwargs
     assert "Новости бесед" in visible_text(reply["text"], reply["parse_mode"])
@@ -128,18 +133,22 @@ async def test_batch_one_ai_query_per_group_with_caption_link_and_no_repeat(feat
     assert [c.kwargs["chat_id"] for c in calls] == [USER, USER + 1]
     result = calls[0].kwargs
     assert result["reply_markup"].inline_keyboard[0][0].url == "https://t.me/friends/1"
+    assert result["disable_notification"] is False
     assert "19:00 <парк>" in visible_text(result["text"], result["parse_mode"])
     await message(feature)
     await drain(feature)
-    assert feature.bot.send_message.await_count == 5
+    assert feature.bot.send_message.await_count == 3
     await message(feature)
     await drain(feature)
-    assert feature.bot.send_message.await_count == 5
+    assert feature.bot.send_message.await_count == 3
     payload = json.loads(news.make_text_query.await_args.args[2][0][1])
-    assert "Миша" in payload["previous"]
+    assert "Миша" in payload["previous"][0]
 
 
-@pytest.mark.parametrize("answer", ["{}", "ошибка", '{"id":77,"summary":"чужой текст"}'])
+@pytest.mark.parametrize("answer", [
+    "{}", "ошибка", '{"id":77,"kind":"meeting","summary":"чужой текст"}',
+    '{"id":1,"kind":"unknown","summary":"шум"}', '{"id":1,"summary":"без типа"}',
+])
 async def test_no_news_or_invalid_result_stays_silent(feature, answer):
     subscribers(feature).add(USER)
     news.make_text_query.return_value = answer
@@ -166,7 +175,7 @@ async def test_access_rechecked_before_delivery(feature, action):
             feature.bot.get_chat_member.side_effect = TelegramError("timeout")
         if action == "blocked":
             feature.bot.send_message.side_effect = Forbidden("blocked")
-        return '{"id": 1, "summary": "Парк"}'
+        return '{"id": 1, "kind": "meeting", "summary": "Парк"}'
 
     news.make_text_query.side_effect = summarize
     await drain(feature)
@@ -178,12 +187,15 @@ async def test_access_rechecked_before_delivery(feature, action):
 async def test_departure_before_timer_removes_subscription(feature):
     subscribers(feature).add(USER)
     await message(feature)
+    settings = feature.repository.chat_settings_for(CHAT_ID)
+    settings.news_prompts[str(USER)] = "Только поездки"
     update = MagicMock(chat_member=None)
     update.effective_chat.id = CHAT_ID
     update.message.left_chat_member.id = USER
     await Bot([feature], feature.repository, MagicMock())._member_left(update, None)
     await drain(feature)
     assert not subscribers(feature)
+    assert not settings.news_prompts
     news.make_text_query.assert_not_called()
 
 
@@ -206,11 +218,7 @@ async def test_stop_cancels_pending_timer(feature, monkeypatch):
     news.make_text_query.assert_not_awaited()
 
 
-async def test_dispatcher_respects_group_setting_and_keeps_routing(feature, monkeypatch):
-    from steward.session import session_registry
-
-    monkeypatch.setattr(session_registry, "sessions", {})
-    monkeypatch.setattr(session_registry, "session_last_activity", {})
+async def test_dispatcher_respects_group_setting_and_keeps_routing(feature, isolated_sessions):
     repo = feature.repository
     subscribers(feature).add(USER)
     next_handler = MagicMock(only_for_admin=False, only_for_chat_admin=False, capability=None)
@@ -232,3 +240,122 @@ async def test_dispatcher_respects_group_setting_and_keeps_routing(feature, monk
     assert next_handler.chat.await_count == 2
     feature.bot.send_message.assert_awaited_once()
     assert feature.bot.send_message.await_args.kwargs["reply_markup"] is None
+
+
+def option(query, label):
+    reply = query.edit_message_text.await_args.kwargs
+    visible_text(reply["text"], reply["parse_mode"])
+    return next(b.callback_data for row in reply["reply_markup"].inline_keyboard for b in row if label in b.text)
+
+
+async def begin_prompt(feature):
+    ctx, markup = await open_menu(feature)
+    button = markup.inline_keyboard[0][-1]
+    options = await click(feature, ctx, button.callback_data)
+    await click(feature, ctx, option(options, "инструкцию"))
+    assert "/stop" in ctx.message.chat.send_message.await_args.args[0]
+    return options
+
+
+async def answer_prompt(feature, body):
+    from steward.session.session_registry import try_get_session_handler
+
+    ctx = (make_context("stop", chat_id=USER, repo=feature.repository) if body == "/stop"
+           else make_text_context(body, chat_id=USER, repo=feature.repository))
+    ctx.update.message_reaction = None
+    ctx.bot = feature.bot
+    session = try_get_session_handler(ctx.update)
+    assert session and await session.chat(ctx)
+    return ctx
+
+
+@pytest.fixture
+def isolated_sessions(monkeypatch):
+    from steward.session import session_registry
+
+    monkeypatch.setattr(session_registry, "sessions", {})
+    monkeypatch.setattr(session_registry, "session_last_activity", {})
+
+
+async def test_personal_prompt_subscribe_edit_reset_and_persist(feature, isolated_sessions):
+    settings = feature.repository.chat_settings_for(CHAT_ID)
+    prompt = "Только совместные поездки. Две строки <без эмодзи> & время."
+    await begin_prompt(feature)
+    assert not subscribers(feature)
+    await answer_prompt(feature, "x" * 1001)
+    assert not subscribers(feature)
+    await answer_prompt(feature, prompt)
+    assert subscribers(feature) == {USER}
+    data = json.loads(json.dumps(serialize_to_dict(feature.repository.db), cls=JsonEncoder))
+    assert parse_from_dict(data).chat_settings[0].news_prompts == {str(USER): prompt}
+    del data["chat_settings"][0]["news_prompts"]
+    assert parse_from_dict(data).chat_settings[0].news_prompts == {}
+
+    options = await begin_prompt(feature)
+    reply = options.edit_message_text.await_args.kwargs
+    assert prompt in visible_text(reply["text"], reply["parse_mode"])
+    await answer_prompt(feature, "  Кино одним предложением  ")
+    assert settings.news_prompts[str(USER)] == "Кино одним предложением"
+    ctx, markup = await open_menu(feature)
+    options = await click(feature, ctx, markup.inline_keyboard[0][1].callback_data)
+    await click(feature, ctx, option(options, "Вернуть стандартный"))
+    assert settings.news_prompts == {}
+    assert subscribers(feature) == {USER}
+
+
+@pytest.mark.parametrize("reason", ["cancel", "left", "disabled"])
+async def test_cancel_or_revoke_during_prompt(feature, isolated_sessions, reason):
+    await begin_prompt(feature)
+    if reason == "left":
+        feature.bot.get_chat_member.return_value = SimpleNamespace(status="left")
+    if reason == "disabled":
+        change_feature(feature.repository, CHAT_ID, "news", False)
+    await answer_prompt(feature, "/stop" if reason == "cancel" else "Только планы")
+    assert not subscribers(feature)
+    assert not feature.repository.chat_settings_for(CHAT_ID).news_prompts
+
+
+async def test_personal_filters_separate_delivery_sound_and_context(feature):
+    subscribers(feature).update([USER, USER + 1, USER + 2])
+    settings = feature.repository.chat_settings_for(CHAT_ID)
+    settings.news_prompts[str(USER)] = "Кино в одну строку"
+    settings.news_prompts[str(USER + 1)] = "Только поездки"
+    history = {}
+
+    async def select(group, model, messages, system, **kwargs):
+        payload = json.loads(messages[0][1])
+        pref = payload["preferences"]
+        history[pref] = payload["previous"]
+        if pref == "Кино в одну строку":
+            return '{"id":2,"kind":"news","summary":"Вышел трейлер."}'
+        if pref == "Только поездки":
+            return "{}"
+        assert pref == news._DEFAULT
+        return '{"id":1,"kind":"meeting","summary":"Идут в парк."}'
+
+    news.make_text_query.side_effect = select
+    for _ in range(2):
+        await message(feature)
+        await message(feature, "Вышел трейлер", mid=2)
+        await drain(feature)
+    calls = feature.bot.send_message.await_args_list
+    assert len(calls) == 2
+    received = {c.kwargs["chat_id"]: c.kwargs for c in calls}
+    assert received[USER]["disable_notification"] is True
+    assert received[USER]["reply_markup"].inline_keyboard[0][0].url.endswith("/2")
+    assert received[USER + 2]["disable_notification"] is False
+    assert history == {"Кино в одну строку": ["Вышел трейлер."], "Только поездки": [],
+                       news._DEFAULT: ["Идут в парк."]}
+
+
+async def test_changed_prompt_during_generation_discards_old_result(feature):
+    subscribers(feature).add(USER)
+
+    async def select(*args, **kwargs):
+        feature.repository.chat_settings_for(CHAT_ID).news_prompts[str(USER)] = "Только концерты"
+        return '{"id":1,"kind":"meeting","summary":"Идут в парк."}'
+
+    news.make_text_query.side_effect = select
+    await message(feature)
+    await drain(feature)
+    feature.bot.send_message.assert_not_called()

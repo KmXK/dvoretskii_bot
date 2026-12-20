@@ -24,3 +24,8 @@ class ChatSettings:
     crypto_cards: dict[str, str] = field(default_factory=dict)
     crypto: CryptoPreferences = field(default_factory=CryptoPreferences)
     news_subscribers: set[int] = field(default_factory=set)
+    news_prompts: dict[str, str] = field(default_factory=dict)
+
+    def unsubscribe_news(self, user_id: int):
+        self.news_subscribers.discard(user_id)
+        self.news_prompts.pop(str(user_id), None)
