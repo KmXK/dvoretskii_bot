@@ -4,6 +4,7 @@ import json
 import logging
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
+from uuid import uuid4
 
 from telegram.error import Forbidden, TelegramError
 
@@ -16,6 +17,7 @@ from steward.helpers.ai import Model, make_text_query
 logger = logging.getLogger(__name__)
 _WINDOW = 300
 _PAGE = 8
+_MAX_SUBSCRIPTIONS = 5
 _DEFAULT = "Только планы встреч и важные новости, которые касаются участников. Кратко, в 1–3 предложениях."
 _PROMPT = """Ты отбираешь новости беседы для отсутствующего участника. Лучше промолчать, чем отвлечь зря.
 Входной JSON содержит пожелания получателя preferences, недавние уведомления previous и новые messages.
@@ -64,6 +66,7 @@ class Highlight:
     summary: str
     link: str | None
     meeting: bool
+    message_id: int
 
 
 async def _summarize(batch: Batch, preferences: str, previous: tuple[str, ...]) -> Highlight | None:
@@ -90,7 +93,7 @@ async def _summarize(batch: Batch, preferences: str, previous: tuple[str, ...]) 
         return None
     if result.get("kind") not in ("meeting", "news"):
         return None
-    return Highlight(summary.strip(), links[result["id"]], result["kind"] == "meeting")
+    return Highlight(summary.strip(), links[result["id"]], result["kind"] == "meeting", result["id"])
 
 
 class NewsFeature(Feature):
@@ -101,7 +104,7 @@ class NewsFeature(Feature):
         super().__init__()
         self.pending: dict[int, Batch] = {}
         self.tasks: dict[asyncio.Task, Batch] = {}
-        self.previous: dict[tuple[int, int], tuple[str, ...]] = {}
+        self.previous: dict[tuple[int, int, str], tuple[str, ...]] = {}
         self._queries = asyncio.Semaphore(3)
 
     async def stop(self):
@@ -143,22 +146,25 @@ class NewsFeature(Feature):
             "Проверяю новые сообщения раз в пять минут. Для каждой беседы можно задать темы и формат.",
         ]
         for chat, member in zip(current, checks):
-            subscribed = ctx.user_id in self.repository.chat_settings_for(chat.id).news_subscribers
-            if member is not True and not subscribed:
+            subscriptions = self.repository.chat_settings_for(chat.id).news_for(ctx.user_id)
+            if member is not True and not subscriptions:
                 continue
             enabled = self.repository.is_capability_enabled(chat.id, type(self))
-            if not enabled and not subscribed:
+            if not enabled and not subscriptions:
                 hints.append(f"В «{chat.name}» новости выключены. Администратор может включить их через /settings news.")
                 continue
-            if subscribed:
+            if len(subscriptions) == 1:
                 label = "Отписаться" if enabled and member else "На паузе · Отписаться"
                 keyboard.append_row(
-                    self.cb("news:set").button(f"{label} · {chat.name[:32]}", group=chat.id, mode="off", page=page),
+                    self.cb("news:remove").button(
+                        f"{label} · {chat.name[:32]}", group=chat.id, key=next(iter(subscriptions)), page=page,
+                    ),
                     self.cb("news:options").button("Настроить", group=chat.id, page=page),
                 )
             else:
+                label = f"Подписки ({len(subscriptions)})" if subscriptions else "Подписаться"
                 keyboard.append_row(self.cb("news:options").button(
-                    f"Подписаться · {chat.name[:40]}", group=chat.id, page=page,
+                    f"{label} · {chat.name[:40]}", group=chat.id, page=page,
                 ))
         if not keyboard.rows and len(hints) == 2:
             hints.append("Нет доступных бесед. Напиши что-нибудь в общей группе, где я вижу сообщения.")
@@ -184,36 +190,78 @@ class NewsFeature(Feature):
             return chat
         return None
 
+    def _mine(self, ctx, group):
+        if ctx.chat_id != ctx.user_id or group not in {c.id for c in self._groups(ctx.user_id)}:
+            return {}
+        return self.repository.chat_settings_for(group).news_for(ctx.user_id)
+
     @on_callback("news:options", schema="<group:int>|<page:int>")
     async def options(self, ctx, group, page):
+        subscriptions = self._mine(ctx, group)
         chat = await self._available(ctx, group)
         if not chat:
-            return await ctx.toast("Проверь участие и настройки беседы.", alert=True)
-        settings = self.repository.chat_settings_for(group)
-        current = settings.news_prompts.get(str(ctx.user_id))
-        subscribed = ctx.user_id in settings.news_subscribers
-        buttons = [self.cb("news:write").button(
-            "Изменить инструкцию" if current else "Написать свою инструкцию", group=group,
-        )]
-        if current or not subscribed:
-            buttons.append(self.cb("news:set").button(
-                "Вернуть стандартный отбор" if current else "Подписаться со стандартным отбором",
-                mode="reset" if current else "on", group=group, page=page,
-            ))
+            if not subscriptions:
+                return await ctx.toast("Проверь участие и настройки беседы.", alert=True)
+            buttons = [self.cb("news:remove").button(
+                f"Удалить · {(prompt or _DEFAULT)[:36]}", group=group, key=key, page=page,
+            ) for key, prompt in subscriptions.items()]
+            buttons.append(self.cb("news:page").button("← К беседам", page=page))
+            return await ctx.edit("Беседа недоступна. Можно отписаться.", keyboard=Keyboard.column(*buttons))
+        if len(subscriptions) <= 1:
+            return await self._card(ctx, chat, subscriptions, next(iter(subscriptions), "new"), page)
+        buttons = [self.cb("news:card").button(
+            f"{i}. {' '.join((prompt or _DEFAULT).split())[:45]}", group=group, key=key, page=page,
+        ) for i, (key, prompt) in enumerate(subscriptions.items(), 1)]
+        if len(subscriptions) < _MAX_SUBSCRIPTIONS:
+            buttons.append(self.cb("news:write").button("＋ Ещё подписка", group=group, key="new"))
         buttons.append(self.cb("news:page").button("← К беседам", page=page))
+        await ctx.edit(text.join(text.bold(chat.name), "Выбери подписку, чтобы изменить или удалить её.",
+                                 sep="\n\n"), keyboard=Keyboard.column(*buttons))
+
+    @on_callback("news:card", schema="<group:int>|<key:str>|<page:int>")
+    async def card(self, ctx, group, key, page):
+        chat = await self._available(ctx, group)
+        subscriptions = self._mine(ctx, group)
+        if not chat or key not in subscriptions:
+            return await ctx.toast("Подписка недоступна.")
+        await self._card(ctx, chat, subscriptions, key, page)
+
+    async def _card(self, ctx, chat, subscriptions, key, page):
+        current = subscriptions.get(key)
+        buttons = [self.cb("news:write").button(
+            "Изменить инструкцию" if current else "Написать свою инструкцию", group=chat.id, key=key,
+        )]
+        if current is None:
+            buttons.append(self.cb("news:set").button(
+                "Подписаться со стандартным отбором", mode="on", group=chat.id, page=page,
+            ))
+        else:
+            if current and "" not in subscriptions.values():
+                buttons.append(self.cb("news:reset").button(
+                    "Вернуть стандартный отбор", group=chat.id, key=key, page=page,
+                ))
+            if len(subscriptions) == 1:
+                buttons.append(self.cb("news:write").button("＋ Ещё подписка", group=chat.id, key="new"))
+            buttons.append(self.cb("news:remove").button("Удалить подписку", group=chat.id, key=key, page=page))
+        if len(subscriptions) > 1:
+            buttons.append(self.cb("news:options").button("← К подпискам", group=chat.id, page=page))
+        else:
+            buttons.append(self.cb("news:page").button("← К беседам", page=page))
         await ctx.edit(text.join(
             text.bold(chat.name), "Твоя инструкция" if current else "Стандартный отбор",
             current or _DEFAULT, "ИИ получит инструкцию вместе с новыми сообщениями беседы.",
             sep="\n\n",
         ), keyboard=Keyboard.column(*buttons))
 
-    @on_callback("news:write", schema="<group:int>")
-    async def write(self, ctx, group):
+    @on_callback("news:write", schema="<group:int>|<key:str>")
+    async def write(self, ctx, group, key):
         chat = await self._available(ctx, group)
-        if not chat:
-            return await ctx.toast("Беседа недоступна.")
-        subscribed = ctx.user_id in self.repository.chat_settings_for(group).news_subscribers
-        await self.start_wizard("news:prompt", ctx, group=group, title=chat.name, subscribed=subscribed)
+        subscriptions = self._mine(ctx, group)
+        if not chat or (key != "new" and key not in subscriptions):
+            return await ctx.toast("Подписка недоступна.")
+        if key == "new" and len(subscriptions) >= _MAX_SUBSCRIPTIONS:
+            return await ctx.toast("Можно добавить до пяти подписок на беседу.")
+        await self.start_wizard("news:prompt", ctx, group=group, title=chat.name, key=key, before=subscriptions)
 
     @wizard("news:prompt", ask_message(
         "prompt",
@@ -224,43 +272,62 @@ class NewsFeature(Feature):
         transform=lambda msg: msg.text.strip(),
         error="Нужен текст до 1000 символов. Для отмены — /stop.",
     ))
-    async def save_prompt(self, ctx, group, title, subscribed, prompt):
+    async def save_prompt(self, ctx, group, title, key, before, prompt):
         if not await self._available(ctx, group):
             return await ctx.reply("Беседа недоступна. Инструкция не сохранена.")
-        settings = self.repository.chat_settings_for(group)
-        if subscribed != (ctx.user_id in settings.news_subscribers):
+        subscriptions = self._mine(ctx, group)
+        if before != subscriptions:
             return await ctx.reply("Подписка изменилась. Открой /news заново.")
-        settings.news_subscribers.add(ctx.user_id)
-        settings.news_prompts[str(ctx.user_id)] = prompt
-        self.previous.pop((group, ctx.user_id), None)
+        if prompt in subscriptions.values():
+            return await ctx.reply("Такая инструкция уже есть в /news.")
+        if key == "new":
+            key = uuid4().hex[:12]
+        subscriptions[key] = prompt
+        self.repository.chat_settings_for(group).set_news(ctx.user_id, subscriptions)
+        self.previous.pop((group, ctx.user_id, key), None)
         await self.repository.save()
         await ctx.reply(f"Подписка на «{title}» настроена. Изменить инструкцию можно в /news.", markdown=False)
 
     @on_callback("news:set", schema="<group:int>|<mode:literal[on|off|reset]>|<page:int>")
     async def change(self, ctx: FeatureContext, group: int, mode: str, page: int):
-        user = ctx.user_id
-        if ctx.chat_id != user or group not in {c.id for c in self._groups(user)}:
-            return await ctx.toast("Беседа недоступна.")
-        settings = self.repository.chat_settings_for(group)
+        # Old Telegram keyboards refer only to the original single subscription.
         if mode == "off":
-            if user not in settings.news_subscribers:
-                return await ctx.toast("Подписка уже снята.")
-            settings.unsubscribe_news(user)
+            return await self.remove(ctx, group, "base", page)
+        if mode == "reset":
+            return await self.reset(ctx, group, "base", page)
+        if not await self._available(ctx, group):
+            return await ctx.toast("Проверь участие и настройки беседы.", alert=True)
+        if self._mine(ctx, group):
+            return await ctx.toast("Ты уже подписан.")
+        self.repository.chat_settings_for(group).set_news(ctx.user_id, {uuid4().hex[:12]: ""})
+        await self.repository.save()
+        await self.menu(ctx, page)
+
+    @on_callback("news:reset", schema="<group:int>|<key:str>|<page:int>")
+    async def reset(self, ctx, group, key, page):
+        if not await self._available(ctx, group):
+            return await ctx.toast("Беседа недоступна.")
+        subscriptions = self._mine(ctx, group)
+        if key not in subscriptions or "" in subscriptions.values():
+            return await ctx.toast("Открой /news заново.")
+        subscriptions[key] = ""
+        self.repository.chat_settings_for(group).set_news(ctx.user_id, subscriptions)
+        self.previous.pop((group, ctx.user_id, key), None)
+        await self.repository.save()
+        await self.menu(ctx, page)
+
+    @on_callback("news:remove", schema="<group:int>|<key:str>|<page:int>")
+    async def remove(self, ctx, group, key, page):
+        subscriptions = self._mine(ctx, group)
+        if key not in subscriptions:
+            return await ctx.toast("Подписка уже снята.")
+        del subscriptions[key]
+        self.repository.chat_settings_for(group).set_news(ctx.user_id, subscriptions)
+        self.previous.pop((group, ctx.user_id, key), None)
+        if not subscriptions:
             for batch in self.tasks.values():
                 if batch.group == group:
-                    batch.audience.discard(user)
-        else:
-            if not await self._available(ctx, group):
-                return await ctx.toast("Проверь участие и настройки беседы.", alert=True)
-            if mode == "on":
-                if user in settings.news_subscribers:
-                    return await ctx.toast("Ты уже подписан.")
-                settings.news_subscribers.add(user)
-            elif user in settings.news_subscribers:
-                settings.news_prompts.pop(str(user), None)
-            else:
-                return await ctx.toast("Подписка уже снята.")
-        self.previous.pop((group, user), None)
+                    batch.audience.discard(ctx.user_id)
         await self.repository.save()
         await self.menu(ctx, page)
 
@@ -302,62 +369,66 @@ class NewsFeature(Feature):
         settings = repo.chat_settings_for(group)
         recipients = defaultdict(list)
         for user in sorted(batch.audience & settings.news_subscribers):
-            prompt = settings.news_prompts.get(str(user), "")
-            history = self.previous.get((group, user), ())
-            recipients[prompt, history].append(user)
+            for key, prompt in settings.news_for(user).items():
+                history = self.previous.get((group, user, key), ())
+                recipients[prompt, history].append((user, key))
 
-        # Only identical preferences and already delivered context may share a query.
-        await asyncio.gather(*(
-            self._send_selection(batch, users, prompt, history)
-            for (prompt, history), users in recipients.items()
-        ))
-
-    async def _send_selection(self, batch, users, prompt, history):
-        repo = self.repository
-        group = batch.group
-        settings = repo.chat_settings_for(group)
-
-        def active(user):
-            return (user in settings.news_subscribers and user in batch.audience
-                    and settings.news_prompts.get(str(user), "") == prompt
+        def active(user, key, prompt):
+            return (user in batch.audience and settings.news_for(user).get(key) == prompt
                     and repo.is_capability_enabled(group, type(self))
                     and repo.is_capability_enabled(user, type(self)))
 
-        async def eligible(user):
-            if not active(user):
+        async def eligible(user, key, prompt):
+            if not active(user, key, prompt):
                 return False
             member = await _member(self.bot, group, user)
-            if member is False and active(user):
+            if member is False and active(user, key, prompt):
                 settings.unsubscribe_news(user)
                 await repo.save()
-            return member and active(user)
+            return member and active(user, key, prompt)
 
-        async with self._queries:
-            for user in users:
-                if await eligible(user):
-                    break
-            else:
-                return
-            try:
-                result = await _summarize(batch, prompt, history)
-            except Exception:
-                logger.exception("Could not prepare news for group %s", group)
-                return
-        if not result or result.summary in history:
-            return
-        keyboard = Keyboard.row(Button("К обсуждению", url=result.link)) if result.link else None
-        notice = text.join(text.bold(batch.title), result.summary, sep="\n\n")
-        for user in users:
-            if not await eligible(user):
+        async def select(prompt, history):
+            async with self._queries:
+                for user, key in recipients[prompt, history]:
+                    if await eligible(user, key, prompt):
+                        break
+                else:
+                    return None
+                try:
+                    return await _summarize(batch, prompt, history)
+                except Exception:
+                    logger.exception("Could not prepare news for group %s", group)
+                    return None
+
+        # Share only identical requests. Prefer a meeting when several filters
+        # picked the same source, and remember the overlap for each filter.
+        results = await asyncio.gather(*(select(*request) for request in recipients))
+        matches = []
+        for (prompt, history), result in zip(recipients, results):
+            if result and result.summary not in history:
+                for user, key in recipients[prompt, history]:
+                    matches.append((user, key, prompt, result))
+
+        sent_ids = set()
+        sent_texts = set()
+        for user, key, prompt, result in sorted(matches, key=lambda match: not match[3].meeting):
+            if not await eligible(user, key, prompt):
                 continue
+            if (user, result.message_id) in sent_ids or (user, result.summary) in sent_texts:
+                self._remember((group, user, key), result.summary)
+                continue
+            keyboard = Keyboard.row(Button("К обсуждению", url=result.link)) if result.link else None
+            notice = text.join(text.bold(batch.title), result.summary, sep="\n\n")
             try:
                 await text.send_text(
                     self.bot, user, notice, disable_web_page_preview=True,
                     disable_notification=not result.meeting,
                     reply_markup=keyboard.to_markup() if keyboard else None,
                 )
-                if active(user):
-                    self._remember((group, user), result.summary)
+                sent_ids.add((user, result.message_id))
+                sent_texts.add((user, result.summary))
+                if active(user, key, prompt):
+                    self._remember((group, user, key), result.summary)
             except Forbidden:
                 settings.unsubscribe_news(user)
                 await repo.save()

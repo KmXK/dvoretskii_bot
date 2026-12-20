@@ -287,7 +287,7 @@ async def test_personal_prompt_subscribe_edit_reset_and_persist(feature, isolate
     await answer_prompt(feature, prompt)
     assert subscribers(feature) == {USER}
     data = json.loads(json.dumps(serialize_to_dict(feature.repository.db), cls=JsonEncoder))
-    assert parse_from_dict(data).chat_settings[0].news_prompts == {str(USER): prompt}
+    assert list(parse_from_dict(data).chat_settings[0].news_for(USER).values()) == [prompt]
     del data["chat_settings"][0]["news_prompts"]
     assert parse_from_dict(data).chat_settings[0].news_prompts == {}
 
@@ -295,11 +295,11 @@ async def test_personal_prompt_subscribe_edit_reset_and_persist(feature, isolate
     reply = options.edit_message_text.await_args.kwargs
     assert prompt in visible_text(reply["text"], reply["parse_mode"])
     await answer_prompt(feature, "  Кино одним предложением  ")
-    assert settings.news_prompts[str(USER)] == "Кино одним предложением"
+    assert list(settings.news_for(USER).values()) == ["Кино одним предложением"]
     ctx, markup = await open_menu(feature)
     options = await click(feature, ctx, markup.inline_keyboard[0][1].callback_data)
     await click(feature, ctx, option(options, "Вернуть стандартный"))
-    assert settings.news_prompts == {}
+    assert list(settings.news_for(USER).values()) == [""]
     assert subscribers(feature) == {USER}
 
 
@@ -359,3 +359,70 @@ async def test_changed_prompt_during_generation_discards_old_result(feature):
     await message(feature)
     await drain(feature)
     feature.bot.send_message.assert_not_called()
+
+
+async def test_add_from_legacy_subscription_edit_and_remove_only_one(feature, isolated_sessions):
+    settings = feature.repository.chat_settings_for(CHAT_ID)
+    subscribers(feature).update([USER, USER + 1])
+    settings.news_prompts[str(USER)] = "Только встречи"
+    settings.news_prompts[str(USER + 1)] = "Только футбол"
+    ctx, markup = await open_menu(feature)
+    options = await click(feature, ctx, markup.inline_keyboard[0][1].callback_data)
+    await click(feature, ctx, option(options, "Ещё подписка"))
+    await answer_prompt(feature, "Поездки списком")
+    assert set(settings.news_for(USER).values()) == {"Только встречи", "Поездки списком"}
+    data = json.loads(json.dumps(serialize_to_dict(feature.repository.db), cls=JsonEncoder))
+    restored = parse_from_dict(data).chat_settings[0]
+    assert restored.news_for(USER) == settings.news_for(USER)
+    assert restored.news_for(USER + 1) == {"base": "Только футбол"}
+
+    ctx, markup = await open_menu(feature)
+    assert "Подписки (2)" in markup.inline_keyboard[0][0].text
+    menu = await click(feature, ctx, markup.inline_keyboard[0][0].callback_data)
+    card = await click(feature, ctx, option(menu, "Поездки"))
+    await click(feature, ctx, option(card, "Изменить"))
+    await answer_prompt(feature, "Путешествия, одна строка")
+    assert set(settings.news_for(USER).values()) == {"Только встречи", "Путешествия, одна строка"}
+    remove = option(card, "Удалить")
+    await click(feature, ctx, remove)
+    await click(feature, ctx, remove)
+    assert settings.news_for(USER) == {"base": "Только встречи"}
+    assert settings.news_for(USER + 1) == {"base": "Только футбол"}
+
+
+@pytest.mark.parametrize("overlap", [True, False])
+async def test_independent_subscriptions_matching_the_same_batch(feature, overlap):
+    settings = feature.repository.chat_settings_for(CHAT_ID)
+    settings.set_news(USER, {"a": "Кино", "b": "Встречи"})
+    history = {}
+
+    async def select(group, model, messages, system, **kwargs):
+        payload = json.loads(messages[0][1])
+        prompt = payload["preferences"]
+        history[prompt] = payload["previous"]
+        if prompt == "Кино":
+            return json.dumps({"id": 1 if overlap else 2, "kind": "news", "summary": "Новости кино"})
+        return '{"id":1,"kind":"meeting","summary":"В кино к семи"}'
+
+    news.make_text_query.side_effect = select
+    for _ in range(2):
+        await message(feature, "В кино к семи?")
+        await message(feature, "Новый трейлер", mid=2)
+        await drain(feature)
+    calls = feature.bot.send_message.await_args_list
+    assert len(calls) == (1 if overlap else 2)
+    assert calls[0].kwargs["disable_notification"] is False
+    if not overlap:
+        assert calls[1].kwargs["disable_notification"] is True
+    assert history == {"Кино": ["Новости кино"], "Встречи": ["В кино к семи"]}
+
+
+async def test_stale_buttons_cannot_remove_another_subscription(feature):
+    settings = feature.repository.chat_settings_for(CHAT_ID)
+    settings.set_news(USER, {"trip": "Поездки", "meeting": "Встречи"})
+    settings.set_news(USER + 1, {"foreign": "Личное"})
+    ctx, _ = await open_menu(feature)
+    await click(feature, ctx, feature.cb("news:remove")(group=CHAT_ID, key="foreign", page=0))
+    await click(feature, ctx, feature.cb("news:set")(group=CHAT_ID, mode="off", page=0))
+    assert len(settings.news_for(USER)) == 2
+    assert settings.news_for(USER + 1) == {"foreign": "Личное"}
