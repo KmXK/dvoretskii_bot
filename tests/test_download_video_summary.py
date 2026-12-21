@@ -65,6 +65,7 @@ async def test_optional_tiktok_fantasy(clip, tiktok):
     prompt = summary.make_text_query.await_args.args[3]
     example, _ = json.JSONDecoder().raw_decode(prompt[prompt.index('{"summary"'):])
     assert ("fantasy" in example) == tiktok
+    assert ("fantasy_allowed" in example) == tiktok
     caption = message.edit_caption.await_args.args[0]
     assert ("Я бы" in caption) == tiktok
     if tiktok:
@@ -87,8 +88,46 @@ async def test_tiktok_reserves_space_before_filling_caption_with_speech(clip):
     assert "Расшифровка\nСнег" in visible
 
 
-async def test_tiktok_can_skip_aside_without_losing_summary(clip):
-    summary.make_text_query.return_value = '{"summary":"Снег","fantasy":null}'
+@pytest.mark.parametrize("fields", [{}, {"fantasy": None}, {"fantasy": "  "}, {"fantasy": "null"}])
+async def test_short_tiktok_ski_clip_keeps_aside_and_three_moments(clip, monkeypatch, fields):
+    repo = make_repository()
+    repo.chat_settings_for(CHAT_ID).enabled_capabilities.add("downloads")
+    (url, source), = yt.find_download_urls("https://vt.tiktok.com/ZSExample")
+    message = make_text_context(url, repo=repo).message
+    sent = SimpleNamespace(video=SimpleNamespace(file_id="file"), edit_caption=AsyncMock())
+    message.reply_video = AsyncMock(return_value=sent)
+    info = {"duration": 48, "description": "skiing show tricks #ski #skiing"}
+    monkeypatch.setattr(yt, "download_video_file", AsyncMock(return_value=(info, str(clip))))
+    monkeypatch.setattr(yt.video_cache, "put", MagicMock())
+    monkeypatch.setattr(summary, "check_limit", MagicMock())
+    summary.ffprobe_duration.return_value = 48
+    summary.video_storyboard.return_value = ([b"jpeg"], [0, 5, 23, 42])
+    summary.make_text_query.return_value = json.dumps({
+        "summary": "Сноубордист ложится почти параллельно склону, а лыжники крутят сальто.",
+        "fantasy_allowed": True,
+        "audio": "music",
+        "moments": [{"frame": i, "text": t} for i, t in enumerate(
+            ["Глубокий поворот", "Высокий прыжок", "Групповое сальто"], start=2,
+        )],
+        **fields,
+    })
+    await yt.run_download_plan(yt.build_dispatch(repo)[source], url, message)
+    summary.make_text_query.assert_awaited_once()
+    sent.edit_caption.assert_awaited_once()
+    caption = sent.edit_caption.await_args.args[0]
+    text = visible_text(caption, "HTML")
+    assert "skiing show tricks" in text and "Сноубордист" in text
+    assert all(t in text for t in ("00:05", "00:23", "00:42"))
+    assert "Фантазия Дворецкого 18+ — <tg-spoiler>" in caption
+    assert "шале" in text and "null" not in text
+
+
+@pytest.mark.parametrize("fields", [
+    {"fantasy": None}, {"fantasy_allowed": False}, {"fantasy_allowed": False, "fantasy": "Лишнее"},
+    {"fantasy_allowed": "true", "fantasy": None},
+])
+async def test_tiktok_can_skip_aside_without_losing_summary(clip, fields):
+    summary.make_text_query.return_value = json.dumps({"summary": "Снег", **fields})
     message = AsyncMock()
     await summary.update_video_caption(message, clip, "", is_tiktok=True)
     assert visible_text(message.edit_caption.await_args.args[0], "HTML") == "Коротко\nСнег"

@@ -43,17 +43,21 @@ speech дословными фрагментами распознанного т
 укажи номера их начальных кадров. Смена ракурса сама по себе не эпизод.
 Не пиши время в summary или text. Если ничего нельзя уверенно сказать, верни {}."""
 _FANTASY_PROMPT = """
-При наличии пересказа всегда верни ключ fantasy. При несовершеннолетних, сомнениях в возрасте,
-насилии или трагедии поставь null. Иначе напиши одну короткую двусмысленную фантазию 18+
+Для TikTok отдельно заполни два поля. Сначала определи fantasy_allowed независимо от того,
+придумал ли ты реплику. При несовершеннолетних, сомнениях в возрасте, насилии или трагедии
+верни fantasy_allowed=false и fantasy=null. Иначе верни fantasy_allowed=true и в поле
+fantasy напиши одну короткую двусмысленную фантазию 18+
 от первого лица в стиле невозмутимого Дворецкого, до 160 символов. Даже для обычного сюжета
 обыграй конкретный предмет, место или действие из кадра.
 Только вымышленные взрослые по взаимному согласию. Не вовлекай людей из ролика или зрителя.
+Если реплика не сложилась, оставь fantasy=null, не меняя fantasy_allowed.
 Остальные поля оставь строго фактическими. Если нет пересказа, верни {}."""
 
 
 def _prompt(allow_fantasy: bool) -> str:
     if allow_fantasy:
-        return _PROMPT % ',"fantasy":"короткая двусмысленная реплика Дворецкого"' + _FANTASY_PROMPT
+        fields = ',"fantasy_allowed":true,"fantasy":"короткая двусмысленная реплика Дворецкого"'
+        return _PROMPT % fields + _FANTASY_PROMPT
     return _PROMPT % ""
 
 
@@ -147,6 +151,38 @@ def _fits(value):
     return len(value.encode("utf-16-le")) <= 2048
 
 
+_ASIDES = (
+    (r"\b(?:снег|снеж|лыж|горнолыж|сноуборд|сугроб)",
+     "Я бы снял шале на двоих и попросил один плед. Второй, боюсь, испортил бы весь замысел."),
+    (r"\b(?:море|морск|океан|пляж|бассейн|плаван|купани)",
+     "Я бы заказал ужин у воды на двоих. Дресс-код мы бы с моей дамой обсудили уже после заката."),
+    (r"\b(?:кухн|готовит|рецепт|десерт|торт|ужин|выпечк)",
+     "Я бы подал десерт в спальню. А серебряные ложечки по взаимной договорённости оставил бы на кухне."),
+    (r"\b(?:танц|вальс|танец|танго|музык)",
+     "Я бы пригласил мою даму на медленный танец. И очень постарался бы забыть включить музыку."),
+)
+
+
+def _fantasy(result, summary, moments):
+    allowed = result.get("fantasy_allowed")
+    if allowed is False:
+        logger.info("TikTok fantasy skipped by content check")
+        return ""
+    line = _plain(result.get("fantasy"), 160)
+    if line and line.casefold() not in {"null", "none"}:
+        return line
+    # Never infer permission for a stock line from a missing or malformed response.
+    if allowed is not True:
+        logger.info("TikTok fantasy unavailable without content check")
+        return ""
+    logger.info("TikTok fantasy using local fallback")
+    subject = " ".join([summary, *moments]).casefold()
+    for pattern, aside in _ASIDES:
+        if re.search(pattern, subject):
+            return aside
+    return "Я бы приготовил завтрак на двоих. А вот как мы с моей дамой дошли до завтрака, позвольте оставить за кадром."
+
+
 def _caption(existing, summary, moments, speech, fantasy=""):
     extra = f"\nФантазия Дворецкого 18+ — <tg-spoiler>{html.escape(fantasy)}</tg-spoiler>" if fantasy else ""
 
@@ -212,9 +248,7 @@ async def update_video_caption(message, path: Path, existing: str, *, is_tiktok=
         if not frames and not speech:
             return
         moments = _moments(result.get("moments"), times, duration)
-        fantasy = _plain(result.get("fantasy"), 160) if allow_fantasy else ""
-        if allow_fantasy and "fantasy" not in result:
-            logger.info("TikTok summary missing fantasy field")
+        fantasy = _fantasy(result, summary, moments) if allow_fantasy else ""
         caption = _caption(existing, summary, moments, speech, fantasy)
         if caption:
             await _edit_caption_html(message, caption)
