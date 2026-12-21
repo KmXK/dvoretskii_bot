@@ -59,17 +59,19 @@ async def test_background_song_is_not_the_story_or_a_transcript(clip):
 
 @pytest.mark.parametrize("tiktok", [True, False])
 async def test_optional_tiktok_fantasy(clip, tiktok):
-    summary.make_text_query.return_value = '{"summary":"Снег","fantasy":"Я бы <&>"}'
+    summary.make_text_query.return_value = '{"summary":"Снег","fantasy_allowed":true,"fantasy":"Я бы, блядь, <&>"}'
     message = AsyncMock()
     await summary.update_video_caption(message, clip, "", is_tiktok=tiktok)
     prompt = summary.make_text_query.await_args.args[3]
     example, _ = json.JSONDecoder().raw_decode(prompt[prompt.index('{"summary"'):])
     assert ("fantasy" in example) == tiktok
     assert ("fantasy_allowed" in example) == tiktok
+    assert ("материться" in prompt) == tiktok
     caption = message.edit_caption.await_args.args[0]
     assert ("Я бы" in caption) == tiktok
     if tiktok:
-        assert "18+ — <tg-spoiler>Я бы &lt;&amp;&gt;</tg-spoiler>" in caption
+        assert caption.endswith("18+ — <tg-spoiler>Я бы, блядь, &lt;&amp;&gt;</tg-spoiler>")
+        assert "блядь" not in caption.split("<tg-spoiler>")[0]
 
 
 async def test_tiktok_reserves_space_before_filling_caption_with_speech(clip):
@@ -120,11 +122,24 @@ async def test_short_tiktok_ski_clip_keeps_aside_and_three_moments(clip, monkeyp
     assert all(t in text for t in ("00:05", "00:23", "00:42"))
     assert "Фантазия Дворецкого 18+ — <tg-spoiler>" in caption
     assert "шале" in text and "null" not in text
+    assert "поебались" in caption.split("<tg-spoiler>")[1]
+
+
+@pytest.mark.parametrize("topic, keyword", [
+    ("Пляж", "яхту"), ("Готовит ужин", "хрусталь"), ("Танго", "изголовье"), ("Туман", "дверь"),
+])
+def test_fallback_fits_spoiler_and_matches_topic(topic, keyword):
+    line = summary._fantasy({"fantasy_allowed": True}, topic, [])
+    assert keyword in line and len(line) <= 160
+    caption = summary._caption("", topic, [], "", line)
+    assert caption.endswith(f"<tg-spoiler>{line}</tg-spoiler>")
+    assert visible_text(caption, "HTML").endswith(line)
 
 
 @pytest.mark.parametrize("fields", [
     {"fantasy": None}, {"fantasy_allowed": False}, {"fantasy_allowed": False, "fantasy": "Лишнее"},
     {"fantasy_allowed": "true", "fantasy": None},
+    {"fantasy_allowed": "false", "fantasy": "Лишнее"},
 ])
 async def test_tiktok_can_skip_aside_without_losing_summary(clip, fields):
     summary.make_text_query.return_value = json.dumps({"summary": "Снег", **fields})
