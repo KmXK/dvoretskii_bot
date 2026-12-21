@@ -56,6 +56,19 @@ async def test_background_song_is_not_the_story_or_a_transcript(clip):
     assert "Расшифровка" not in caption and "00:05" not in caption
 
 
+@pytest.mark.parametrize("tiktok, roll, expected", [(True, 0.01, True), (True, 0.5, False), (False, 0.01, False)])
+async def test_optional_tiktok_fantasy(clip, monkeypatch, tiktok, roll, expected):
+    monkeypatch.setattr(summary.random, "random", lambda: roll)
+    summary.make_text_query.return_value = '{"summary":"Снег","fantasy":"Я бы <&>"}'
+    message = AsyncMock()
+    await summary.update_video_caption(message, clip, "", is_tiktok=tiktok)
+    assert ("fantasy" in summary.make_text_query.await_args.args[3]) == expected
+    caption = message.edit_caption.await_args.args[0]
+    assert ("Я бы" in caption) == expected
+    if expected:
+        assert "18+ — <tg-spoiler>Я бы &lt;&amp;&gt;</tg-spoiler>" in caption
+
+
 async def test_mixed_speech_and_highlights(clip):
     summary._audio.return_value = "Смотрите <сюда>! [music] фоновая песня Приземлился!"
     summary.make_text_query.return_value = json.dumps({
@@ -136,7 +149,7 @@ async def test_inline_keeps_keyboard_and_uses_same_limits(clip, monkeypatch):
         path.write_bytes(b"video")
     monkeypatch.setattr(inline_download, "fetch_tg_file_to", fetch)
     summary.make_text_query.return_value = '{"summary":"Снег","audio":"music"}'
-    ctx = SimpleNamespace(file_id="file", caption="Описание")
+    ctx = SimpleNamespace(file_id="file", caption="Описание", url="https://vm.tiktok.com/123")
     assert await inline_download._summarize_inline(bot, "inline", ctx, "buttons")
     args = bot.edit_message_caption.await_args.kwargs
     assert args["inline_message_id"] == "inline" and args["reply_markup"] == "buttons"
@@ -211,7 +224,9 @@ async def test_every_video_source_uses_shared_summary(source, tmp_path, monkeypa
     assert plans.keys() == inline_download._PLANS.keys()
     await plans[source][0](url, msg)
     msg.reply_video.assert_awaited_once()
-    summary.update_video_caption.assert_awaited_once_with(sent, path, msg.reply_video.await_args.kwargs["caption"])
+    summary.update_video_caption.assert_awaited_once_with(
+        sent, path, msg.reply_video.await_args.kwargs["caption"], is_tiktok=source == "tiktok",
+    )
     if yt.download_video_file.called:
         assert yt.download_video_file.await_args.kwargs["get_comments"] == (source == "tiktok")
 

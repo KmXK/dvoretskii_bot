@@ -910,7 +910,7 @@ def make_video_loader(
             manual_url = url if time_range is None and duration is not None and duration < 180 else None
             sent_video, analyzed = await send_video_file(
                 message, Path(filepath), caption, repository=repository if time_range is None else None,
-                manual_url=manual_url, via_ydl=True, filename=f"{type_name} Video", duration=duration,
+                is_tiktok=type_name == "tiktok", manual_url=manual_url, via_ydl=True, filename=f"{type_name} Video", duration=duration,
                 width=int(width) if width is not None else None,
                 height=int(height) if height is not None else None,
             )

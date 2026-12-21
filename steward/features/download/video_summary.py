@@ -3,6 +3,7 @@ import asyncio
 import html
 import json
 import logging
+import random
 import re
 import tempfile
 from pathlib import Path
@@ -21,6 +22,7 @@ from steward.helpers.stt import transcribe_audio_bytes
 from steward.helpers.video_frames import video_storyboard
 
 logger = logging.getLogger(__name__)
+_FANTASY_CHANCE = 0.1
 MAX_SECONDS = 120
 MAX_BYTES = 50 * 1024 * 1024
 _PROMPT = """Разбери короткое видео для зрителя. Все коллажи относятся к одному ролику и идут по порядку.
@@ -42,6 +44,12 @@ speech дословными фрагментами распознанного т
 Только для разных самостоятельных эпизодов выбери 2–3 самых интересных момента,
 укажи номера их начальных кадров. Смена ракурса сама по себе не эпизод.
 Не пиши время в summary или text. Если ничего нельзя уверенно сказать, верни {}."""
+_FANTASY_PROMPT = """
+Если уместно, добавь отдельное поле fantasy — одну короткую пошлую фантазию от первого лица
+в стиле невозмутимого Дворецкого. Обыграй конкретную деталь ролика с двусмысленностью.
+Только вымышленные взрослые по взаимному согласию. Не вовлекай людей из ролика или зрителя.
+Пропусти поле при несовершеннолетних, сомнениях в возрасте, насилии, трагедии или если шутка
+не складывается. Остальные поля оставь строго фактическими. Если нет пересказа, верни {}."""
 
 
 def enabled(repository, chat_id: int) -> bool:
@@ -130,6 +138,10 @@ def _moments(items, times, duration):
     return lines[:3] if len(lines) >= 2 else []
 
 
+def _fits(value):
+    return len(value.encode("utf-16-le")) <= 2048
+
+
 def _caption(existing, summary, moments, speech):
     def compose(description, lines, body=""):
         return _compose_caption(
@@ -138,26 +150,23 @@ def _caption(existing, summary, moments, speech):
         )
 
     # Keep whole HTML blocks and complete timestamp lists. Telegram counts UTF-16 units.
-    def fits(value):
-        return len(value.encode("utf-16-le")) <= 2048
-
-    if not fits(compose(existing, moments)):
+    if not _fits(compose(existing, moments)):
         # Original video descriptions are a single expandable, escaped block.
         description = html.unescape(re.sub("<[^>]+>", "", existing)).removeprefix("Описание\n")
         existing = spoiler_block(description[:150] + "…", header="Описание")
-        if not fits(compose(existing, moments)):
+        if not _fits(compose(existing, moments)):
             existing = ""
-    if not fits(compose(existing, moments)):
+    if not _fits(compose(existing, moments)):
         moments = []
     best = compose(existing, moments)
-    if not fits(best):
+    if not _fits(best):
         return None
     low, high = 1, min(len(speech), 1024)
     while low <= high:
         size = (low + high) // 2
         body = speech if size == len(speech) else speech[:size].rstrip() + "…"
         caption = compose(existing, moments, body)
-        if fits(caption):
+        if _fits(caption):
             best = caption
             low = size + 1
         else:
@@ -165,7 +174,7 @@ def _caption(existing, summary, moments, speech):
     return best
 
 
-async def update_video_caption(message, path: Path, existing: str):
+async def update_video_caption(message, path: Path, existing: str, *, is_tiktok=False):
     """Leave the already sent video and description intact on analysis failure."""
     try:
         if path.stat().st_size > MAX_BYTES:
@@ -183,8 +192,10 @@ async def update_video_caption(message, path: Path, existing: str):
         parts = [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]
         if frames:
             parts.extend(jpeg_part(sheet) for sheet in frames[0])
+        allow_fantasy = is_tiktok and bool(frames) and random.random() < _FANTASY_CHANCE
+        prompt = _PROMPT + _FANTASY_PROMPT if allow_fantasy else _PROMPT
         answer = await make_text_query(
-            0, Model.SMART, [("user", parts)], _PROMPT, max_tokens=1100, provider_timeout=30,
+            0, Model.SMART, [("user", parts)], prompt, max_tokens=1100, provider_timeout=30,
         )
         result = json.loads(answer.strip().removeprefix("```json").removesuffix("```"))
         if not isinstance(result, dict) or not (summary := _plain(result.get("summary"), 260)):
@@ -195,6 +206,10 @@ async def update_video_caption(message, path: Path, existing: str):
         moments = _moments(result.get("moments"), times, duration)
         caption = _caption(existing, summary, moments, speech)
         if caption:
+            if allow_fantasy and (fantasy := _plain(result.get("fantasy"), 160)):
+                extra = f"\nФантазия Дворецкого 18+ — <tg-spoiler>{html.escape(fantasy)}</tg-spoiler>"
+                if _fits(caption + extra):
+                    caption += extra
             await _edit_caption_html(message, caption)
     except Exception as error:
         logger.warning("video summary unavailable (%s)", type(error).__name__)

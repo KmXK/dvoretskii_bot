@@ -184,7 +184,7 @@ async def download_and_send_medias(
 
 async def send_video_file(
     message, path: Path, caption, *, repository=None, manual_url=None,
-    filename=None, duration=None, via_ydl=False, **options,
+    filename=None, duration=None, via_ydl=False, is_tiktok=False, **options,
 ):
     auto = video_summary.enabled(repository, message.chat_id) and video_summary.reserve(path, duration)
     reply_markup = None
@@ -203,7 +203,7 @@ async def send_video_file(
             reply_markup=reply_markup, **options,
         )
     if auto and sent is not None:
-        await video_summary.update_video_caption(sent, path, caption or "")
+        await video_summary.update_video_caption(sent, path, caption or "", is_tiktok=is_tiktok)
     return sent, auto
 
 

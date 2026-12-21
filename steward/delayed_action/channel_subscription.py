@@ -152,7 +152,7 @@ class ChannelSubscriptionDelayedAction(DelayedAction):
                     if sent is not None and video_summary.enabled(context.repository, subscription.chat_id):
                         path = Path(file.name)
                         if video_summary.reserve(path):
-                            await video_summary.update_video_caption(sent, path, permalink)
+                            await video_summary.update_video_caption(sent, path, permalink, is_tiktok=True)
 
     async def execute(self, context: DelayedActionContext):
         try:
