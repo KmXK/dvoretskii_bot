@@ -34,7 +34,7 @@ _PROMPT = """Разбери короткое видео для зрителя. �
 
 Верни только JSON без Markdown:
 {"summary":"суть ролика по-русски в 1–2 коротких предложениях","audio":"music",
- "speech":[],"moments":[{"frame":1,"text":"короткое название эпизода"}]}
+ "speech":[],"moments":[{"frame":1,"text":"короткое название эпизода"}]%s}
 audio: music — только музыка или пение, none — нет речи, speech — разговор или рассказ,
 mixed — в распознанном тексте перемешаны реплики и слова песни. Только для mixed заполни
 speech дословными фрагментами распознанного текста без слов песни, в исходном порядке.
@@ -43,11 +43,18 @@ speech дословными фрагментами распознанного т
 укажи номера их начальных кадров. Смена ракурса сама по себе не эпизод.
 Не пиши время в summary или text. Если ничего нельзя уверенно сказать, верни {}."""
 _FANTASY_PROMPT = """
-Если уместно, добавь отдельное поле fantasy — одну короткую пошлую фантазию от первого лица
-в стиле невозмутимого Дворецкого. Обыграй конкретную деталь ролика с двусмысленностью.
+При наличии пересказа всегда верни ключ fantasy. При несовершеннолетних, сомнениях в возрасте,
+насилии или трагедии поставь null. Иначе напиши одну короткую двусмысленную фантазию 18+
+от первого лица в стиле невозмутимого Дворецкого, до 160 символов. Даже для обычного сюжета
+обыграй конкретный предмет, место или действие из кадра.
 Только вымышленные взрослые по взаимному согласию. Не вовлекай людей из ролика или зрителя.
-Пропусти поле при несовершеннолетних, сомнениях в возрасте, насилии, трагедии или если шутка
-не складывается. Остальные поля оставь строго фактическими. Если нет пересказа, верни {}."""
+Остальные поля оставь строго фактическими. Если нет пересказа, верни {}."""
+
+
+def _prompt(allow_fantasy: bool) -> str:
+    if allow_fantasy:
+        return _PROMPT % ',"fantasy":"короткая двусмысленная реплика Дворецкого"' + _FANTASY_PROMPT
+    return _PROMPT % ""
 
 
 def enabled(repository, chat_id: int) -> bool:
@@ -140,15 +147,19 @@ def _fits(value):
     return len(value.encode("utf-16-le")) <= 2048
 
 
-def _caption(existing, summary, moments, speech):
+def _caption(existing, summary, moments, speech, fantasy=""):
+    extra = f"\nФантазия Дворецкого 18+ — <tg-spoiler>{html.escape(fantasy)}</tg-spoiler>" if fantasy else ""
+
     def compose(description, lines, body=""):
         return _compose_caption(
             description, "\n".join([summary, *lines]),
             spoiler_block(body, header="Расшифровка") if body else "", placeholder=False,
-        )
+        ) + extra
 
     # Keep whole HTML blocks and complete timestamp lists. Telegram counts UTF-16 units.
-    if not _fits(compose(existing, moments)):
+    if extra and not _fits(compose("", [])):
+        extra = ""
+    if existing and not _fits(compose(existing, moments)):
         # Original video descriptions are a single expandable, escaped block.
         description = html.unescape(re.sub("<[^>]+>", "", existing)).removeprefix("Описание\n")
         existing = spoiler_block(description[:150] + "…", header="Описание")
@@ -191,9 +202,8 @@ async def update_video_caption(message, path: Path, existing: str, *, is_tiktok=
         if frames:
             parts.extend(jpeg_part(sheet) for sheet in frames[0])
         allow_fantasy = is_tiktok and bool(frames)
-        prompt = _PROMPT + _FANTASY_PROMPT if allow_fantasy else _PROMPT
         answer = await make_text_query(
-            0, Model.SMART, [("user", parts)], prompt, max_tokens=1100, provider_timeout=30,
+            0, Model.SMART, [("user", parts)], _prompt(allow_fantasy), max_tokens=1100, provider_timeout=30,
         )
         result = json.loads(answer.strip().removeprefix("```json").removesuffix("```"))
         if not isinstance(result, dict) or not (summary := _plain(result.get("summary"), 260)):
@@ -202,12 +212,11 @@ async def update_video_caption(message, path: Path, existing: str, *, is_tiktok=
         if not frames and not speech:
             return
         moments = _moments(result.get("moments"), times, duration)
-        caption = _caption(existing, summary, moments, speech)
+        fantasy = _plain(result.get("fantasy"), 160) if allow_fantasy else ""
+        if allow_fantasy and "fantasy" not in result:
+            logger.info("TikTok summary missing fantasy field")
+        caption = _caption(existing, summary, moments, speech, fantasy)
         if caption:
-            if allow_fantasy and (fantasy := _plain(result.get("fantasy"), 160)):
-                extra = f"\nФантазия Дворецкого 18+ — <tg-spoiler>{html.escape(fantasy)}</tg-spoiler>"
-                if _fits(caption + extra):
-                    caption += extra
             await _edit_caption_html(message, caption)
     except Exception as error:
         logger.warning("video summary unavailable (%s)", type(error).__name__)

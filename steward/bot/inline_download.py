@@ -57,7 +57,7 @@ from steward.data.models.download_preview import DownloadPreview
 from steward.helpers.download_previews import remember_preview, thumbnail_id
 from steward.data.repository import Repository
 from steward.features.download import video_cache, video_summary
-from steward.features.download.callbacks import remote_files
+from steward.features.download.callbacks import remote_files, upload_duration
 from steward.features.download.image_description import (
     append_image_description,
     describe_image_files,
@@ -161,6 +161,7 @@ async def _upload_video(
                 _upload_chat_id(),
                 InputFile(file, filename="inline Video"),
                 supports_streaming=True,
+                duration=await upload_duration(Path(filepath), duration),
                 width=int(width) if width else None,
                 height=int(height) if height else None,
                 caption=caption,

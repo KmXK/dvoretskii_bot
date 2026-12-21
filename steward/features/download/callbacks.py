@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import math
 import os
 import tempfile
 import uuid
@@ -25,7 +26,7 @@ from steward.features.download.image_description import (
 )
 from steward.helpers.photo_slideshow import send_photo_slideshow
 from steward.helpers.download_previews import thumbnail_id
-from steward.helpers.media import is_video_file, media_group_chunks
+from steward.helpers.media import ffprobe_duration, is_video_file, media_group_chunks
 from steward.helpers.video_trim import trim_video
 
 logger = logging.getLogger("download_controller")
@@ -182,6 +183,16 @@ async def download_and_send_medias(
         )
 
 
+async def upload_duration(path: Path, duration: float | None) -> int | None:
+    if not duration or not math.isfinite(duration) or duration < 0:
+        try:
+            async with asyncio.timeout(5):
+                duration = await ffprobe_duration(path)
+        except (OSError, RuntimeError, ValueError, TimeoutError):
+            return None
+    return math.ceil(duration) if math.isfinite(duration) and duration > 0 else None
+
+
 async def send_video_file(
     message, path: Path, caption, *, repository=None, manual_url=None,
     filename=None, duration=None, via_ydl=False, is_tiktok=False, **options,
@@ -199,6 +210,7 @@ async def send_video_file(
         sent = await message.reply_video(
             InputFile(file, filename=filename) if filename else file,
             allow_sending_without_reply=True, supports_streaming=True,
+            duration=await upload_duration(path, duration),
             caption=caption, parse_mode="HTML" if caption else None,
             reply_markup=reply_markup, **options,
         )
@@ -217,6 +229,7 @@ async def send_media_files(
     repository: Repository | None = None,
     video_flags: list[bool] | None = None,
     manual_url: str | None = None,
+    is_tiktok: bool = False,
 ):
     paths = [Path(path) for path in media_paths]
     flags = video_flags if video_flags is not None else [is_video_file(path) for path in paths]
@@ -227,7 +240,8 @@ async def send_media_files(
     if len(paths) == 1:
         if flags[0]:
             sent, _ = await send_video_file(
-                message, paths[0], caption, repository=repository, manual_url=manual_url, disable_notification=True,
+                message, paths[0], caption, repository=repository, manual_url=manual_url,
+                disable_notification=True, is_tiktok=is_tiktok,
             )
         else:
             with paths[0].open("rb") as file:
@@ -246,10 +260,10 @@ async def send_media_files(
             media = (InputMediaVideo(file, supports_streaming=True, **options)
                      if video else InputMediaPhoto(file, **options))
             medias.append(media)
-        return await _send_gallery(message, medias, caption, retries_count, paths, repository)
+        return await _send_gallery(message, medias, caption, retries_count, paths, repository, is_tiktok=is_tiktok)
 
 
-async def _send_gallery(message, medias, caption, retries_count, paths, repository):
+async def _send_gallery(message, medias, caption, retries_count, paths, repository, *, is_tiktok):
     slideshow = await send_photo_slideshow(message, medias, caption)
     if slideshow is not None:
         return thumbnail_id(slideshow)
@@ -279,7 +293,7 @@ async def _send_gallery(message, medias, caption, retries_count, paths, reposito
     # Finish sending all chunks before analysis, outside the upload retry loop.
     if delivered and video_summary.enabled(repository, message.chat_id):
         await asyncio.gather(*(
-            video_summary.update_video_caption(msg, path, original)
+            video_summary.update_video_caption(msg, path, original, is_tiktok=is_tiktok)
             for msg, path, original in delivered if video_summary.reserve(path)
         ))
     return preview

@@ -39,6 +39,7 @@ async def test_real_scene_detection_and_silent_video(tmp_path, monkeypatch):
     (image,), times = await video_storyboard(path, 4.5)
     assert image.startswith(b"\xff\xd8") and times == [0, 1.5, 3]
     assert await summary._audio(path) == ""
+    assert await callbacks.upload_duration(path, None) == 5
 
 
 async def test_background_song_is_not_the_story_or_a_transcript(clip):
@@ -61,11 +62,62 @@ async def test_optional_tiktok_fantasy(clip, tiktok):
     summary.make_text_query.return_value = '{"summary":"Снег","fantasy":"Я бы <&>"}'
     message = AsyncMock()
     await summary.update_video_caption(message, clip, "", is_tiktok=tiktok)
-    assert ("fantasy" in summary.make_text_query.await_args.args[3]) == tiktok
+    prompt = summary.make_text_query.await_args.args[3]
+    example, _ = json.JSONDecoder().raw_decode(prompt[prompt.index('{"summary"'):])
+    assert ("fantasy" in example) == tiktok
     caption = message.edit_caption.await_args.args[0]
     assert ("Я бы" in caption) == tiktok
     if tiktok:
         assert "18+ — <tg-spoiler>Я бы &lt;&amp;&gt;</tg-spoiler>" in caption
+
+
+async def test_tiktok_reserves_space_before_filling_caption_with_speech(clip):
+    summary._audio.return_value = "Снег 🎿 " * 400
+    summary.make_text_query.return_value = json.dumps({
+        "summary": "Два трюка.", "audio": "speech", "fantasy": "Склон <&> 🎿",
+        "moments": [{"frame": 3, "text": "Вираж"}, {"frame": 4, "text": "Прыжок"}],
+    })
+    message = AsyncMock()
+    await summary.update_video_caption(message, clip, "Описание", is_tiktok=True)
+    caption = message.edit_caption.await_args.args[0]
+    assert len(caption.encode("utf-16-le")) <= 2048
+    assert "<tg-spoiler>Склон &lt;&amp;&gt; 🎿</tg-spoiler>" in caption
+    visible = visible_text(caption, "HTML")
+    assert "00:05 — Вираж\n00:12 — Прыжок" in visible
+    assert "Расшифровка\nСнег" in visible
+
+
+async def test_tiktok_can_skip_aside_without_losing_summary(clip):
+    summary.make_text_query.return_value = '{"summary":"Снег","fantasy":null}'
+    message = AsyncMock()
+    await summary.update_video_caption(message, clip, "", is_tiktok=True)
+    assert visible_text(message.edit_caption.await_args.args[0], "HTML") == "Коротко\nСнег"
+    summary.make_text_query.assert_awaited_once()
+
+
+async def test_tiktok_audio_without_frames_stays_factual(clip):
+    summary.video_storyboard.return_value = None
+    summary._audio.return_value = "Смотрите!"
+    summary.make_text_query.return_value = '{"summary":"Снег","audio":"speech","fantasy":"Лишнее"}'
+    message = AsyncMock()
+    await summary.update_video_caption(message, clip, "", is_tiktok=True)
+    assert "fantasy" not in summary.make_text_query.await_args.args[3]
+    caption = message.edit_caption.await_args.args[0]
+    assert "Смотрите!" in caption and "Лишнее" not in caption
+
+
+async def test_tiktok_gallery_fallback_keeps_source(clip, monkeypatch):
+    repo = make_repository()
+    repo.chat_settings_for(CHAT_ID).enabled_capabilities.add("downloads")
+    url = "https://vt.tiktok.com/ZSExample"
+    message = make_text_context(url, repo=repo).message
+    sent = AsyncMock()
+    message.reply_video = AsyncMock(return_value=sent)
+    monkeypatch.setattr(yt, "download_image_files", AsyncMock(return_value=([str(clip)], [], {})))
+    monkeypatch.setattr(summary, "check_limit", MagicMock())
+    summary.make_text_query.return_value = '{"summary":"Снег","fantasy":"Склон"}'
+    await yt.make_images_loader("tiktok")(repo, url, message)
+    assert "<tg-spoiler>Склон</tg-spoiler>" in sent.edit_caption.await_args.args[0]
 
 
 async def test_mixed_speech_and_highlights(clip):
@@ -153,6 +205,18 @@ async def test_inline_keeps_keyboard_and_uses_same_limits(clip, monkeypatch):
     args = bot.edit_message_caption.await_args.kwargs
     assert args["inline_message_id"] == "inline" and args["reply_markup"] == "buttons"
     assert "Снег" in args["caption"]
+    assert "fantasy" in summary.make_text_query.await_args.args[3]
+
+
+async def test_inline_video_passes_duration_to_telegram(clip, monkeypatch):
+    bot = AsyncMock()
+    bot.send_video.return_value.video.file_id = "file"
+    monkeypatch.setattr(inline_download, "_upload_chat_id", lambda: CHAT_ID)
+    monkeypatch.setattr(inline_download, "download_video_file", AsyncMock(
+        return_value=({"duration": 42.5}, str(clip)),
+    ))
+    await inline_download._upload_video("https://vt.tiktok.com/ZSExample", bot, type_name="tiktok")
+    assert bot.send_video.await_args.kwargs["duration"] == 43
 
 
 def test_storyboard_grows_only_for_distinct_frames_and_stops_at_five(tmp_path):
@@ -223,6 +287,8 @@ async def test_every_video_source_uses_shared_summary(source, tmp_path, monkeypa
     assert plans.keys() == inline_download._PLANS.keys()
     await plans[source][0](url, msg)
     msg.reply_video.assert_awaited_once()
+    if source == "tiktok":
+        assert msg.reply_video.await_args.kwargs["duration"] == 12
     summary.update_video_caption.assert_awaited_once_with(
         sent, path, msg.reply_video.await_args.kwargs["caption"], is_tiktok=source == "tiktok",
     )
@@ -244,8 +310,8 @@ async def test_album_matches_video_to_sent_message_and_respects_setting(tmp_path
     await callbacks.send_media_files(msg, paths, **options)
     summary.update_video_caption.assert_not_called()
     repo.chat_settings_for(CHAT_ID).enabled_capabilities.add("downloads")
-    await callbacks.send_media_files(msg, paths, **options)
-    summary.update_video_caption.assert_awaited_once_with(sent[1], paths[1], "")
+    await callbacks.send_media_files(msg, paths, is_tiktok=True, **options)
+    summary.update_video_caption.assert_awaited_once_with(sent[1], paths[1], "", is_tiktok=True)
 
 
 @pytest.mark.parametrize("duration, expected", [(None, 2), (120, 2), (121, 0)])

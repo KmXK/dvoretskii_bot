@@ -904,7 +904,7 @@ def make_video_loader(
                 width = info.get("width", 0)
                 height = info.get("height", 0)
 
-            duration = info.get("duration") if isinstance(info, dict) else None
+            duration = info.get("duration") if time_range is None and isinstance(info, dict) else None
 
             caption = _make_caption(info)
             manual_url = url if time_range is None and duration is not None and duration < 180 else None
@@ -1090,7 +1090,10 @@ def make_images_loader(
             if pin_files:
                 preview = await send_pin_files(message, pin_files, caption, repository=repository)
             elif images:
-                preview = await send_media_files(message, images, caption=caption, describe_images=True, repository=repository)
+                preview = await send_media_files(
+                    message, images, caption=caption, describe_images=True,
+                    repository=repository, is_tiktok=type_name == "tiktok",
+                )
             else:
                 preview = None
 

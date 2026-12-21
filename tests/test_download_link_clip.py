@@ -37,8 +37,10 @@ async def test_tiktok_link_sends_only_trimmed_video(monkeypatch, tmp_path):
 
     async def send(video, **kwargs):
         assert video.input_file_content == b"clip"
+        assert kwargs["duration"] == 4
         return None
 
+    monkeypatch.setattr(callbacks, "ffprobe_duration", AsyncMock(return_value=4))
     monkeypatch.setattr(yt, "trim_video", trim)
     message.reply_video.side_effect = send
     await yt.make_video_loader("tiktok")(make_repository(), url, message)
