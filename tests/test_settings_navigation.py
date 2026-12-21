@@ -200,8 +200,11 @@ def test_safe_first_contact_preserves_existing_groups():
     assert service.initialize_group(repo, CHAT_ID)
     assert service.enabled(repo, CHAT_ID, "layout")
     assert service.enabled(repo, CHAT_ID, "joke")
+    assert service.enabled(repo, CHAT_ID, "autovideo")
+    summary = next(card for card in service.cards(repo, CHAT_ID, DEFAULT_USER_ID) if card["key"] == "autovideo")
+    assert not summary["running"]
     assert not any(service.enabled(repo, CHAT_ID, key) for key in
-                   ("ban", "diana", "download", "autovideo", "voicevideo", "avawatch", "googledrive"))
+                   ("ban", "diana", "download", "voicevideo", "avawatch", "googledrive"))
     service.change_feature(repo, CHAT_ID, "joke", False)
     assert not service.initialize_group(repo, CHAT_ID)
     assert not service.enabled(repo, CHAT_ID, "joke")
@@ -239,4 +242,4 @@ def test_catalog_metadata_and_no_implicit_sensitive_defaults():
         if entry.default:
             assert entry.section not in ("system", "manage")
             assert not entry.confirm
-            assert not entry.automatic or entry.key == "joke"
+            assert not entry.automatic or entry.key in {"joke", "autovideo"}

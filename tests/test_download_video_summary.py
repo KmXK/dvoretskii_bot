@@ -182,7 +182,7 @@ async def test_five_collages_use_one_caption_and_global_frame_numbers(clip):
 ])
 async def test_every_video_source_uses_shared_summary(source, tmp_path, monkeypatch):
     repo = make_repository()
-    repo.chat_settings_for(CHAT_ID).enabled_capabilities.add("transcribe")
+    repo.chat_settings_for(CHAT_ID).enabled_capabilities.add("downloads")
     url = f"https://{source}/shorts/123"
     msg = make_text_context(url, repo=repo).message
     sent = SimpleNamespace(video=SimpleNamespace(file_id="file"))
@@ -229,7 +229,7 @@ async def test_album_matches_video_to_sent_message_and_respects_setting(tmp_path
     options = dict(video_flags=[False, True, False], caption="Пост", repository=repo)
     await callbacks.send_media_files(msg, paths, **options)
     summary.update_video_caption.assert_not_called()
-    repo.chat_settings_for(CHAT_ID).enabled_capabilities.add("transcribe")
+    repo.chat_settings_for(CHAT_ID).enabled_capabilities.add("downloads")
     await callbacks.send_media_files(msg, paths, **options)
     summary.update_video_caption.assert_awaited_once_with(sent[1], paths[1], "")
 

@@ -58,7 +58,6 @@ async def test_subscribe_then_link_and_retry_delivery(monkeypatch):
     await action.execute(context)
     assert sub.last_post_id == 11
     bot.send_video.side_effect = None
-    repo.chat_settings_for(CHAT_ID).enabled_capabilities.add("transcribe")
     monkeypatch.setattr(video_summary, "check_limit", MagicMock())
 
     analyzed = []

@@ -42,3 +42,33 @@ def test_automatic_video_setting_callback_fits_telegram_limit():
 
     assert slug == "autovideo"
     assert len(callback_data.encode("utf-8")) <= 64
+
+
+def test_downloads_start_summaries_without_manual_transcription_and_keep_opt_out():
+    from steward.features.settings import service
+    from tests.conftest import CHAT_ID, make_repository
+
+    repo = make_repository()
+    settings = repo.chat_settings_for(CHAT_ID)
+    settings.enabled_capabilities.add("downloads")
+    assert enabled(repo, CHAT_ID)
+    assert not service.enabled(repo, CHAT_ID, "transcribe")
+    assert service.option_info(repo, CHAT_ID, "autovideo")["value"]
+    service.change_feature(repo, CHAT_ID, "autovideo", False)
+    assert not enabled(repo, CHAT_ID)
+    service.change_feature(repo, CHAT_ID, "shazam", True)
+    assert not enabled(repo, CHAT_ID)
+    service.change_feature(repo, CHAT_ID, "autovideo", True)
+    assert enabled(repo, CHAT_ID)
+    assert not service.enabled(repo, CHAT_ID, "transcribe")
+
+
+def test_enabling_another_feature_keeps_automatic_summaries():
+    from steward.features.settings import service
+    from tests.conftest import CHAT_ID, make_repository
+
+    repo = make_repository()
+    service.change_feature(repo, CHAT_ID, "download", True)
+    service.change_feature(repo, CHAT_ID, "shazam", True)
+    assert enabled(repo, CHAT_ID)
+    assert not service.enabled(repo, CHAT_ID, "voicevideo")

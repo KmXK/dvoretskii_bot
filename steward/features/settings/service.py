@@ -21,9 +21,10 @@ def set_enabled(settings: ChatSettings, category: str, enabled: bool, feature: s
     if enabled:
         if category not in settings.enabled_capabilities:
             settings.enabled_capabilities.add(category)
-            settings.disabled_features.update(keys)
+            # Enabling a sibling (e.g. Shazam) must not opt out of video summaries.
+            settings.disabled_features.update(keys - {"autovideo"})
         settings.disabled_features.discard(feature)
-    elif category in settings.enabled_capabilities:
+    elif category in settings.enabled_capabilities or (feature == "autovideo" and settings.video_downloads_enabled()):
         settings.disabled_features.add(feature)
 
 
@@ -212,9 +213,12 @@ def cards(repo, chat_id, user_id):
             if key == "recap":
                 automatic = has_schedule
         if key == "autovideo":
-            automation = active and enabled(repo, chat_id, "download")
+            tiktok = enabled(repo, chat_id, "subscribe") and any(
+                s.chat_id == chat_id and s.source == "tiktok" for s in repo.db.channel_subscriptions
+            )
+            automation = active and (enabled(repo, chat_id, "download") or tiktok)
             if active and not automation:
-                status = "Требуется скачивание по ссылке"
+                status = "Требуется скачивание по ссылке или подписка на TikTok"
         if key == "curse":
             status = "График включён" if active and options["chart"]["value"] else "График выключен"
         description = cls.description or {

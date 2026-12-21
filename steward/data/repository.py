@@ -222,9 +222,12 @@ class Repository:
         if cap is None:
             return True
         s = self.chat_settings_for(chat_id)
+        key = feature_slug(feature_cls)
+        # Existing chats can receive videos without the manual transcription category.
+        if key == "autovideo" and s.video_downloads_enabled():
+            return key not in s.disabled_features
         if cap not in s.enabled_capabilities:
             return False
-        key = feature_slug(feature_cls)
         if key == "diana" and chat_id < 0 and chat_id not in self.db.diana_allowed_chats:
             return False
         return key not in s.disabled_features

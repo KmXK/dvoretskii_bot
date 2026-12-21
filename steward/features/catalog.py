@@ -175,7 +175,7 @@ FALLBACKS = (
 
 SETTINGS_ONLY = (
     Entry("transcribe.AutoVideoTranscriptionFeature", "autovideo", "transcribe", 2,
-          section="media", title="Авторасшифровка скачанных видео", automatic=True),
+          section="media", title="Авторасшифровка скачанных видео", default=True, automatic=True),
 )
 
 APPLICATION = (
