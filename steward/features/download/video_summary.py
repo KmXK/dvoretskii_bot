@@ -3,7 +3,6 @@ import asyncio
 import html
 import json
 import logging
-import random
 import re
 import tempfile
 from pathlib import Path
@@ -22,7 +21,6 @@ from steward.helpers.stt import transcribe_audio_bytes
 from steward.helpers.video_frames import video_storyboard
 
 logger = logging.getLogger(__name__)
-_FANTASY_CHANCE = 0.1
 MAX_SECONDS = 120
 MAX_BYTES = 50 * 1024 * 1024
 _PROMPT = """Разбери короткое видео для зрителя. Все коллажи относятся к одному ролику и идут по порядку.
@@ -192,7 +190,7 @@ async def update_video_caption(message, path: Path, existing: str, *, is_tiktok=
         parts = [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]
         if frames:
             parts.extend(jpeg_part(sheet) for sheet in frames[0])
-        allow_fantasy = is_tiktok and bool(frames) and random.random() < _FANTASY_CHANCE
+        allow_fantasy = is_tiktok and bool(frames)
         prompt = _PROMPT + _FANTASY_PROMPT if allow_fantasy else _PROMPT
         answer = await make_text_query(
             0, Model.SMART, [("user", parts)], prompt, max_tokens=1100, provider_timeout=30,

@@ -56,16 +56,15 @@ async def test_background_song_is_not_the_story_or_a_transcript(clip):
     assert "Расшифровка" not in caption and "00:05" not in caption
 
 
-@pytest.mark.parametrize("tiktok, roll, expected", [(True, 0.01, True), (True, 0.5, False), (False, 0.01, False)])
-async def test_optional_tiktok_fantasy(clip, monkeypatch, tiktok, roll, expected):
-    monkeypatch.setattr(summary.random, "random", lambda: roll)
+@pytest.mark.parametrize("tiktok", [True, False])
+async def test_optional_tiktok_fantasy(clip, tiktok):
     summary.make_text_query.return_value = '{"summary":"Снег","fantasy":"Я бы <&>"}'
     message = AsyncMock()
     await summary.update_video_caption(message, clip, "", is_tiktok=tiktok)
-    assert ("fantasy" in summary.make_text_query.await_args.args[3]) == expected
+    assert ("fantasy" in summary.make_text_query.await_args.args[3]) == tiktok
     caption = message.edit_caption.await_args.args[0]
-    assert ("Я бы" in caption) == expected
-    if expected:
+    assert ("Я бы" in caption) == tiktok
+    if tiktok:
         assert "18+ — <tg-spoiler>Я бы &lt;&amp;&gt;</tg-spoiler>" in caption
 
 
