@@ -910,7 +910,7 @@ def make_video_loader(
             manual_url = url if time_range is None and duration is not None and duration < 180 else None
             sent_video, analyzed = await send_video_file(
                 message, Path(filepath), caption, repository=repository if time_range is None else None,
-                is_tiktok=type_name == "tiktok", manual_url=manual_url, via_ydl=True, filename=f"{type_name} Video", duration=duration,
+                manual_url=manual_url, via_ydl=True, filename=f"{type_name} Video", duration=duration,
                 width=int(width) if width is not None else None,
                 height=int(height) if height is not None else None,
             )
@@ -1090,10 +1090,7 @@ def make_images_loader(
             if pin_files:
                 preview = await send_pin_files(message, pin_files, caption, repository=repository)
             elif images:
-                preview = await send_media_files(
-                    message, images, caption=caption, describe_images=True,
-                    repository=repository, is_tiktok=type_name == "tiktok",
-                )
+                preview = await send_media_files(message, images, caption=caption, describe_images=True, repository=repository)
             else:
                 preview = None
 

@@ -57,41 +57,7 @@ async def test_background_song_is_not_the_story_or_a_transcript(clip):
     assert "Расшифровка" not in caption and "00:05" not in caption
 
 
-@pytest.mark.parametrize("tiktok", [True, False])
-async def test_optional_tiktok_fantasy(clip, tiktok):
-    summary.make_text_query.return_value = '{"summary":"Снег","fantasy_allowed":true,"fantasy":"Я бы, блядь, <&>"}'
-    message = AsyncMock()
-    await summary.update_video_caption(message, clip, "", is_tiktok=tiktok)
-    prompt = summary.make_text_query.await_args.args[3]
-    example, _ = json.JSONDecoder().raw_decode(prompt[prompt.index('{"summary"'):])
-    assert ("fantasy" in example) == tiktok
-    assert ("fantasy_allowed" in example) == tiktok
-    assert ("материться" in prompt) == tiktok
-    caption = message.edit_caption.await_args.args[0]
-    assert ("Я бы" in caption) == tiktok
-    if tiktok:
-        assert caption.endswith("18+ — <tg-spoiler>Я бы, блядь, &lt;&amp;&gt;</tg-spoiler>")
-        assert "блядь" not in caption.split("<tg-spoiler>")[0]
-
-
-async def test_tiktok_reserves_space_before_filling_caption_with_speech(clip):
-    summary._audio.return_value = "Снег 🎿 " * 400
-    summary.make_text_query.return_value = json.dumps({
-        "summary": "Два трюка.", "audio": "speech", "fantasy": "Склон <&> 🎿",
-        "moments": [{"frame": 3, "text": "Вираж"}, {"frame": 4, "text": "Прыжок"}],
-    })
-    message = AsyncMock()
-    await summary.update_video_caption(message, clip, "Описание", is_tiktok=True)
-    caption = message.edit_caption.await_args.args[0]
-    assert len(caption.encode("utf-16-le")) <= 2048
-    assert "<tg-spoiler>Склон &lt;&amp;&gt; 🎿</tg-spoiler>" in caption
-    visible = visible_text(caption, "HTML")
-    assert "00:05 — Вираж\n00:12 — Прыжок" in visible
-    assert "Расшифровка\nСнег" in visible
-
-
-@pytest.mark.parametrize("fields", [{}, {"fantasy": None}, {"fantasy": "  "}, {"fantasy": "null"}])
-async def test_short_tiktok_ski_clip_keeps_aside_and_three_moments(clip, monkeypatch, fields):
+async def test_short_tiktok_only_shows_description_summary_and_moments(clip, monkeypatch):
     repo = make_repository()
     repo.chat_settings_for(CHAT_ID).enabled_capabilities.add("downloads")
     (url, source), = yt.find_download_urls("https://vt.tiktok.com/ZSExample")
@@ -111,7 +77,7 @@ async def test_short_tiktok_ski_clip_keeps_aside_and_three_moments(clip, monkeyp
         "moments": [{"frame": i, "text": t} for i, t in enumerate(
             ["Глубокий поворот", "Высокий прыжок", "Групповое сальто"], start=2,
         )],
-        **fields,
+        "fantasy": "Лишняя реплика",
     })
     await yt.run_download_plan(yt.build_dispatch(repo)[source], url, message)
     summary.make_text_query.assert_awaited_once()
@@ -120,47 +86,22 @@ async def test_short_tiktok_ski_clip_keeps_aside_and_three_moments(clip, monkeyp
     text = visible_text(caption, "HTML")
     assert "skiing show tricks" in text and "Сноубордист" in text
     assert all(t in text for t in ("00:05", "00:23", "00:42"))
-    assert "Фантазия Дворецкого 18+ — <tg-spoiler>" in caption
-    assert "шале" in text and "null" not in text
-    assert "поебались" in caption.split("<tg-spoiler>")[1]
+    assert "fantasy" not in summary.make_text_query.await_args.args[3]
+    assert "Лишняя реплика" not in text and "18+" not in text and "<tg-spoiler>" not in caption
 
 
-@pytest.mark.parametrize("topic, keyword", [
-    ("Пляж", "яхту"), ("Готовит ужин", "хрусталь"), ("Танго", "изголовье"), ("Туман", "дверь"),
-])
-def test_fallback_fits_spoiler_and_matches_topic(topic, keyword):
-    line = summary._fantasy({"fantasy_allowed": True}, topic, [])
-    assert keyword in line and len(line) <= 160
-    caption = summary._caption("", topic, [], "", line)
-    assert caption.endswith(f"<tg-spoiler>{line}</tg-spoiler>")
-    assert visible_text(caption, "HTML").endswith(line)
-
-
-@pytest.mark.parametrize("fields", [
-    {"fantasy": None}, {"fantasy_allowed": False}, {"fantasy_allowed": False, "fantasy": "Лишнее"},
-    {"fantasy_allowed": "true", "fantasy": None},
-    {"fantasy_allowed": "false", "fantasy": "Лишнее"},
-])
-async def test_tiktok_can_skip_aside_without_losing_summary(clip, fields):
-    summary.make_text_query.return_value = json.dumps({"summary": "Снег", **fields})
-    message = AsyncMock()
-    await summary.update_video_caption(message, clip, "", is_tiktok=True)
-    assert visible_text(message.edit_caption.await_args.args[0], "HTML") == "Коротко\nСнег"
-    summary.make_text_query.assert_awaited_once()
-
-
-async def test_tiktok_audio_without_frames_stays_factual(clip):
+async def test_audio_without_frames_stays_factual(clip):
     summary.video_storyboard.return_value = None
     summary._audio.return_value = "Смотрите!"
     summary.make_text_query.return_value = '{"summary":"Снег","audio":"speech","fantasy":"Лишнее"}'
     message = AsyncMock()
-    await summary.update_video_caption(message, clip, "", is_tiktok=True)
+    await summary.update_video_caption(message, clip, "")
     assert "fantasy" not in summary.make_text_query.await_args.args[3]
     caption = message.edit_caption.await_args.args[0]
     assert "Смотрите!" in caption and "Лишнее" not in caption
 
 
-async def test_tiktok_gallery_fallback_keeps_source(clip, monkeypatch):
+async def test_tiktok_gallery_fallback_only_shows_summary(clip, monkeypatch):
     repo = make_repository()
     repo.chat_settings_for(CHAT_ID).enabled_capabilities.add("downloads")
     url = "https://vt.tiktok.com/ZSExample"
@@ -171,7 +112,7 @@ async def test_tiktok_gallery_fallback_keeps_source(clip, monkeypatch):
     monkeypatch.setattr(summary, "check_limit", MagicMock())
     summary.make_text_query.return_value = '{"summary":"Снег","fantasy":"Склон"}'
     await yt.make_images_loader("tiktok")(repo, url, message)
-    assert "<tg-spoiler>Склон</tg-spoiler>" in sent.edit_caption.await_args.args[0]
+    assert visible_text(sent.edit_caption.await_args.args[0], "HTML") == "Коротко\nСнег"
 
 
 async def test_mixed_speech_and_highlights(clip):
@@ -259,7 +200,7 @@ async def test_inline_keeps_keyboard_and_uses_same_limits(clip, monkeypatch):
     args = bot.edit_message_caption.await_args.kwargs
     assert args["inline_message_id"] == "inline" and args["reply_markup"] == "buttons"
     assert "Снег" in args["caption"]
-    assert "fantasy" in summary.make_text_query.await_args.args[3]
+    assert "fantasy" not in summary.make_text_query.await_args.args[3]
 
 
 async def test_inline_video_passes_duration_to_telegram(clip, monkeypatch):
@@ -344,7 +285,7 @@ async def test_every_video_source_uses_shared_summary(source, tmp_path, monkeypa
     if source == "tiktok":
         assert msg.reply_video.await_args.kwargs["duration"] == 12
     summary.update_video_caption.assert_awaited_once_with(
-        sent, path, msg.reply_video.await_args.kwargs["caption"], is_tiktok=source == "tiktok",
+        sent, path, msg.reply_video.await_args.kwargs["caption"],
     )
     if yt.download_video_file.called:
         assert yt.download_video_file.await_args.kwargs["get_comments"] == (source == "tiktok")
@@ -364,8 +305,8 @@ async def test_album_matches_video_to_sent_message_and_respects_setting(tmp_path
     await callbacks.send_media_files(msg, paths, **options)
     summary.update_video_caption.assert_not_called()
     repo.chat_settings_for(CHAT_ID).enabled_capabilities.add("downloads")
-    await callbacks.send_media_files(msg, paths, is_tiktok=True, **options)
-    summary.update_video_caption.assert_awaited_once_with(sent[1], paths[1], "", is_tiktok=True)
+    await callbacks.send_media_files(msg, paths, **options)
+    summary.update_video_caption.assert_awaited_once_with(sent[1], paths[1], "")
 
 
 @pytest.mark.parametrize("duration, expected", [(None, 2), (120, 2), (121, 0)])

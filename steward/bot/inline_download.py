@@ -966,9 +966,5 @@ async def _summarize_inline(bot, inline_id, ctx, markup):
         except Exception as error:
             logger.warning("Cannot fetch inline video for summary (%s)", type(error).__name__)
             return False
-        source = find_supported_url(ctx.url)
-        await video_summary.update_video_caption(
-            _InlineCaptionMessage(bot, inline_id, markup), path, ctx.caption or "",
-            is_tiktok=source is not None and source[1] == "tiktok",
-        )
+        await video_summary.update_video_caption(_InlineCaptionMessage(bot, inline_id, markup), path, ctx.caption or "")
     return True

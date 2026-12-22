@@ -195,7 +195,7 @@ async def upload_duration(path: Path, duration: float | None) -> int | None:
 
 async def send_video_file(
     message, path: Path, caption, *, repository=None, manual_url=None,
-    filename=None, duration=None, via_ydl=False, is_tiktok=False, **options,
+    filename=None, duration=None, via_ydl=False, **options,
 ):
     auto = video_summary.enabled(repository, message.chat_id) and video_summary.reserve(path, duration)
     reply_markup = None
@@ -215,7 +215,7 @@ async def send_video_file(
             reply_markup=reply_markup, **options,
         )
     if auto and sent is not None:
-        await video_summary.update_video_caption(sent, path, caption or "", is_tiktok=is_tiktok)
+        await video_summary.update_video_caption(sent, path, caption or "")
     return sent, auto
 
 
@@ -229,7 +229,6 @@ async def send_media_files(
     repository: Repository | None = None,
     video_flags: list[bool] | None = None,
     manual_url: str | None = None,
-    is_tiktok: bool = False,
 ):
     paths = [Path(path) for path in media_paths]
     flags = video_flags if video_flags is not None else [is_video_file(path) for path in paths]
@@ -240,8 +239,7 @@ async def send_media_files(
     if len(paths) == 1:
         if flags[0]:
             sent, _ = await send_video_file(
-                message, paths[0], caption, repository=repository, manual_url=manual_url,
-                disable_notification=True, is_tiktok=is_tiktok,
+                message, paths[0], caption, repository=repository, manual_url=manual_url, disable_notification=True,
             )
         else:
             with paths[0].open("rb") as file:
@@ -260,10 +258,10 @@ async def send_media_files(
             media = (InputMediaVideo(file, supports_streaming=True, **options)
                      if video else InputMediaPhoto(file, **options))
             medias.append(media)
-        return await _send_gallery(message, medias, caption, retries_count, paths, repository, is_tiktok=is_tiktok)
+        return await _send_gallery(message, medias, caption, retries_count, paths, repository)
 
 
-async def _send_gallery(message, medias, caption, retries_count, paths, repository, *, is_tiktok):
+async def _send_gallery(message, medias, caption, retries_count, paths, repository):
     slideshow = await send_photo_slideshow(message, medias, caption)
     if slideshow is not None:
         return thumbnail_id(slideshow)
@@ -293,7 +291,7 @@ async def _send_gallery(message, medias, caption, retries_count, paths, reposito
     # Finish sending all chunks before analysis, outside the upload retry loop.
     if delivered and video_summary.enabled(repository, message.chat_id):
         await asyncio.gather(*(
-            video_summary.update_video_caption(msg, path, original, is_tiktok=is_tiktok)
+            video_summary.update_video_caption(msg, path, original)
             for msg, path, original in delivered if video_summary.reserve(path)
         ))
     return preview

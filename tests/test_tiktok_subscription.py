@@ -62,8 +62,7 @@ async def test_subscribe_then_link_and_retry_delivery(monkeypatch):
 
     analyzed = []
 
-    async def analyze(sent, path, caption, *, is_tiktok):
-        assert is_tiktok
+    async def analyze(sent, path, caption):
         analyzed.append((sub.last_post_id, path.read_bytes(), caption))
         raise TimeoutError()
 
