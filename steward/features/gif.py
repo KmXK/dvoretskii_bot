@@ -14,7 +14,8 @@ from telegram.error import TelegramError
 
 from steward.framework import Feature, FeatureContext, subcommand, tool
 from steward.helpers.gif_bubble import write_bubble
-from steward.helpers.media import fetch_tg_file_bytes
+from steward.helpers.media import fetch_tg_file_bytes, fetch_tg_file_to, run_ffmpeg, video_attachment
+from steward.helpers.video_trim import fetch_video_to
 from steward.helpers.screenshot import ScreenshotContent, render_screenshot
 
 logger = logging.getLogger(__name__)
@@ -110,15 +111,49 @@ class GifResult:
         )
 
 
+def clip_attachment(message):
+    for item in (video_attachment(message), message.video_note, message.animation):
+        if isinstance(getattr(item, "file_id", None), str):
+            return item
+    return None
+
+
+async def video_gif(ctx, source, clip):
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "source"
+        output = Path(folder) / "gif.mp4"
+        if video_attachment(source):
+            await fetch_video_to(ctx.bot, ctx.client, source, path)
+        else:
+            await fetch_tg_file_to(ctx.bot, clip.file_id, path, max_bytes=50_000_000)
+        async with asyncio.timeout(120):
+            await run_ffmpeg(
+                "-v", "error", "-nostdin", "-protocol_whitelist", "file",
+                "-format_whitelist", "mov,matroska,webm,avi,mpeg,mpegts,gif,flv,ogg",
+                "-threads", "2", "-i", str(path), "-map", "0:V:0", "-an",
+                "-map_metadata", "-1", "-map_chapters", "-1",
+                "-vf", "scale='min(720,iw)':'min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+                "-c:v", "libx264", "-threads", "2", "-preset", "veryfast",
+                "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(output),
+            )
+        if output.stat().st_size > 50_000_000:
+            raise ValueError("GIF получилась больше 50 МБ. Пришли ролик покороче.")
+        return GifResult(await asyncio.to_thread(output.read_bytes), source.message_id,
+                         source.has_protected_content is True)
+
+
 async def prepare(ctx, text, effect):
     msg = ctx.message
-    source = msg if msg.photo or msg.document else msg.reply_to_message
+    source = msg if msg.photo or msg.document or clip_attachment(msg) else msg.reply_to_message
     content = ScreenshotContent()
     body = ""
     if source:
         doc = source.document
         if source.has_media_spoiler:
             raise ValueError("Не могу сделать GIF из скрытого вложения.")
+        clip = clip_attachment(source)
+        if clip:
+            return await video_gif(ctx, source, clip)
         if source.photo:
             content.preview_ids.append(source.photo[-1].file_id)
         elif doc and doc.mime_type in {"image/png", "image/jpeg", "image/webp", "image/gif"}:
@@ -165,10 +200,10 @@ async def prepare(ctx, text, effect):
 
 class GifFeature(Feature):
     command = "gif"
-    description = "Сделать GIF из сообщения, картинки или текста"
+    description = "Сделать GIF из видео, картинки или текста"
 
     help_examples = [
-        "/gif — без эффекта",
+        "/gif — без эффекта, видео без звука и подписи",
         "/gif появление — пузырь в стиле iMessage",
         "/gif тряска — ответом на сообщение",
         "/gif эффект радуга Привет — эффект и надпись",
@@ -177,13 +212,13 @@ class GifFeature(Feature):
 
     @tool(status="Делаю GIF…")
     async def make_gif(self, ctx, text: str = "", effect: Effect = "нет"):
-        """Сделать GIF из приложенного фото, сообщения в ответе или текста.
+        """Сделать GIF из видео (только ролик без звука, эффектов и подписи), фото, сообщения в ответе или текста.
         text — только запрошенная надпись, оставь пустой для конвертации без дополнений.
         effect — только явно запрошенный эффект, по умолчанию нет. Для стиля Apple или iMessage выбери появление."""
         try:
             async with _slots:
                 return await prepare(ctx, text.strip(), effect)
-        except (OSError, TelegramError, subprocess.SubprocessError, Image.DecompressionBombError) as exc:
+        except (OSError, RuntimeError, TelegramError, subprocess.SubprocessError, Image.DecompressionBombError) as exc:
             logger.warning("GIF conversion failed", exc_info=True)
             raise ValueError("Не удалось сделать GIF из этого сообщения.") from exc
 

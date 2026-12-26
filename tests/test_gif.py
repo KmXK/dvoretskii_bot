@@ -98,3 +98,35 @@ async def test_message_appearance():
     assert counts[1] > counts[2] > 0
     assert abs(counts[2] - counts[3]) < 5
     assert parse_options("появление Привет", False) == ("Привет", "появление")
+
+
+@pytest.mark.parametrize("kind", ["video", "document", "video_note", "animation"])
+async def test_clip_uses_actual_frames_without_caption_or_audio(monkeypatch, kind):
+    media = dict(file_id="clip", file_unique_id="id", width=160, height=120,
+                 length=160, duration=1, mime_type="video/mp4")
+    ctx = make_context("gif")
+    ctx.message.reply_to_message = message(**{kind: media}, caption="Не включать в GIF")
+
+    async def download(*args, **kwargs):
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x120:r=10:d=1",
+            "-f", "lavfi", "-i", "sine=d=1", "-f", "mp4", str(args[-1])
+        ], check=True)
+
+    monkeypatch.setattr("steward.features.gif.fetch_video_to", download)
+    monkeypatch.setattr("steward.features.gif.fetch_tg_file_to", download)
+    assert await GifFeature().chat(ctx)
+    call = ctx.message.reply_animation.await_args
+    assert "caption" not in call.kwargs
+    video = call.args[0].input_file_content
+    streams = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_streams", "-of", "json", "-"
+    ], input=video))["streams"]
+    assert len(streams) == 1
+    assert streams[0]["codec_name"] == "h264"
+    assert int(streams[0]["nb_frames"]) == 10
+    assert (streams[0]["width"], streams[0]["height"]) == (160, 120)
+    raw = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", "-", "-f", "rawvideo", "-pix_fmt", "gray", "-"
+    ], input=video)
+    assert raw[:160*120] != raw[-160*120:]
