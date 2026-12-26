@@ -206,6 +206,7 @@ class AiRouterHandler(Feature):
         source_id = decision.get("history_source_id") if isinstance(decision, dict) else None
         if isinstance(decision, GifResult):
             if progress.publish_error():
+                await decision.resources.aclose()
                 await progress.finish(ACCESS_CHANGED, markdown=False)
                 return
             await decision.send(ctx.message)

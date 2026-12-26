@@ -1,12 +1,13 @@
 import asyncio
 import logging
 import subprocess
-from dataclasses import dataclass
+from contextlib import AsyncExitStack
+from dataclasses import dataclass, field
 from html import escape
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Literal, get_args
+from typing import BinaryIO, Literal, get_args
 
 from PIL import Image, ImageOps
 from telegram import InputFile, ReplyParameters
@@ -20,6 +21,7 @@ from steward.helpers.screenshot import ScreenshotContent, render_screenshot
 
 logger = logging.getLogger(__name__)
 _slots = asyncio.Semaphore(2)
+_video_slot = asyncio.Lock()
 
 
 Effect = Literal["нет", "приближение", "тряска", "пульсация", "радуга", "появление"]
@@ -99,16 +101,18 @@ def encode(pictures: list[bytes], effect: Effect = "нет", text_only: bool = F
 
 @dataclass
 class GifResult:
-    data: bytes
+    data: bytes | BinaryIO
     message_id: int
     protected: bool
+    resources: AsyncExitStack = field(default_factory=AsyncExitStack)
 
     async def send(self, message):
-        return await message.reply_animation(
-            InputFile(self.data, filename="gif.mp4"),
-            reply_parameters=ReplyParameters(message_id=self.message_id),
-            protect_content=self.protected,
-        )
+        async with self.resources:
+            return await message.reply_animation(
+                InputFile(self.data, filename="gif.mp4", read_file_handle=False),
+                reply_parameters=ReplyParameters(message_id=self.message_id),
+                protect_content=self.protected,
+            )
 
 
 def clip_attachment(message):
@@ -119,7 +123,9 @@ def clip_attachment(message):
 
 
 async def video_gif(ctx, source, clip):
-    with TemporaryDirectory() as folder:
+    async with AsyncExitStack() as stack:
+        await stack.enter_async_context(_video_slot)
+        folder = stack.enter_context(TemporaryDirectory())
         path = Path(folder) / "source"
         output = Path(folder) / "gif.mp4"
         if video_attachment(source):
@@ -138,22 +144,18 @@ async def video_gif(ctx, source, clip):
             )
         if output.stat().st_size > 50_000_000:
             raise ValueError("GIF получилась больше 50 МБ. Пришли ролик покороче.")
-        return GifResult(await asyncio.to_thread(output.read_bytes), source.message_id,
-                         source.has_protected_content is True)
+        path.unlink()
+        stream = stack.enter_context(output.open("rb"))
+        # Keep the file and video slot until Telegram finishes consuming the stream.
+        return GifResult(stream, source.message_id, source.has_protected_content is True, stack.pop_all())
 
 
-async def prepare(ctx, text, effect):
+async def prepare(ctx, text, effect, source):
     msg = ctx.message
-    source = msg if msg.photo or msg.document or clip_attachment(msg) else msg.reply_to_message
     content = ScreenshotContent()
     body = ""
     if source:
         doc = source.document
-        if source.has_media_spoiler:
-            raise ValueError("Не могу сделать GIF из скрытого вложения.")
-        clip = clip_attachment(source)
-        if clip:
-            return await video_gif(ctx, source, clip)
         if source.photo:
             content.preview_ids.append(source.photo[-1].file_id)
         elif doc and doc.mime_type in {"image/png", "image/jpeg", "image/webp", "image/gif"}:
@@ -216,8 +218,14 @@ class GifFeature(Feature):
         text — только запрошенная надпись, оставь пустой для конвертации без дополнений.
         effect — только явно запрошенный эффект, по умолчанию нет. Для стиля Apple или iMessage выбери появление."""
         try:
+            msg = ctx.message
+            source = msg if msg.photo or msg.document or clip_attachment(msg) else msg.reply_to_message
+            if source and source.has_media_spoiler:
+                raise ValueError("Не могу сделать GIF из скрытого вложения.")
+            if source and (clip := clip_attachment(source)):
+                return await video_gif(ctx, source, clip)
             async with _slots:
-                return await prepare(ctx, text.strip(), effect)
+                return await prepare(ctx, text.strip(), effect, source)
         except (OSError, RuntimeError, TelegramError, subprocess.SubprocessError, Image.DecompressionBombError) as exc:
             logger.warning("GIF conversion failed", exc_info=True)
             raise ValueError("Не удалось сделать GIF из этого сообщения.") from exc

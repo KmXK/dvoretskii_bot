@@ -1,3 +1,4 @@
+import asyncio
 import json
 import subprocess
 from io import BytesIO
@@ -113,12 +114,20 @@ async def test_clip_uses_actual_frames_without_caption_or_audio(monkeypatch, kin
             "-f", "lavfi", "-i", "sine=d=1", "-f", "mp4", str(args[-1])
         ], check=True)
 
+    video = bytearray()
+
+    async def upload(file, **kwargs):
+        stream = file.input_file_content
+        while chunk := stream.read(1024):
+            video.extend(chunk)
+
+    ctx.message.reply_animation.side_effect = upload
     monkeypatch.setattr("steward.features.gif.fetch_video_to", download)
     monkeypatch.setattr("steward.features.gif.fetch_tg_file_to", download)
     assert await GifFeature().chat(ctx)
     call = ctx.message.reply_animation.await_args
     assert "caption" not in call.kwargs
-    video = call.args[0].input_file_content
+    assert call.args[0].input_file_content.closed
     streams = json.loads(subprocess.check_output([
         "ffprobe", "-v", "error", "-show_streams", "-of", "json", "-"
     ], input=video))["streams"]
@@ -130,3 +139,47 @@ async def test_clip_uses_actual_frames_without_caption_or_audio(monkeypatch, kin
         "ffmpeg", "-v", "error", "-i", "-", "-f", "rawvideo", "-pix_fmt", "gray", "-"
     ], input=video)
     assert raw[:160*120] != raw[-160*120:]
+
+
+async def test_video_slot_until_upload_cancelled(monkeypatch):
+    from pathlib import Path
+    from steward.features import gif
+
+    monkeypatch.setattr(gif, "_video_slot", asyncio.Lock())
+    ctx = make_context("gif")
+    ctx.message.reply_to_message = message(video=dict(
+        file_id="clip", file_unique_id="id", width=320, height=240, duration=5,
+    ))
+    started = asyncio.Event()
+
+    async def download(bot, client, source, path):
+        path.touch()
+
+    async def encode_clip(*args):
+        Path(args[-1]).write_bytes(b"mp4")
+
+    async def upload(file, **kwargs):
+        started.set()
+        await asyncio.Event().wait()
+
+    fetch = AsyncMock(side_effect=download)
+    monkeypatch.setattr(gif, "fetch_video_to", fetch)
+    monkeypatch.setattr(gif, "run_ffmpeg", encode_clip)
+    ctx.message.reply_animation.side_effect = upload
+    feature = GifFeature()
+    first = asyncio.create_task(feature.make_gif(ctx))
+    result = await first
+    sending = asyncio.create_task(result.send(ctx.message))
+    await asyncio.wait_for(started.wait(), 2)
+    second = asyncio.create_task(feature.make_gif(ctx))
+    await asyncio.sleep(0)
+    assert fetch.await_count == 1
+    sending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await sending
+    assert result.data.closed
+    assert not Path(result.data.name).parent.exists()
+    next_result = await asyncio.wait_for(second, 2)
+    await next_result.resources.aclose()
+    assert fetch.await_count == 2
+    assert not gif._video_slot.locked()
