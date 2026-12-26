@@ -24,7 +24,7 @@ async def test_text_animation():
     assert len(streams) == 1
     assert streams[0]["codec_name"] == "h264"
     assert streams[0]["pix_fmt"] == "yuv420p"
-    assert int(streams[0]["nb_frames"]) == 48
+    assert int(streams[0]["nb_frames"]) == 90
 
 
 async def test_photo_tool(monkeypatch):
@@ -55,9 +55,9 @@ async def test_reply():
 
 def test_effect_and_caption():
     assert parse_options("Тряска", True) == ("", "тряска")
-    assert parse_options("Радуга", False) == ("Радуга", "нет")
-    assert parse_options("-- Радуга", True) == ("Радуга", "нет")
-    assert parse_options("Радуга над рекой", True) == ("Радуга над рекой", "нет")
+    assert parse_options("Радуга", False) == ("Радуга", None)
+    assert parse_options("-- Радуга", True) == ("Радуга", None)
+    assert parse_options("Радуга над рекой", True) == ("Радуга над рекой", None)
     assert parse_options("эффект радуга Мой текст", False) == ("Мой текст", "радуга")
     with pytest.raises(ValueError):
         parse_options("эффект неизвестный", True)
@@ -202,6 +202,7 @@ async def test_inline_effects_edit_in_place():
     query.data = markup.inline_keyboard[0][0].callback_data
     assert await feature.callback(callback)
     menu = query.edit_message_reply_markup.await_args.kwargs["reply_markup"]
+    assert menu.inline_keyboard[1][2].text == "✓ iMessage"
     rainbow = menu.inline_keyboard[1][1]
     assert rainbow.text == "Радуга"
     query.data = rainbow.callback_data
@@ -231,3 +232,34 @@ async def test_photo_caption_stays_inside_photo(monkeypatch):
     assert frame.size == (480, 320)
     assert frame.crop((0, 0, 480, 120)).convert("L").getextrema()[1] < 120
     assert frame.crop((0, 160, 480, 280)).convert("L").getextrema()[1] > 220
+
+
+@pytest.mark.parametrize("args", ["help", ""])
+async def test_gif_help(args):
+    from steward.features.settings.service import usage_pages
+
+    ctx = make_context("gif", args)
+    if args:
+        ctx.message.reply_to_message = message(text="Этот текст не должен попасть в GIF")
+    feature = GifFeature()
+    assert await feature.chat(ctx)
+    ctx.message.reply_animation.assert_not_awaited()
+    text = ctx.message.reply_text.await_args.kwargs["text"]
+    assert text == feature.help()
+    assert "iMessage" in text and "/gif rainbow" in text
+    assert text in usage_pages(feature, ctx.repository, 1, 1)[0]
+
+
+async def test_message_default_and_explicit_original(monkeypatch):
+    feature = GifFeature()
+    ctx = make_context("gif")
+    ctx.message.reply_to_message = message(text="Привет")
+    monkeypatch.setattr("steward.features.gif.Draft.render", lambda self, effect: effect.encode())
+    result = await feature.make_gif(from_chat_context(ctx))
+    assert result.data.decode() == "появление"
+    assert parse_options("нет", True) == ("", "нет")
+    assert parse_options("none", True) == ("", "нет")
+    ctx = make_context("gif", "none")
+    ctx.message.reply_to_message = message(text="Привет")
+    assert await feature.chat(ctx)
+    assert ctx.message.reply_animation.await_args.args[0].input_file_content.decode() == "нет"

@@ -243,3 +243,12 @@ def test_catalog_metadata_and_no_implicit_sensitive_defaults():
             assert entry.section not in ("system", "manage")
             assert not entry.confirm
             assert not entry.automatic or entry.key in {"joke", "autovideo"}
+
+
+async def test_gif_help_lists_defaults_and_effects():
+    menu = Menu()
+    menu.repo.chat_settings_for(CHAT_ID).enabled_capabilities.update(ALL_CAPABILITIES)
+    await menu.open("help", "gif")
+    assert "iMessage" in menu.text
+    assert "без эффекта" in menu.text
+    assert "/gif rainbow" in menu.text

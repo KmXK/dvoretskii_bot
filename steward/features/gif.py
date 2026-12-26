@@ -40,21 +40,21 @@ _ALIASES = {
 }
 
 
-def parse_options(text: str, reply: bool) -> tuple[str, Effect]:
+def parse_options(text: str, reply: bool) -> tuple[str, Effect | None]:
     parts = text.strip().split(maxsplit=1)
     if not parts:
-        return "", "нет"
+        return "", None
     prefix = parts[0].lower()
     if prefix == "--":
-        return parts[1] if len(parts) > 1 else "", "нет"
+        return parts[1] if len(parts) > 1 else "", None
     if prefix in _ALIASES or prefix == "появление":
         return parts[1] if len(parts) > 1 else "", _ALIASES.get(prefix, prefix)
     if prefix == "эффект":
         parts = parts[1].split(maxsplit=1) if len(parts) > 1 else []
         if parts:
             parts[0] = _ALIASES.get(parts[0].lower(), parts[0])
-    elif not reply or len(parts) > 1 or prefix not in _NAMES[1:]:
-        return text, "нет"
+    elif not reply or len(parts) > 1 or prefix not in _NAMES:
+        return text, None
     if not parts or parts[0].lower() not in _NAMES:
         raise ValueError("Доступные эффекты — приближение, тряска, пульсация, радуга, появление.")
     return parts[1] if len(parts) > 1 else "", parts[0].lower()
@@ -221,12 +221,15 @@ class GifFeature(Feature):
     command = "gif"
     description = "Сделать GIF из видео, картинки или текста"
 
-    help_examples = [
-        "/gif — ответом на сообщение, фото или видео",
-        "/gif Доброе утро — текст или надпись поверх фото",
-        "/gif rainbow — радуга, остальные эффекты под GIF",
-        "/gif -- радуга — написать слово «радуга»",
-    ]
+    custom_help = (
+        "/gif в ответ на текст — появление в стиле iMessage. Так же работает /gif Привет!\n"
+        "/gif в ответ на фото — без эффекта. /gif Доброе утро наложит текст поверх фото.\n"
+        "/gif в ответ на видео — только ролик без звука, подписи и эффектов.\n"
+        "В меню «Эффекты» можно изменить GIF до 15 минут после отправки.\n"
+        "/gif none — без эффекта · /gif imessage — появление · /gif zoom — приближение\n"
+        "/gif shake — тряска · /gif pulse — пульс · /gif rainbow — радуга\n"
+        "/gif rainbow Привет — эффект с текстом. /gif -- help — написать слово «help»."
+    )
 
     def __init__(self):
         super().__init__()
@@ -289,10 +292,11 @@ class GifFeature(Feature):
             draft.busy = False
 
     @tool(status="Делаю GIF…")
-    async def make_gif(self, ctx, text: str = "", effect: Effect = "нет"):
+    async def make_gif(self, ctx, text: str = "", effect: Effect = None):
         """Сделать GIF из видео (только ролик без звука, эффектов и подписи), фото, сообщения в ответе или текста.
         text — только запрошенная надпись, оставь пустой для конвертации без дополнений.
-        effect — только явно запрошенный эффект, по умолчанию нет. Для стиля Apple или iMessage выбери появление."""
+        effect — null по умолчанию (iMessage для текста, без эффекта для фото и видео).
+        Для явного запроса без эффекта выбери «нет», для iMessage — «появление»."""
         try:
             msg = ctx.message
             source = msg if msg.photo or msg.document or clip_attachment(msg) else msg.reply_to_message
@@ -302,17 +306,24 @@ class GifFeature(Feature):
                 return await video_gif(ctx, source, clip)
             async with _slots:
                 draft = await prepare(ctx, text.strip(), source)
-                draft.effect = effect
-                data = await asyncio.to_thread(draft.render, effect)
+                draft.effect = effect if effect is not None else ("появление" if draft.html else "нет")
+                data = await asyncio.to_thread(draft.render, draft.effect)
             return GifResult(data, (source or msg).message_id, (source or msg).has_protected_content is True,
                              keyboard=self._remember(ctx, draft))
         except (OSError, RuntimeError, TelegramError, subprocess.SubprocessError, Image.DecompressionBombError) as exc:
             logger.warning("GIF conversion failed", exc_info=True)
             raise ValueError("Не удалось сделать GIF из этого сообщения.") from exc
 
+    @subcommand("help", description="Справка по GIF и эффектам")
+    async def help_cmd(self, ctx: FeatureContext):
+        await ctx.reply(self.custom_help, markdown=False)
+
     @subcommand("", description="Ответом на сообщение")
     async def from_reply(self, ctx: FeatureContext):
-        await self.from_text(ctx, "")
+        if ctx.message.reply_to_message or ctx.message.photo or ctx.message.document or clip_attachment(ctx.message):
+            await self.from_text(ctx, "")
+        else:
+            await self.help_cmd(ctx)
 
     @subcommand("<text:rest>", description="Текст GIF или подпись к фото", catchall=True)
     async def from_text(self, ctx: FeatureContext, text: str):
