@@ -309,3 +309,4 @@ async def test_theme_generation(monkeypatch):
         headers = {"Cookie": f"{SESSION_COOKIE}={make_session_token(1001)}"}
         response = await client.post("/api/spy/theme", headers=headers, json={"topic": "Город", "count": 5})
         assert await response.json() == {"cards": cards}
+        assert query.await_args.kwargs["prefer_gpt"] is True

@@ -12,6 +12,7 @@ COLORS = {
     "spy": ("#09111f", "#1a3856", "#ffcb75"),
     "mafia": ("#160e1b", "#6a1e35", "#ff8e74"),
     "alias": ("#180f36", "#413496", "#b8fb84"),
+    "crocodile": ("#091f22", "#126253", "#ffcb75"),
 }
 
 
@@ -28,6 +29,19 @@ def emblem(draw, game, ink, accent):
     def diamond(cx, cy, w, h, color):
         draw.polygon([(cx-w, cy), (cx, cy-h), (cx+w, cy), (cx, cy+h)], color)
 
+    if game == "crocodile":
+        draw.circle((x, y), 201, accent)
+        draw.rounded_rectangle((738, 222, 1070, 379), 75, ink)
+        for dx in (-84, 10):
+            draw.circle((x+dx, 212), 57, ink)
+            draw.circle((x+dx, 212), 28, accent)
+            draw.circle((x+dx+7, 212), 15, ink)
+        draw.line((797, 312, 1070, 312), accent, 8)
+        for i in range(5):
+            left = 808 + 47*i
+            draw.polygon([(left,312), (left+14,337), (left+28,312)], accent)
+        diamond(x, 439, 40, 38, ink)
+        return
     if game == "spy":
         for i in range(120):
             a = math.pi * i / 60
@@ -83,7 +97,7 @@ def render_invite(game, code):
     draw = ImageDraw.Draw(image)
     draw.rounded_rectangle((20, 20, 1179, 579), 44, outline=accent, width=2)
     draw.text((78, 99), "ДВОРЕЦКИЙ    /    ИГРЫ", accent, font(29), anchor="lm")
-    draw.text((72, 231), TITLES[game], "#fff8ef", font(110, display=True), anchor="lm")
+    draw.text((72, 231), TITLES[game], "#fff8ef", font(82 if game == "crocodile" else 110, display=True), anchor="lm")
     draw.text((79, 364), "КОД КОМНАТЫ", "#e0e0ea", font(25), anchor="lm")
     digits = font(49, display=True)
     for i, char in enumerate(code):

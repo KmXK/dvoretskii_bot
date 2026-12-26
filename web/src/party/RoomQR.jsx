@@ -1,10 +1,10 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { Fingerprint, MessagesSquare, QrCode, VenetianMask, X } from 'lucide-react'
+import { Drama, Fingerprint, MessagesSquare, QrCode, VenetianMask, X } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { titles } from './links'
 import './roomQR.css'
 
-const icons = { spy: Fingerprint, mafia: VenetianMask, alias: MessagesSquare }
+const icons = { crocodile: Drama, spy: Fingerprint, mafia: VenetianMask, alias: MessagesSquare }
 
 export default function RoomQR({ game, code, url }) {
   const Icon = icons[game] || QrCode

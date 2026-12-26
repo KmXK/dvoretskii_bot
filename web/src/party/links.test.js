@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { normalizeCode, roomTarget } from './links.js'
 
 test('Telegram invites keep the game and prefill the code', () => {
-  for (const game of ['spy', 'alias', 'mafia']) {
+  for (const game of ['spy', 'alias', 'mafia', 'crocodile']) {
     assert.equal(roomTarget(game + '_TJ5GD4'), '/' + game + '?code=TJ5GD4')
   }
   for (const token of ['spy_', 'spy_ABCDEF?', 'other_ABCDEF', 'spy_123456', 'bill_123', 'mafia_ABCDEFG']) {

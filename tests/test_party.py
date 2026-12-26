@@ -9,6 +9,7 @@ from PIL import Image
 from telegram.error import TelegramError
 
 from steward.alias_game import http as alias
+from steward.crocodile import http as crocodile
 from steward.api.auth import SESSION_COOKIE, auth_middleware, make_session_token
 from steward.mafia import http as mafia
 from steward.party.rooms import IDLE
@@ -36,7 +37,7 @@ def test_idle_is_measured_for_the_whole_room(game):
 
 
 @pytest.mark.parametrize("game,register", [("spy", spy.register_routes), ("mafia", mafia.register_routes),
-                                          ("alias", alias.register_routes)])
+                                          ("alias", alias.register_routes), ("crocodile", crocodile.register_routes)])
 async def test_invite_is_a_private_lobby_snapshot(game, register, monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-bot")
     monkeypatch.setenv("DOMAIN", "localhost")

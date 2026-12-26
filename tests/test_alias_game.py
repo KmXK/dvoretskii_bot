@@ -366,4 +366,5 @@ async def test_theme_default_size_and_duplicate_refill(monkeypatch):
             assert response.status == 400
         response = await client.post("/api/alias/theme", headers=headers, json={"topic": "Город"})
         assert await response.json() == {"cards": words}
+        assert query.await_args.kwargs["prefer_gpt"] is True
         assert query.await_count == 2

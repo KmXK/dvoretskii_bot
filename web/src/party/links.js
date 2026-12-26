@@ -1,4 +1,4 @@
-export const titles = { spy: 'Шпион', mafia: 'Мафия', alias: 'Алиас' }
+export const titles = { crocodile: 'Крокодил', spy: 'Шпион', mafia: 'Мафия', alias: 'Алиас' }
 
 export function roomTarget(param) {
   const match = /^([a-z]+)_([A-Z2-9]{6})$/.exec(param)
