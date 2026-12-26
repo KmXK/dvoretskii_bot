@@ -4,6 +4,7 @@ import time
 from aiohttp import web
 
 from steward.api.auth import require_user
+from steward.party.themes import clean_cards, generate
 from steward.party.rooms import expire_seated_rooms, new_code
 from steward.party.http import read_action, register_room_routes, room_response
 from steward.spy.game import GameError, LIMIT, PLACES, Room, check
@@ -69,6 +70,11 @@ class Lobby:
                           "Игрок снова на связи или уже вышел.")
                     other = next(u for u, member in self.members.items() if member == (room.code, target))
                     self.leave(other)
+                elif action == "places":
+                    check(room.host == seat and room.phase == "lobby")
+                    cards = clean_cards(body.get("cards"))
+                    check(body.get("cards") == [] or len(cards) >= 5, "Нужно хотя бы пять мест.")
+                    room.places = tuple(cards) or PLACES
                 elif action == "settings":
                     check(room.host == seat and room.phase == "lobby")
                     room.count, _ = settings({**body, "private": room.private})
@@ -76,7 +82,7 @@ class Lobby:
                     room.device_action(seat, action, body, now)
         if room:
             room.touched = now
-            return {"room": room.view(seat, now), "places": PLACES}
+            return {"room": room.view(seat, now), "places": room.places}
         return {"room": None, "rooms": [
             r.info() for r in reversed(self.rooms.values())
             if not r.private and r.phase == "lobby" and len(r.players) < LIMIT
@@ -100,5 +106,6 @@ async def handle_spy(request):
 
 
 def register_routes(app):
+    app.router.add_post("/api/spy/theme", generate)
     app[LOBBY] = Lobby()
     register_room_routes(app, "spy", handle_spy)

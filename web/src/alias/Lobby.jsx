@@ -16,7 +16,7 @@ export function Home({ allPacks, act, busy, offline }) {
       <div>
         <h1><span className="sr-only">Алиас</span><Logo /></h1>
         <p>Объясни больше слов<br />за одну минуту</p>
-        <small>4–20 игроков <span>✦</span> 2–4 команды</small>
+        <small>2–20 игроков <span>✦</span> вместе или командами</small>
       </div>
       <Bubbles />
     </div>
@@ -59,13 +59,13 @@ function Person({ player: p, room, busy, act, host }) {
     </span>
     {canEdit && <>
       <button aria-label={'Изменить имя ' + p.name} onClick={() => { setName(p.name); setEdit(true) }}><Pencil /></button>
-      <label className="al-move" title="Сменить команду">
+      {room.teams > 1 && <label className="al-move" title="Сменить команду">
         <ArrowLeftRight size={16} />
         <select aria-label={'Команда · ' + p.name} value={p.team} disabled={busy}
           onChange={e => act('move', { id: p.id, team: Number(e.target.value) })}>
           {roomTeams(room).map(({ title }, t) => <option value={t} key={t}>{title}</option>)}
         </select>
-      </label>
+      </label>}
       {host && p.offline && !guest && <button disabled={busy} aria-label={'Убрать ' + p.name}
         onClick={() => {
           if (window.confirm('Убрать игрока и его гостей из комнаты?')) act('dismiss', { id: p.id })
@@ -145,11 +145,13 @@ export function Lobby(props) {
             <button key={count} aria-pressed={count === room.teams} disabled={busy || count === room.teams}
               onClick={() => act('teams', { count })}>{count}</button>)}</div>}
         </div>
-        {host && <button className="al-alt" disabled={busy || room.players.length < room.teams}
+        {host && <button className="al-alt" disabled={busy} aria-pressed={room.teams === 1} onClick={() => act("teams", { count: room.teams === 1 ? 2 : 1 })}>{room.teams === 1 ? "Вернуться к командам" : "Один объясняет всем"}</button>}
+        {room.teams === 1 && <p>Каждый объясняет всем по очереди. Очки получает объясняющий, пропуски без штрафа.</p>}
+        {host && room.teams > 1 && <button className="al-alt" disabled={busy || room.players.length < room.teams}
           onClick={() => act('shuffle')}><Shuffle />Перемешать</button>}
         {groups.map((players, t) => {
           return <div className="al-team" key={t} data-team={t}>
-            <TeamName {...props} team={t} />
+            {room.teams === 1 ? <strong>Игроки</strong> : <TeamName {...props} team={t} />}
             {players.map(p => <Person key={p.id} player={p} {...props} />)}
             {!players.length && <small>Свободные места</small>}
           </div>

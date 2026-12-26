@@ -277,3 +277,35 @@ def test_guest_limit_and_disconnect_as_one_device():
     assert result["host"] == 12 and result["winner"] == "locals"
     assert [p["seat"] for p in result["roster"] if p["active"]] == [12]
     assert all(p["left"] for p in result["roster"][:-1])
+
+
+def test_three_spies_final_requires_both_survivors_then_eliminated_voters():
+    room = start(4, 3)
+    room.spies = {1, 2, 3}
+    confirm_roles(room)
+    ballot(room, {1: 4, 2: 4, 3: 4, 4: 1})
+    ballot(room, {1: 3, 2: 3, 3: 1})
+    room.play(1, "ready", {}, 4)
+    assert room.phase == "talk"
+    room.play(2, "ready", {}, 4)
+    assert room.voters == {3, 4}
+    for _ in range(2):
+        room.play(3, "vote", {"target": 1}, 5)
+        room.play(4, "vote", {"target": 2}, 5)
+    assert room.phase == "end" and room.winner == "spies"
+
+
+async def test_theme_generation(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "spy-tests")
+    monkeypatch.setenv("DOMAIN", "localhost")
+    cards = ["Поле", "Лес", "Кафе", "Банк", "Музей"]
+    query = AsyncMock(return_value=json.dumps(cards + ["лес"]))
+    monkeypatch.setattr("steward.helpers.ai.make_text_query", query)
+    app = web.Application(middlewares=[auth_middleware])
+    register_routes(app)
+    async with TestClient(TestServer(app)) as client:
+        headers = {"Cookie": f"{SESSION_COOKIE}={make_session_token(1001)}"}
+        response = await client.post("/api/spy/theme", headers=headers, json={"topic": "Город", "count": 5})
+        assert await response.json() == {"cards": cards}

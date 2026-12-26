@@ -1,3 +1,4 @@
+import Theme from '../party/Theme'
 import { useState } from 'react'
 import { Check, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useToast } from '../context/useToast'
@@ -32,6 +33,7 @@ export function Categories({ allPacks, picked, choose, disabled, action }) {
 
 function PackForm({ pack, save, cancel, saving }) {
   const [title, setTitle] = useState(pack?.title || '')
+  const [hidden, setHidden] = useState(!!pack)
   const [raw, setRaw] = useState(pack?.words.join('\n') || '')
   const words = raw.split(/[,;\n]+/).map(x => x.trim().replace(/\s+/g, ' ')).filter(Boolean)
   const unique = new Set(words.map(w => w.toLowerCase().replaceAll('ё', 'е')))
@@ -39,12 +41,20 @@ function PackForm({ pack, save, cancel, saving }) {
     words.some(w => w.length > 60) ? 'На карточке помещается до 60 символов' :
     words.length > 500 ? 'Максимум 500 карточек' : ''
   return <form className="al-stack" onSubmit={e => { e.preventDefault(); save({ title, words }) }}>
+    {!raw.trim() && <Theme game="alias" disabled={saving} apply={(cards, topic) => {
+      setTitle(value => value || topic.slice(0, 32))
+      setHidden(true)
+      setRaw(value => value.trim() ? value : cards.join('\n'))
+    }} />}
     <input required placeholder="Название пака" aria-label="Название пака" maxLength={32}
       value={title} onChange={e => setTitle(e.target.value)} />
-    <textarea rows={7} placeholder={'Слова и фразы через запятую или с новой строки'} aria-label="Карточки"
-      value={raw} onChange={e => setRaw(e.target.value)} />
+    {hidden ? <div className="al-panel al-stack">
+      <strong>Слов в паке · {words.length}</strong>
+      <button type="button" className="al-alt" onClick={() => setHidden(false)}>Показать слова</button>
+    </div> : <textarea rows={7} placeholder={'Слова и фразы через запятую или с новой строки'} aria-label="Карточки"
+      value={raw} onChange={e => setRaw(e.target.value)} />}
     {(warning || words.length < 5) && <small>{warning || 'Минимум 5 карточек'}</small>}
-    <button className="al-main" disabled={saving || !title.trim() || !!warning || words.length < 5}>Сохранить пак</button>
+    <button className="al-main" disabled={saving || !title.trim() || !!warning || words.length < 5}>{hidden ? 'Сохранить без просмотра' : 'Сохранить пак'}</button>
     <button type="button" onClick={cancel}>Отмена</button>
   </form>
 }

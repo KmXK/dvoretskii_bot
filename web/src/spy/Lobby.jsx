@@ -1,3 +1,4 @@
+import Theme from '../party/Theme'
 import { useState } from 'react'
 import { motion as Motion } from 'framer-motion'
 import {
@@ -81,10 +82,13 @@ export function Waiting({ data, busy, act }) {
   return <>
     <section className="spy-panel">
       <h2>{room.private ? <LockKeyhole /> : <Globe2 />} {room.private ? 'Вход по коду' : 'Открытая комната'}</h2>
+      <details key={JSON.stringify(data.places)}><summary>Локации · {data.places.length}</summary>{data.places.join(" · ")}</details>
       <RoomInvite game="spy" code={room.code} invite={invite}
         className="spy-row" codeClass="spy-ticket" buttonClass="spy-alt" />
       {room.me === room.host ? <>
         <Settings value={room} busy={busy} change={patch => act('settings', patch)} />
+        <Theme game="spy" disabled={busy} apply={cards => act("places", { cards })} />
+        <button className="spy-alt" disabled={busy} onClick={() => act("places", { cards: [] })}>Стандартные места</button>
         <button className="spy-main" disabled={busy || missing > 0} onClick={() => act('start')}>
           {missing > 0 ? 'Ждём ещё · ' + missing : 'Раздать роли'} <ArrowRight size={17} />
         </button>

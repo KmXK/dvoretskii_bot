@@ -39,7 +39,7 @@ export default function WordCard({ room, pack, act, busy }) {
     }}>
     <div className="al-row"><b>{pack?.title}</b>
       {mark ? <span className="al-stamp">
-        {mark === 'hit' ? <Check /> : <X />}{mark === 'hit' ? '+1' : '−1'}
+        {mark === 'hit' ? <Check /> : <X />}{mark === 'hit' ? '+1' : room.teams === 1 ? '0' : '−1'}
       </span> : <Cover id={room.source} />}
     </div>
     <strong lang="ru" className={room.word.length > 18 ? 'long' : ''}>{room.word}</strong>

@@ -18,14 +18,21 @@ export function Rules() {
   </div>
 }
 
+function WaitingFor({ room }) {
+  const vote = room.phase === 'vote'
+  const pending = room.roster.filter(p => !p.ready && (vote ? room.voters.includes(p.seat) : p.active))
+  if (!pending.length) return null
+  return <p className="spy-hint">{vote ? 'Ждём голос' : 'Ждём готовности'} · {pending.map(p => '№' + p.seat + ' ' + p.name).join(', ')}</p>
+}
+
 function Ballot({ room, act, busy, final, open = false }) {
   const [target, setTarget] = useState(null)
   const canVote = open || room.voters.includes(room.me)
   const options = room.roster.filter(p => p.active && (!room.runoff.length || room.runoff.includes(p.seat)))
-  const done = room.roster.filter(p => p.ready).length
+  const done = room.roster.filter(p => p.ready && room.voters.includes(p.seat)).length
   return <>
     <h2><Vote /> {room.runoff.length ? 'Переголосование' : final ? 'Решение выбывших' : 'Кто шпион?'}</h2>
-    <p>{open ? 'При ничьей проведите ещё один тур.' : !canVote ? (final ? 'Выбывшие решают, кто покинет игру.' : 'Сейчас голосуют игроки за столом.')
+    <p>{open ? (final ? 'Выбывшие голосуют вслух против одного из финалистов.' : 'При ничьей проведите ещё один тур.') : !canVote ? (final ? 'Выбывшие решают, кто покинет игру.' : 'Сейчас голосуют игроки за столом.')
       : room.vote ? 'Ваш голос принят. Ждём остальных.' : 'Голос изменить нельзя.'}</p>
     <div className="spy-stack">
       {options.map(p => <button key={p.seat} className="spy-choice"
@@ -38,6 +45,10 @@ function Ballot({ room, act, busy, final, open = false }) {
     {canVote && !room.vote && <button className="spy-main" disabled={busy || !target} onClick={() => act('vote', { target, seat: room.me })}>
       {open ? 'Исключить игрока' : 'Проголосовать против'}{target ? ' №' + target : '…'}
     </button>}
+    {open && final && <button className="spy-alt" onClick={() => act('tie')}>
+      {room.runoff.length ? 'Снова ничья · бросить жребий' : 'Ничья · переголосовать'}
+    </button>}
+    {!open && <WaitingFor room={room} />}
     {!open && <p className="spy-hint">Голосов · {done} из {room.voters.length}{!room.voters.length && ' · Решит жребий'}</p>}
   </>
 }
@@ -93,7 +104,7 @@ function Handoff({ room, act, busy, final }) {
   }, [])
   if (!player) return <section className="spy-panel">
     <h2><Check /> {deal ? 'Карты просмотрены' : queue.length ? 'Голоса приняты' : 'Голосуют другие игроки'}</h2>
-    <p>Ждём остальные телефоны.</p>
+    <WaitingFor room={room} />
   </section>
   const personal = { ...room, me: player.seat }
   return <Motion.section className="spy-panel spy-pass" initial={{ y: 8, opacity: 0 }} animate={{ y: 0, opacity: 1 }}>
@@ -104,6 +115,8 @@ function Handoff({ room, act, busy, final }) {
     <div className="spy-progress" aria-hidden="true">
       {queue.map((seat, i) => <span className={i <= index ? 'filled' : ''} key={seat} />)}
     </div>
+    {!deal && final && <p>Выбывшие выбирают, кого исключить из двух финалистов.</p>}
+    {!deal && !!room.runoff.length && <p>Ничья. При повторном равенстве решит жребий.</p>}
     <h2 className="spy-recipient"><span className="spy-badge">{player.seat}</span>{player.name}</h2>
     {deal ? <RoleCard room={personal} me={player} act={act} busy={busy} pass />
       : unlocked ? <Ballot room={personal} act={(action, extra) => {
@@ -124,7 +137,7 @@ function SharedTalk({ room, act, busy, active, final }) {
       <small>{final ? 'Первым защищается' : 'Первый вопрос задаёт'}</small>
       <b>№{speaker.seat} · {speaker.name}</b>
     </div>}
-    {final && <p>Голосуют выбывшие игроки.</p>}
+    {final && <p>{room.local ? 'После защиты голосуют выбывшие.' : 'Сначала оба финалиста подтверждают готовность. Затем голосуют выбывшие.'}</p>}
     <p className="spy-hint">Шпионов в начале · {room.count || 'неизвестно'}</p>
     {room.local ? <button className="spy-main" onClick={() => act('begin')}><Vote size={18} /> Начать голосование</button>
       : owned.length ? <>
@@ -160,18 +173,19 @@ export function Match({ data, me, act, busy }) {
       : shared ? <SharedTalk room={room} act={act} busy={busy} active={active} final={final} /> : <>
       {!deal && <>
         <h2><Eye /> {final ? 'Последнее слово' : 'Обсуждение'}</h2>
-        {final && <p>Голосуют выбывшие игроки.</p>}
+        {final && <p>{room.local ? 'После защиты голосуют выбывшие.' : 'Сначала оба финалиста подтверждают готовность. Затем голосуют выбывшие.'}</p>}
         <p className="spy-hint">Шпионов в начале · {room.count || 'неизвестно'}</p>
       </>}
       {me.active ? <RoleCard room={room} act={act} busy={busy} me={me} /> : <p>Вы выбыли. Оставайтесь до финала, чтобы проголосовать.</p>}
       {!deal && me.active && <>
         <button className={me.ready ? 'spy-alt' : 'spy-main'} disabled={busy}
           onClick={() => act(me.ready ? 'unready' : 'ready')}>
-          <Vote size={18} /> {me.ready ? 'Отозвать голос' : 'К голосованию'} · {support}/{required}
+          <Vote size={18} /> {me.ready ? 'Отозвать готовность' : final ? 'Защита окончена' : 'К голосованию'} · {support}/{required}
         </button>
-        <p className="spy-hint">{final ? 'Нужно согласие обоих финалистов.' : 'Голосование начнётся, когда большинство будет готово.'}</p>
+        {!final && <p className="spy-hint">Голосование начнётся, когда большинство будет готово.</p>}
       </>}
     </>}
+    {final && !vote && !room.local && <WaitingFor room={room} />}
     {!deal && <details><summary>Возможные места · {data.places.length}</summary><p className="spy-hint mt-3">{data.places.join(' · ')}</p></details>}
   </Motion.section>
 }

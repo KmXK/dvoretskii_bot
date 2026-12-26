@@ -331,3 +331,39 @@ def test_review_corrects_only_the_current_turn_and_rechecks_winner():
     assert r.scores == [1, 0] and r.deck == deck and r.word == last
     play(r, 1, "rematch", 129)
     assert r.scores == [0, 0] and r.result is None
+
+
+def test_personal_scores():
+    room = table(3)
+    play(room, 1, "teams", count=1)
+    play(room, 1, "start")
+    assert room.queue == [1, 2, 3]
+    play(room, 1, "begin")
+    play(room, 1, "hit")
+    play(room, 1, "skip")
+    assert room.scores == [1, 0, 0]
+    play(room, 1, "award", 61, team=0)
+    play(room, 1, "next", 62)
+    play(room, 2, "begin", 63)
+    play(room, 2, "award", 124, team=0)
+    assert room.scores == [2, 1, 0]
+    play(room, 2, "correct_last", 125, team=-1)
+    assert room.scores == [2, 0, 0]
+
+
+async def test_theme_default_size_and_duplicate_refill(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "alias-tests")
+    monkeypatch.setenv("DOMAIN", "localhost")
+    words = [f"слово {i}" for i in range(300)]
+    query = AsyncMock(side_effect=[json.dumps(words[:-1] + ["СЛОВО 1"]), json.dumps(words[-1:])])
+    monkeypatch.setattr("steward.helpers.ai.make_text_query", query)
+    app = web.Application(middlewares=[auth_middleware])
+    register_routes(app)
+    async with TestClient(TestServer(app)) as client:
+        headers = {"Cookie": f"{SESSION_COOKIE}={make_session_token(1001)}"}
+        for count in (4, 501, 6.5, True):
+            response = await client.post("/api/alias/theme", headers=headers, json={"topic": "Город", "count": count})
+            assert response.status == 400
+        response = await client.post("/api/alias/theme", headers=headers, json={"topic": "Город"})
+        assert await response.json() == {"cards": words}
+        assert query.await_count == 2

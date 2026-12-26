@@ -52,6 +52,7 @@ class Room:
     ready: set[int] = field(default_factory=set)
     votes: dict[int, int] = field(default_factory=dict)
     runoff: set[int] = field(default_factory=set)
+    places: tuple[str, ...] = PLACES
     location: str = ""
     winner: str = ""
     summary: str = ""
@@ -189,7 +190,7 @@ class Room:
             self.active = set(self.players)
             size = self.count or rng.randint(1, len(self.active))
             self.spies = set(rng.sample(sorted(self.active), size))
-            self.location = rng.choice(PLACES)
+            self.location = rng.choice(self.places)
             self.transition("deal")
         elif action == "reset":
             check(seat == self.host and self.phase == "end")
