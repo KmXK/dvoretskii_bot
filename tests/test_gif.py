@@ -2,12 +2,14 @@ import asyncio
 import json
 import subprocess
 from io import BytesIO
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from PIL import Image, ImageChops
 
+from steward.bot.context import CallbackBotContext
 from steward.features.gif import GifFeature, encode, parse_options
+from steward.framework.types import from_chat_context
 from tests.conftest import make_context
 from tests.test_screenshot import message
 
@@ -36,7 +38,7 @@ async def test_photo_tool(monkeypatch):
     fetch = AsyncMock(return_value=buf.getvalue())
     monkeypatch.setattr("steward.features.gif.fetch_tg_file_bytes", fetch)
     feature = GifFeature()
-    result = await feature._tools[0].func(feature, ctx)
+    result = await feature._tools[0].func(feature, from_chat_context(ctx))
     await result.send(ctx.message)
     fetch.assert_awaited_once_with(ctx.bot, "photo")
     opts = ctx.message.reply_animation.await_args.kwargs
@@ -183,3 +185,49 @@ async def test_video_slot_until_upload_cancelled(monkeypatch):
     await next_result.resources.aclose()
     assert fetch.await_count == 2
     assert not gif._video_slot.locked()
+
+
+async def test_inline_effects_edit_in_place():
+    feature = GifFeature()
+    ctx = make_context("gif", "Доброе утро")
+    assert await feature.chat(ctx)
+    markup = ctx.message.reply_animation.await_args.kwargs["reply_markup"]
+    query = MagicMock(message=ctx.message, from_user=ctx.message.from_user)
+    query.answer = AsyncMock()
+    query.edit_message_reply_markup = AsyncMock()
+    query.edit_message_media = AsyncMock()
+    ctx.update.message = ctx.update.edited_message = None
+    ctx.update.callback_query = query
+    callback = CallbackBotContext(ctx.repository, ctx.bot, ctx.client, ctx.update, ctx.tg_context, ctx.metrics, query)
+    query.data = markup.inline_keyboard[0][0].callback_data
+    assert await feature.callback(callback)
+    menu = query.edit_message_reply_markup.await_args.kwargs["reply_markup"]
+    rainbow = menu.inline_keyboard[1][1]
+    assert rainbow.text == "Радуга"
+    query.data = rainbow.callback_data
+    assert await feature.callback(callback)
+    edit = query.edit_message_media.await_args.kwargs
+    assert edit["reply_markup"].inline_keyboard[1][1].text == "✓ Радуга"
+    assert edit["media"].media.input_file_content != ctx.message.reply_animation.await_args.args[0].input_file_content
+    ctx.message.reply_animation.assert_awaited_once()
+
+
+async def test_photo_caption_stays_inside_photo(monkeypatch):
+    assert parse_options("rainbow", True) == ("", "радуга")
+    assert parse_options("shake Мой текст", True) == ("Мой текст", "тряска")
+    ctx = make_context("gif", "Мой текст")
+    ctx.message.reply_to_message = message(
+        photo=[dict(file_id="photo", file_unique_id="id", width=480, height=320)],
+    )
+    buf = BytesIO()
+    Image.new("RGB", (480, 320), "#294074").save(buf, "JPEG")
+    monkeypatch.setattr("steward.features.gif.fetch_tg_file_bytes", AsyncMock(return_value=buf.getvalue()))
+    assert await GifFeature().chat(ctx)
+    file = ctx.message.reply_animation.await_args.args[0]
+    png = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", "-", "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"
+    ], input=file.input_file_content)
+    frame = Image.open(BytesIO(png))
+    assert frame.size == (480, 320)
+    assert frame.crop((0, 0, 480, 120)).convert("L").getextrema()[1] < 120
+    assert frame.crop((0, 160, 480, 280)).convert("L").getextrema()[1] > 220

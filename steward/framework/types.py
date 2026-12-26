@@ -4,6 +4,8 @@ from steward.framework import text as tg_text
 from telegram import (
     CallbackQuery,
     ForceReply,
+    InputFile,
+    InputMediaAnimation,
     InputMediaDocument,
     Message,
     MessageReactionUpdated,
@@ -133,6 +135,17 @@ class FeatureContext:
         if self.callback_query is None:
             return
         await self.callback_query.answer(text=text, show_alert=alert)
+
+    async def edit_keyboard(self, keyboard: Keyboard) -> None:
+        if self.callback_query:
+            await self.callback_query.edit_message_reply_markup(reply_markup=keyboard.to_markup())
+
+    async def edit_animation(self, data: bytes, keyboard: Keyboard) -> None:
+        if self.callback_query:
+            await self.callback_query.edit_message_media(
+                media=InputMediaAnimation(InputFile(data, filename="gif.mp4")),
+                reply_markup=keyboard.to_markup(),
+            )
 
     async def delete_or_clear_keyboard(self) -> None:
         if self.callback_query is None or self.callback_query.message is None:

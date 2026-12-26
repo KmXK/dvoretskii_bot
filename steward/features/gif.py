@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from html import escape
 from io import BytesIO
 from pathlib import Path
+from secrets import token_hex
 from tempfile import TemporaryDirectory
 from typing import BinaryIO, Literal, get_args
 
@@ -13,7 +14,8 @@ from PIL import Image, ImageOps
 from telegram import InputFile, ReplyParameters
 from telegram.error import TelegramError
 
-from steward.framework import Feature, FeatureContext, subcommand, tool
+from steward.framework import INITIATOR_ONLY, Feature, FeatureContext, Keyboard, on_callback, subcommand, tool
+from steward.helpers.gif_art import message_pages, overlay
 from steward.helpers.gif_bubble import write_bubble
 from steward.helpers.media import fetch_tg_file_bytes, fetch_tg_file_to, run_ffmpeg, video_attachment
 from steward.helpers.video_trim import fetch_video_to
@@ -31,6 +33,11 @@ _ZOOM = {
     "тряска": "1.05",
 }
 _NAMES = get_args(Effect)
+_ALIASES = {
+    "rainbow": "радуга", "shake": "тряска", "zoom": "приближение",
+    "pulse": "пульсация", "imessage": "появление", "apple": "появление",
+    "pop": "появление", "none": "нет",
+}
 
 
 def parse_options(text: str, reply: bool) -> tuple[str, Effect]:
@@ -40,10 +47,12 @@ def parse_options(text: str, reply: bool) -> tuple[str, Effect]:
     prefix = parts[0].lower()
     if prefix == "--":
         return parts[1] if len(parts) > 1 else "", "нет"
-    if prefix in ("imessage", "apple", "появление"):
-        return parts[1] if len(parts) > 1 else "", "появление"
+    if prefix in _ALIASES or prefix == "появление":
+        return parts[1] if len(parts) > 1 else "", _ALIASES.get(prefix, prefix)
     if prefix == "эффект":
         parts = parts[1].split(maxsplit=1) if len(parts) > 1 else []
+        if parts:
+            parts[0] = _ALIASES.get(parts[0].lower(), parts[0])
     elif not reply or len(parts) > 1 or prefix not in _NAMES[1:]:
         return text, "нет"
     if not parts or parts[0].lower() not in _NAMES:
@@ -55,7 +64,7 @@ def filters_for(effect: Effect, width: int, height: int) -> str:
     if effect == "нет":
         return "fps=16"
     if effect == "радуга":
-        return "fps=16,hue=H='2*PI*n/48'"
+        return "fps=16,colorbalance=bs=.14:bm=.12,hue=H='2*PI*n/48'"
     x, y = "iw/2-iw/zoom/2", "ih/2-ih/zoom/2"
     if effect == "тряска":
         x += "+0.018*iw*sin(14*PI*on/48)"
@@ -105,6 +114,7 @@ class GifResult:
     message_id: int
     protected: bool
     resources: AsyncExitStack = field(default_factory=AsyncExitStack)
+    keyboard: Keyboard | None = None
 
     async def send(self, message):
         async with self.resources:
@@ -112,6 +122,7 @@ class GifResult:
                 InputFile(self.data, filename="gif.mp4", read_file_handle=False),
                 reply_parameters=ReplyParameters(message_id=self.message_id),
                 protect_content=self.protected,
+                reply_markup=self.keyboard.to_markup() if self.keyboard else None,
             )
 
 
@@ -150,54 +161,60 @@ async def video_gif(ctx, source, clip):
         return GifResult(stream, source.message_id, source.has_protected_content is True, stack.pop_all())
 
 
-async def prepare(ctx, text, effect, source):
-    msg = ctx.message
+@dataclass
+class Draft:
+    pictures: list[bytes]
+    html: str = ""
+    length: int = 0
+    author: str = ""
+    effect: Effect = "нет"
+    busy: bool = False
+
+    def render(self, effect):
+        if self.html:
+            pages = message_pages(self.html, self.length, self.author, effect == "появление")
+        else:
+            pages = self.pictures
+        return encode(pages, effect, bool(self.html))
+
+
+async def prepare(ctx, text, source):
+    if not source:
+        if not text:
+            raise ValueError("Ответь /gif на сообщение или напиши /gif Привет")
+        return Draft([], escape(text), len(text))
+    doc = source.document
+    if source.photo or (doc and doc.mime_type in {"image/png", "image/jpeg", "image/webp", "image/gif"}):
+        picture = source.photo[-1] if source.photo else doc
+        if (picture.file_size or 0) > 20000000:
+            raise ValueError("Пришли картинку как фото или файлом до 20 МБ.")
+        raw = await fetch_tg_file_bytes(ctx.bot, picture.file_id)
+        caption = escape(text) or (source.caption_html if source is not ctx.message else "")
+        return Draft(await asyncio.to_thread(overlay, raw, caption) if caption else [raw])
+    if source.text and not source.to_dict().get("rich_message"):
+        sender = source.sender_chat or source.from_user or source.chat
+        author = sender.full_name or sender.title or ""
+        html = source.text_html + ("<br>" + escape(text) if text else "")
+        return Draft([], html, len(source.text) + len(text), author)
     content = ScreenshotContent()
-    body = ""
-    if source:
-        doc = source.document
-        if source.photo:
-            content.preview_ids.append(source.photo[-1].file_id)
-        elif doc and doc.mime_type in {"image/png", "image/jpeg", "image/webp", "image/gif"}:
-            if (doc.file_size or 0) > 20000000:
-                raise ValueError("Пришли картинку как фото или файлом до 20 МБ.")
-            content.preview_ids.append(doc.file_id)
-        elif source is not msg:
-            body = content.message(source)
-            if not body:
-                if source.dice:
-                    label = f"{source.dice.emoji} {source.dice.value}"
-                elif source.contact:
-                    label = f"Контакт · {source.contact.first_name}"
-                elif source.venue:
-                    label = source.venue.title
-                elif source.game:
-                    label = source.game.title
-                else:
-                    label = f"Сообщение №{source.message_id}"
-                body = f"<h2>{escape(label)}</h2>"
-        if source is not msg and not body and source.caption_html and not text:
-            body = f'<figure><img src="preview:0"></figure><p>{source.caption_html}</p>'
-        if content.preview_ids and not body and text:
-            body = '<figure><img src="preview:0"></figure>'
+    body = content.message(source)
+    if not body:
+        if source.dice:
+            label = f"{source.dice.emoji} {source.dice.value}"
+        elif source.contact:
+            label = f"Контакт · {source.contact.first_name}"
+        elif source.venue:
+            label = source.venue.title
+        elif source.game:
+            label = source.game.title
+        else:
+            label = f"Сообщение №{source.message_id}"
+        return Draft([], escape(label + (" " + text if text else "")), len(label) + len(text))
     if text:
-        body += f'<h2 style="text-align:center;font-size:42px">{escape(text)}</h2>'
-    if not body and not content.preview_ids:
-        raise ValueError("Ответь /gif на сообщение с текстом или медиа либо напиши /gif Привет")
-    text_only = False
-    if effect == "появление" and not content.preview_ids:
-        plain_reply = source and source.text and not source.to_dict().get("rich_message")
-        if plain_reply or not source:
-            lines = [source.text_html] if plain_reply else []
-            if text:
-                lines.append(escape(text))
-            body = '<p style="font-size:38px;color:black">' + "<br>".join(lines) + "</p>"
-            text_only = True
+        body += f"<h2>{escape(text)}</h2>"
     previews = {f"preview:{i}": await fetch_tg_file_bytes(ctx.bot, fid)
                 for i, fid in enumerate(content.preview_ids)}
-    pictures = await asyncio.to_thread(render_screenshot, body, previews) if body else list(previews.values())
-    data = await asyncio.to_thread(encode, pictures, effect, text_only)
-    return GifResult(data, (source or msg).message_id, (source or msg).has_protected_content is True)
+    return Draft(await asyncio.to_thread(render_screenshot, body, previews))
 
 
 class GifFeature(Feature):
@@ -205,12 +222,71 @@ class GifFeature(Feature):
     description = "Сделать GIF из видео, картинки или текста"
 
     help_examples = [
-        "/gif — без эффекта, видео без звука и подписи",
-        "/gif появление — пузырь в стиле iMessage",
-        "/gif тряска — ответом на сообщение",
-        "/gif эффект радуга Привет — эффект и надпись",
-        "Эффекты — приближение, тряска, пульсация, радуга, появление",
+        "/gif — ответом на сообщение, фото или видео",
+        "/gif Доброе утро — текст или надпись поверх фото",
+        "/gif rainbow — радуга, остальные эффекты под GIF",
+        "/gif -- радуга — написать слово «радуга»",
     ]
+
+    def __init__(self):
+        super().__init__()
+        self._drafts = {}
+
+    def _keyboard(self, initiator, key, effect, expanded=False):
+        cb = self.cb("gif:fx")
+
+        def button(label, action):
+            return cb.button(label, initiator=initiator, key=key, action=action)
+
+        if not expanded:
+            return Keyboard.row(button("✨ Эффекты", "open"))
+        labels = ["Оригинал", "Зум", "Тряска", "Пульс", "Радуга", "iMessage"]
+        choices = [button(("✓ " if name == effect else "") + labels[i], str(i))
+                   for i, name in enumerate(_NAMES)]
+        return Keyboard.grid([choices[:3], choices[3:], [button("Готово", "done")]])
+
+    def _remember(self, ctx, draft):
+        # Bound retained media independently of the number of active chats.
+        size = sum(map(len, draft.pictures))
+        if size > 24_000_000:
+            return None
+        while len(self._drafts) >= 64 or sum(row[2] for row in self._drafts.values()) + size > 24_000_000:
+            self._drafts.pop(next(iter(self._drafts)))
+        key = token_hex(8)
+        self._drafts[key] = (ctx.chat_id, draft, size, ctx.user_id)
+        asyncio.get_running_loop().call_later(900, self._drafts.pop, key, None)
+        return self._keyboard(ctx.user_id, key, draft.effect)
+
+    @on_callback("gif:fx", schema="<initiator:int>|<key:str>|<action:str>", access=INITIATOR_ONLY)
+    async def change_effect(self, ctx: FeatureContext, initiator: int, key: str, action: str):
+        entry = self._drafts.get(key)
+        if not entry or entry[0] != ctx.chat_id or entry[3] != initiator:
+            await ctx.toast("Время редактирования истекло. Отправь /gif заново.")
+            return
+        draft = entry[1]
+        if draft.busy:
+            await ctx.toast("Эффект ещё применяется")
+            return
+        if action in ("open", "done"):
+            await ctx.toast()
+            await ctx.edit_keyboard(self._keyboard(initiator, key, draft.effect, action == "open"))
+            return
+        if action not in map(str, range(len(_NAMES))) or _NAMES[int(action)] == draft.effect:
+            await ctx.toast()
+            return
+        effect = _NAMES[int(action)]
+        draft.busy = True
+        try:
+            await ctx.toast("Применяю эффект…")
+            async with _slots:
+                data = await asyncio.to_thread(draft.render, effect)
+            await ctx.edit_animation(data, self._keyboard(initiator, key, effect, True))
+            draft.effect = effect
+        except (OSError, ValueError, TelegramError, subprocess.SubprocessError):
+            logger.warning("GIF effect failed", exc_info=True)
+            await ctx.reply("Не удалось применить эффект. Попробуй ещё раз.")
+        finally:
+            draft.busy = False
 
     @tool(status="Делаю GIF…")
     async def make_gif(self, ctx, text: str = "", effect: Effect = "нет"):
@@ -225,7 +301,11 @@ class GifFeature(Feature):
             if source and (clip := clip_attachment(source)):
                 return await video_gif(ctx, source, clip)
             async with _slots:
-                return await prepare(ctx, text.strip(), effect, source)
+                draft = await prepare(ctx, text.strip(), source)
+                draft.effect = effect
+                data = await asyncio.to_thread(draft.render, effect)
+            return GifResult(data, (source or msg).message_id, (source or msg).has_protected_content is True,
+                             keyboard=self._remember(ctx, draft))
         except (OSError, RuntimeError, TelegramError, subprocess.SubprocessError, Image.DecompressionBombError) as exc:
             logger.warning("GIF conversion failed", exc_info=True)
             raise ValueError("Не удалось сделать GIF из этого сообщения.") from exc
