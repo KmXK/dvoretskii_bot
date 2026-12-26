@@ -9,19 +9,18 @@ import { useGame } from './useGame'
 import '@fontsource-variable/nunito'
 import './game.css'
 
-function Home({ act, busy, offline, preview }) {
+function Home({ act, busy, offline }) {
   const [code, setCode] = useState(() => normalizeCode(new URLSearchParams(location.search).get('code')))
   const [join, setJoin] = useState(!!code)
   return <>
     <Poster />
     <div className="cr-menu">
       <button className="cr-primary" disabled={busy} onClick={() => act('phone')}><Smartphone/>Один телефон<ArrowRight/></button>
-      <button className="cr-secondary" disabled={busy || offline || preview} onClick={() => act('create')}><UsersRound/>Создать комнату<ArrowRight/></button>
+      <button className="cr-secondary" disabled={busy || offline} onClick={() => act('create')}><UsersRound/>Создать комнату<ArrowRight/></button>
       {join ? <form className="cr-row" onSubmit={e => { e.preventDefault(); act('join', { code }) }}>
         <input aria-label="Код комнаты" placeholder="Код комнаты" autoFocus value={code} onChange={e => setCode(normalizeCode(e.target.value))}/>
-        <button className="cr-primary" disabled={busy || offline || preview || code.length !== 6}>Войти</button>
-      </form> : <button className="cr-text" disabled={preview || offline} onClick={() => setJoin(true)}><KeyRound size={18}/>Войти по коду</button>}
-      {preview && <small>Предпросмотр · Доступна игра на одном телефоне</small>}
+        <button className="cr-primary" disabled={busy || offline || code.length !== 6}>Войти</button>
+      </form> : <button className="cr-text" disabled={offline} onClick={() => setJoin(true)}><KeyRound size={18}/>Войти по коду</button>}
     </div>
   </>
 }
@@ -36,8 +35,8 @@ function Rules() {
   </div>
 }
 
-export default function CrocodilePage({ preview = false }) {
-  const game = useGame(preview)
+export default function CrocodilePage() {
+  const game = useGame()
   const { room, act, host, offline, busy } = game
   const [dialog, open] = useState('')
   const close = () => open('')

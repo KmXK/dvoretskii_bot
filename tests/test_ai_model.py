@@ -649,3 +649,29 @@ async def test_followup_about_that_night_sends_hourly_png_for_the_current_chat(m
     assert photo["photo"].startswith(b"\x89PNG")
     assert "14 декабря" in photo["caption"] and "00:00–06:00" in photo["caption"] and "21" in photo["caption"]
     assert "t.me/" not in photo["caption"]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_game_packs_prefer_gpt_even_with_custom_bot_model(monkeypatch, fails):
+    monkeypatch.setenv("OPENAI_API_KEY1", "test-key")
+    monkeypatch.setenv("OPENROUTER_KEY", "test-router")
+    ai._ai_settings.ai_provider = "grok"
+    attempts = []
+
+    def respond(request):
+        attempts.append(request.url.host)
+        if fails:
+            return httpx.Response(503, json={"error": {"message": "unavailable"}})
+        return completion("Карточки GPT")
+
+    mock_responses(monkeypatch, respond)
+    fallback = AsyncMock(return_value="Резервные карточки")
+    monkeypatch.setattr(ai, "make_openrouter_query", fallback)
+    result = await ai.make_text_query(7, ai.OpenRouterModel.FAST, [("user", "Пантомима")], prefer_gpt=True)
+    assert attempts == ["api.openai.com"]
+    assert result == ("Резервные карточки" if fails else "Карточки GPT")
+    if fails:
+        assert fallback.await_args.args[1] == ai.OpenRouterModel.GROK_4_FAST
+    else:
+        fallback.assert_not_awaited()
+    assert ai._text_routes(ai.OpenRouterModel.FAST)[0][0] == "openrouter"

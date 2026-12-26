@@ -7,7 +7,7 @@ import { phone, play } from './local'
 
 const endpoint = '/api/crocodile'
 
-export function useGame(preview) {
+export function useGame() {
   const { firstName, userId } = useAuth()
   const toast = useToast()
   const key = 'crocodile:' + userId
@@ -46,7 +46,7 @@ export function useGame(preview) {
       }
     }
   }, [toast])
-  useRoomPoll(request, { enabled: !local && !preview, interval: room ? 1100 : offline || !data ? 4000 : null })
+  useRoomPoll(request, { enabled: !local, interval: room ? 1100 : offline || !data ? 4000 : null })
   useEffect(() => {
     try {
       if (local) sessionStorage.setItem(key, JSON.stringify(local))
@@ -68,5 +68,5 @@ export function useGame(preview) {
     else return request({ action, code: room?.code, stage: room?.stage, ...extra })
     return true
   }
-  return { room, busy, offline: !local && offline, act, host: room && room.me === room.host, invite: data?.invite, preview }
+  return { room, busy, offline: !local && offline, act, host: room && room.me === room.host, invite: data?.invite }
 }

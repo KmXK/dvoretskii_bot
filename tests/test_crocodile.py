@@ -108,6 +108,7 @@ async def test_theme_and_authenticated_room(monkeypatch):
     async with TestClient(TestServer(app)) as client:
         response = await client.post(path + "/theme", headers=headers(1), json={"topic": "Офис", "count": 45})
         assert await response.json() == {"cards": words}
+        assert query.await_args.kwargs["prefer_gpt"] is True
         assert "пантомимы" in query.await_args.args[3]
 
         async def send(uid, action, **data):
@@ -127,3 +128,12 @@ async def test_theme_and_authenticated_room(monkeypatch):
         assert "choices" not in other and "word" not in other
         r = await send(1, "mark", code=code, stage=r["stage"], target=1)
         assert r["scores"] == [3, 3]
+
+
+def test_all_themes_fit_together_with_custom_pack():
+    r, _ = table()
+    deck = [[f"Задание {level}-{i}" for i in range(2100)] for level in range(3)]
+    r.load(dict(options=r.options, deck=deck))
+    assert sum(map(len, r.pools)) == 6300
+    with pytest.raises(GameError):
+        r.load(dict(options=r.options, deck=deck + [[]]))

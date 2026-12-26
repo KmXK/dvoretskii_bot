@@ -4,7 +4,7 @@ import { useAuth } from '../context/useAuth'
 import { api } from '../api/client'
 import { useToast } from '../context/useToast'
 import RoomInvite from '../party/RoomInvite'
-import { decks, buildDeck, defaults } from './decks'
+import { familyThemes, buildDeck, defaults, maxLevelSize, splitGenerated } from './decks'
 import Poster from './Poster'
 
 const formats = { teams: 'Команды', solo: 'Один против всех', coop: 'Кооператив' }
@@ -53,31 +53,48 @@ function People({ room: r, act, host, busy }) {
   </>
 }
 
-function Custom({ custom, update, preview }) {
+function Custom({ custom, update }) {
+  const [count, setCount] = useState('45')
+  const size = Number(count)
+  const valid = Number.isInteger(size) && size >= 5 && size <= 500
   const [topic, setTopic] = useState('')
   const [pending, setPending] = useState(false)
   const toast = useToast()
   async function generate() {
+    if (!valid || pending) return
     setPending(true)
     try {
-      const { cards } = await api.post('/api/crocodile/theme', { topic, count: 45 })
-      update([0, 15, 30].map(i => cards.slice(i, i + 15).join('|')))
+      const { cards } = await api.post('/api/crocodile/theme', { topic, count: size })
+      update(splitGenerated(cards))
     } catch (e) { toast.error(e.status ? e.message : 'Для генерации нужна сеть') }
     finally { setPending(false) }
   }
   return <div className="cr-stack">
-    <input placeholder="Тема для ИИ, например офис" maxLength={100} value={topic} onChange={e => setTopic(e.target.value)}/>
-    <button className="cr-secondary" disabled={preview || pending || !topic.trim()} onClick={generate}>
-      <Sparkles/>{pending ? 'Сочиняю…' : 'Создать 45 заданий с ИИ'}
+    <input placeholder="Тема для ИИ, например офис" maxLength={100} value={topic} disabled={pending} onChange={e => setTopic(e.target.value)}/>
+    <label className="cr-row">Количество заданий
+      <input type="number" inputMode="numeric" min={5} max={500} step={1} value={count} disabled={pending}
+        aria-invalid={!valid} style={{ maxWidth: 96 }} onChange={e => setCount(e.target.value)}/>
+    </label>
+    <div className="cr-choices">
+      {[15, 45, 100, 300, 500].map(n => <button key={n} disabled={pending} aria-pressed={size === n}
+        onClick={() => setCount(String(n))}>{n}</button>)}
+    </div>
+    {!valid && <small role="alert">Укажите целое число от 5 до 500.</small>}
+    {custom.some(Boolean) && <small>Генерация заменит текущий набор на этом устройстве.</small>}
+    <button className="cr-secondary" disabled={!valid || pending || !topic.trim()} onClick={generate}>
+      <Sparkles/>{pending ? 'Сочиняю…' : 'Создать набор с ИИ'}
     </button>
     <small>По одному заданию в строке. Нужны все три уровня. Набор остаётся на этом устройстве.</small>
-    {custom.map((group, i) => <textarea maxLength={30500} key={i} placeholder={['Лёгкие', 'Средние', 'Сложные'][i]}
-      value={group.replaceAll('|', '\n')} onChange={e => update(custom.map((v, j) => i === j ? e.target.value.replaceAll('\n', '|') : v))}/>)}
+    {custom.map((group, i) => <label key={i}>
+      <span className="cr-row">{['Лёгкие', 'Средние', 'Сложные'][i]}<b>{group.split('|').filter(w => w.trim()).length}</b></span>
+      <textarea disabled={pending} maxLength={30500} value={group.replaceAll('|', '\n')}
+        onChange={e => update(custom.map((v, j) => i === j ? e.target.value.replaceAll('\n', '|') : v))}/>
+    </label>)}
   </div>
 }
 
 export default function Lobby(game) {
-  const { room: r, act, host, invite, busy, preview } = game
+  const { room: r, act, host, invite, busy } = game
   const [options, set] = useState(defaults)
   const [selected, pick] = useState(['Разминка', 'Звери'])
   const { userId } = useAuth()
@@ -94,7 +111,13 @@ export default function Lobby(game) {
     try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* Still playable in memory. */ }
   }
   const deck = buildDeck(selected, custom)
-  const valid = (!selected.includes('Свои') || custom.every(group => group.replaceAll('|', '').trim())) && deck.every(group => group.length && group.length <= 500 && group.every(w => w.length <= 60))
+  const validCustom = custom.every(group => {
+    const count = group.split('|').filter(w => w.trim()).length
+    return count >= 1 && count <= 500
+  })
+  const valid = (!selected.includes('Свои') || validCustom) &&
+    deck.every(group => group.length && group.length <= maxLevelSize && group.every(w => w.length <= 60))
+  const allFamily = familyThemes.every(t => selected.includes(t))
   const ready = Array.from({ length: r.teams }, (_, i) => r.players.filter(p => p.team === i).length).every(n => n >= 2)
   const change = (k, v) => set({ ...options, [k]: v })
   return <div className="cr-stack">
@@ -117,11 +140,17 @@ export default function Lobby(game) {
         <div className="cr-choices">{Object.entries(levels).map(([k, label]) => <button key={k}
           aria-pressed={options.level === k} onClick={() => change('level', k)}>{label}</button>)}</div>
         <small>{options.level === 'risk' ? 'Выбор из трёх · +1, +2 или +3' : 'Одна карточка · +1 за ответ'}</small>
-        <details><summary>Темы и ИИ · {deck.flat().length}<ChevronDown/></summary>
-          <div className="cr-choices">{[...Object.keys(decks), 'Свои'].map(title => <button key={title} aria-pressed={selected.includes(title)}
+        <details><summary>Темы и ИИ · {deck.flat().length}{selected.includes('18+') && ' · 18+'}<ChevronDown/></summary>
+          <div className="cr-row">
+            <button className="cr-text" onClick={() => pick([...(allFamily ? [] : familyThemes), ...selected.filter(t => t === 'Свои')])}>
+              {allFamily ? 'Снять готовые' : 'Все без 18+'}
+            </button>
+            <small>По 300 в каждой теме</small>
+          </div>
+          <div className="cr-choices">{[...familyThemes, '18+', 'Свои'].map(title => <button key={title} aria-pressed={selected.includes(title)}
             onClick={() => pick(selected.includes(title) ? selected.filter(t => t !== title) : [...selected, title])}>
             {title === 'Свои' ? <><Sparkles size={16}/>Свои и ИИ</> : title}</button>)}</div>
-          {selected.includes('Свои') && <Custom {...{ custom, update, preview }}/>}
+          {selected.includes('Свои') && <Custom {...{ custom, update }}/>}
         </details>
       </section>
       <section>
@@ -137,7 +166,7 @@ export default function Lobby(game) {
         </details>
       </section>
       {!ready && <small>Нужно хотя бы два игрока {r.teams > 1 && 'в каждой команде'}.</small>}
-      {!valid && <small>Выберите тему. На каждый уровень нужно от 1 до 500 заданий длиной до 60 символов.</small>}
+      {!valid && <small>Выберите тему. Для своего набора нужно от 1 до 500 заданий на уровень, до 60 символов каждое.</small>}
       <button className="cr-primary" disabled={busy || !ready || !valid} onClick={() => act('start', { options, deck })}>Начать игру</button>
     </> : <small>Ведущий выбирает задания и время хода</small>}
   </div>

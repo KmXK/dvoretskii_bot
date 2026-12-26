@@ -43,7 +43,7 @@ class Crocodile(Room):
         words = set()
         pools = []
         for group in deck:
-            check(isinstance(group, list) and 1 <= len(group) <= 500)
+            check(isinstance(group, list) and 1 <= len(group) <= 2500)
             pool = [clean(w, 60) for w in group]
             for w in pool:
                 check(word_key(w) not in words, "Уберите повторяющиеся слова.")

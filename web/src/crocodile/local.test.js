@@ -1,12 +1,29 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { phone, play } from './local.js'
-import { defaults, decks, buildDeck } from './decks.js'
+import { defaults, decks, buildDeck, familyThemes, splitGenerated, maxLevelSize } from './decks.js'
 
 const deck = buildDeck(Object.keys(decks), [])
 
 test('all built-in prompts fit the room limits', () => {
-  assert.ok(deck.every(group => group.length > 80 && group.every(w => w.length <= 60)))
+  assert.ok(!familyThemes.includes('18+'))
+  assert.ok(decks['18+'])
+  for (const name of Object.keys(decks)) {
+    const groups = buildDeck([name], [])
+    assert.ok(groups.every(g => g.length >= 100), name)
+  }
+  assert.equal(deck.flat().length, Object.keys(decks).length * 300)
+  assert.ok(deck.every(group => group.length + 500 <= maxLevelSize && group.every(w => w.length <= 60)))
+})
+
+test('AI count keeps the remainder and sorted levels', () => {
+  for (const size of [5, 7, 45, 100, 300, 499, 500]) {
+    const cards = Array.from({ length: size }, (_, i) => 'Номер ' + i)
+    const groups = buildDeck(['Свои'], splitGenerated(cards))
+    assert.deepEqual(groups.flat(), cards)
+    assert.equal(groups[0].length, Math.ceil(size / 3))
+    assert.equal(groups[2].length, Math.floor(size / 3))
+  }
 })
 
 test('risk, clock cutoff, shared last word and corrections', () => {
