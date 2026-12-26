@@ -341,3 +341,21 @@ def test_shared_team():
     play(room, 1, "begin")
     play(room, 1, "hit")
     assert room.scores == [1]
+
+
+async def test_theme_default_size_and_duplicate_refill(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "alias-tests")
+    monkeypatch.setenv("DOMAIN", "localhost")
+    words = [f"слово {i}" for i in range(300)]
+    query = AsyncMock(side_effect=[json.dumps(words[:-1] + ["СЛОВО 1"]), json.dumps(words[-1:])])
+    monkeypatch.setattr("steward.helpers.ai.make_text_query", query)
+    app = web.Application(middlewares=[auth_middleware])
+    register_routes(app)
+    async with TestClient(TestServer(app)) as client:
+        headers = {"Cookie": f"{SESSION_COOKIE}={make_session_token(1001)}"}
+        for count in (4, 501, 6.5, True):
+            response = await client.post("/api/alias/theme", headers=headers, json={"topic": "Город", "count": count})
+            assert response.status == 400
+        response = await client.post("/api/alias/theme", headers=headers, json={"topic": "Город"})
+        assert await response.json() == {"cards": words}
+        assert query.await_count == 2

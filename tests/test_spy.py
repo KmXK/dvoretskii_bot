@@ -307,5 +307,5 @@ async def test_theme_generation(monkeypatch):
     register_routes(app)
     async with TestClient(TestServer(app)) as client:
         headers = {"Cookie": f"{SESSION_COOKIE}={make_session_token(1001)}"}
-        response = await client.post("/api/spy/theme", headers=headers, json={"topic": "Город"})
+        response = await client.post("/api/spy/theme", headers=headers, json={"topic": "Город", "count": 5})
         assert await response.json() == {"cards": cards}

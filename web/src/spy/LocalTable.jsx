@@ -40,7 +40,7 @@ function Setup({ config, change, start, onOnline }) {
       <section className="spy-panel">
         <Theme game="spy" apply={custom => change({ custom })} />
         {config.custom ? <>
-          <details><summary>Места от ИИ · {config.custom.length}</summary>{config.custom.join(" · ")}</details>
+          <details key={JSON.stringify(config.custom)}><summary>Места от ИИ · {config.custom.length}</summary>{config.custom.join(" · ")}</details>
           <button className="spy-alt" onClick={() => change({ custom: null })}>Стандартные места</button>
         </> : <>
         <h2><MapPin /> Локации <span className="spy-tag">{groups.flatMap(g => categories[g]).length}</span></h2>

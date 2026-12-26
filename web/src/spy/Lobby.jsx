@@ -82,7 +82,7 @@ export function Waiting({ data, busy, act }) {
   return <>
     <section className="spy-panel">
       <h2>{room.private ? <LockKeyhole /> : <Globe2 />} {room.private ? 'Вход по коду' : 'Открытая комната'}</h2>
-      <details><summary>Локации · {data.places.length}</summary>{data.places.join(" · ")}</details>
+      <details key={JSON.stringify(data.places)}><summary>Локации · {data.places.length}</summary>{data.places.join(" · ")}</details>
       <RoomInvite game="spy" code={room.code} invite={invite}
         className="spy-row" codeClass="spy-ticket" buttonClass="spy-alt" />
       {room.me === room.host ? <>
