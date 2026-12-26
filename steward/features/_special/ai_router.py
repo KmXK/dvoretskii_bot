@@ -23,6 +23,7 @@ from steward.helpers.ai_images import (
     EditSources, ImageRequest, can_request_image, direct_photo, direct_video, draw, same_topic,
 )
 from steward.helpers.ai_mentions import send_mention_response
+from steward.features.gif import GifResult
 from steward.helpers.analytics_chart import ChartReport
 from steward.helpers.chat_history import message_link, request_time
 from steward.helpers.limiter import Duration, check_limit
@@ -203,6 +204,13 @@ class AiRouterHandler(Feature):
             await ask_streaming(ctx, question, progress=progress, prepared=prepared)
             return
         source_id = decision.get("history_source_id") if isinstance(decision, dict) else None
+        if isinstance(decision, GifResult):
+            if progress.publish_error():
+                await progress.finish(ACCESS_CHANGED, markdown=False)
+                return
+            await decision.send(ctx.message)
+            await progress.discard()
+            return
         if isinstance(decision, ChartReport):
             sent = await progress.finish_photo(decision)
         elif decision == "search":
@@ -296,7 +304,7 @@ class AiRouterHandler(Feature):
                     data = await tool.func(feature, ctx, **args)
                 finally:
                     progress.status = "Готовлю ответ…"
-                if isinstance(data, ImageRequest):
+                if isinstance(data, (ImageRequest, GifResult)):
                     return data
                 if isinstance(data, ChartReport):
                     # Only the trusted renderer can produce a final chart. Never send its bytes to the model.

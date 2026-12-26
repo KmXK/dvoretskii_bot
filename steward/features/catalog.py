@@ -93,6 +93,8 @@ COMMANDS = (
           section="fun", title="Красивое время", automatic=True, options=("schedule",)),
     Entry("message_info.MessageInfoFeature", "messageinfo", "chat_meta", 2,
           section="tools", title="Данные сообщения"),
+    Entry("gif.GifFeature", "gif", "chat_meta", 14,
+          section="media", title="GIF из сообщения", introduced="2026-12-26", default=True),
     Entry("screenshot.ScreenshotFeature", "screenshot", "chat_meta", 3,
           section="media", title="Снимок сообщения", introduced="2026-11-28", default=True),
     Entry("newtext.NewTextFeature", "newtext", "chat_meta", 12,
