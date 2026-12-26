@@ -152,6 +152,10 @@ async def test_new_releases_are_discovered_once_and_can_open_settings(monkeypatc
     from datetime import date
     from steward.features._special import help as help_module
 
+    # Keep unrelated releases from pushing the test command out of the three-item preview.
+    monkeypatch.setattr(help_module, "ENTRIES", [entry for entry in help_module.ENTRIES if entry.key == "joke"])
+    monkeypatch.setattr(help_module, "WEB_GAMES", {"mafia": help_module.WEB_GAMES["mafia"]})
+
     menu = Menu()
     handler = next(h for h in menu.handlers if h.command == "help")
     monkeypatch.setattr(help_module, "date", type("Calendar", (date,), {
