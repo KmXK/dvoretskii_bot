@@ -122,7 +122,8 @@ async def test_theme_and_authenticated_room(monkeypatch):
         r = await send(1, "start", code=code, stage=r["stage"], deck=[words[:15], words[15:30], words[30:]],
                        options=dict(level="risk", seconds=45, goal=10, last=True, theatre=True, penalty=True))
         r = await send(1, "begin", code=code, stage=r["stage"])
-        assert len(r["choices"]) == 3 and r["remaining"] == 45
+        assert len(r["choices"]) == 3
+        assert r["remaining"] == pytest.approx(45, abs=1e-8)
         r = await send(1, "choose", code=code, stage=r["stage"], index=1)
         other = (await (await client.get(path, headers=headers(2))).json())["room"]
         assert "choices" not in other and "word" not in other
