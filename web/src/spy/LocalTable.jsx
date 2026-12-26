@@ -1,3 +1,4 @@
+import Theme from '../party/Theme'
 import { useEffect, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
@@ -37,6 +38,11 @@ function Setup({ config, change, start, onOnline }) {
         <Settings value={config} limit={names.length} change={change} />
       </section>
       <section className="spy-panel">
+        <Theme game="spy" apply={custom => change({ custom })} />
+        {config.custom ? <>
+          <details><summary>Места от ИИ · {config.custom.length}</summary>{config.custom.join(" · ")}</details>
+          <button className="spy-alt" onClick={() => change({ custom: null })}>Стандартные места</button>
+        </> : <>
         <h2><MapPin /> Локации <span className="spy-tag">{groups.flatMap(g => categories[g]).length}</span></h2>
         <div className="spy-row spy-groups">{Object.keys(categories).map(group => {
           const selected = groups.includes(group)
@@ -45,6 +51,7 @@ function Setup({ config, change, start, onOnline }) {
             {selected && <Check size={14} />}{group}
           </button>
         })}</div>
+        </>}
         <h2><Vote /> Голосование</h2>
         <div className="spy-segment spy-wide">
           <button aria-pressed={secret} onClick={() => change({ secret: true })}><LockKeyhole size={15} /> Тайное</button>
@@ -69,7 +76,7 @@ export default function LocalTable({ onOnline }) {
     if (action === 'reset') start()
     else setGame(localAction(game, action, extra))
   }
-  if (!game) return <Setup config={config} change={patch => setConfig({ ...config, ...patch })}
+  if (!game) return <Setup config={config} change={patch => setConfig(prev => ({ ...prev, ...patch }))}
     start={start} onOnline={onOnline} />
   const handoff = game.phase === 'deal' || (game.phase === 'vote' && game.secret)
   return <>

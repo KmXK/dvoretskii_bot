@@ -6,6 +6,7 @@ import time
 from aiohttp import web
 
 from steward.api.auth import require_user
+from steward.party.themes import generate
 from steward.party.rooms import expire_seated_rooms, new_code
 from steward.party.http import read_action, register_room_routes, room_response
 from .game import GameError, Room, check, pack_from
@@ -117,6 +118,7 @@ async def handle(request):
 
 
 def register_routes(app):
+    app.router.add_post("/api/alias/theme", generate)
     app[LOBBY] = Lobby()
     app.router.add_get("/api/alias/packs", handle)
     app.router.add_post("/api/alias/packs", handle)

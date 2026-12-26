@@ -331,3 +331,13 @@ def test_review_corrects_only_the_current_turn_and_rechecks_winner():
     assert r.scores == [1, 0] and r.deck == deck and r.word == last
     play(r, 1, "rematch", 129)
     assert r.scores == [0, 0] and r.result is None
+
+
+def test_shared_team():
+    room = table(3)
+    play(room, 1, "teams", count=1)
+    play(room, 1, "start")
+    assert room.queue == [1, 2, 3]
+    play(room, 1, "begin")
+    play(room, 1, "hit")
+    assert room.scores == [1]

@@ -72,3 +72,13 @@ test('random role count fits the roster, including 12 seats', () => {
   assert.ok(game.spies.length > 0 && game.spies.length <= 12)
   assert.equal(new Set(game.spies).size, game.spies.length)
 })
+
+test('four players and three spies can break a second open final tie by lot', () => {
+  let game = deal(start(3, false, 4))
+  for (const target of [4, 3]) game = vote(localAction(game, 'begin'), [target])
+  game = localAction(localAction(game, 'begin'), 'tie')
+  assert.deepEqual(game.runoff, [1, 2])
+  game = localAction(game, 'tie')
+  assert.equal(game.phase, 'end')
+  assert.match(game.events.at(-1), /Жребий/)
+})

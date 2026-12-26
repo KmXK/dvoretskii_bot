@@ -1,3 +1,4 @@
+import Theme from '../party/Theme'
 import { useState } from 'react'
 import { Check, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useToast } from '../context/useToast'
@@ -39,6 +40,10 @@ function PackForm({ pack, save, cancel, saving }) {
     words.some(w => w.length > 60) ? 'На карточке помещается до 60 символов' :
     words.length > 500 ? 'Максимум 500 карточек' : ''
   return <form className="al-stack" onSubmit={e => { e.preventDefault(); save({ title, words }) }}>
+    {!raw.trim() && <Theme game="alias" disabled={saving} apply={(cards, topic) => {
+      setTitle(value => value || topic.slice(0, 32))
+      setRaw(value => value.trim() ? value : cards.join("\n"))
+    }} />}
     <input required placeholder="Название пака" aria-label="Название пака" maxLength={32}
       value={title} onChange={e => setTitle(e.target.value)} />
     <textarea rows={7} placeholder={'Слова и фразы через запятую или с новой строки'} aria-label="Карточки"

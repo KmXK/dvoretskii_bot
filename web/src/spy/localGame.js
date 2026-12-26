@@ -9,8 +9,8 @@ function pick(items) {
   return items[Math.floor(Math.random() * items.length)]
 }
 
-export function createLocalGame({ names, count, secret, groups }) {
-  const places = groups.flatMap(group => categories[group])
+export function createLocalGame({ names, count, secret, groups, custom }) {
+  const places = custom || groups.flatMap(group => categories[group])
   const roster = names.map((name, i) => ({
     name: name.trim() || 'Игрок ' + (i + 1), seat: i + 1, active: true,
   }))
@@ -69,7 +69,14 @@ export function localAction(game, action, { seat, target } = {}) {
     return queue.length ? { ...game, queue } : discuss(game)
   }
   if (game.phase === 'talk' && action === 'begin') return startVote(game)
-  if (game.phase !== 'vote' || action !== 'vote') return game
+  if (game.phase !== 'vote') return game
+  if (!game.secret && action === 'tie') {
+    const finalists = game.roster.filter(p => p.active).map(p => p.seat)
+    if (finalists.length !== 2) return game
+    if (!game.runoff.length) return startVote(game, finalists)
+    return exclude(game, pick(finalists), 'Жребий')
+  }
+  if (action !== 'vote') return game
   if (!game.roster.some(p => p.seat === target && p.active)) return game
   if (!game.secret) return exclude(game, target, 'Совет ' + game.round)
   if (seat !== turn || target === turn || (game.runoff.length && !game.runoff.includes(target))) return game

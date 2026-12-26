@@ -188,3 +188,11 @@ test('restored lobbies skip removed packs and never start with an empty deck', (
   assert.equal(empty.phase, 'lobby')
   assert.deepEqual(empty.selected, [])
 })
+
+test('everyone explains in turn for one shared score', () => {
+  let room = singlePhone(['test'], 'Лена')
+  room = localAction(room, 'teams', { count: 1 }, packs, 0)
+  room = localAction(room, 'start', {}, packs, 0)
+  assert.deepEqual(room.queue, [1, 2, 3, 4])
+  assert.deepEqual(room.scores, [0])
+})

@@ -234,7 +234,7 @@ class Room:
             self.shuffle_teams()
         elif action == "teams":
             count = body.get("count")
-            check(host and type(count) is int and 2 <= count <= 4)
+            check(host and type(count) is int and 1 <= count <= 4)
             self.teams = count
             for i, p in enumerate(self.players.values()):
                 p.team = i % count
