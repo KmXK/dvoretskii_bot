@@ -77,3 +77,24 @@ def test_frame_changes_only_when_requested(effect):
     later = Image.frombytes("RGB", image.size, raw[size:])
     diff = ImageChops.difference(first, later)
     assert (max(channel[1] for channel in diff.getextrema()) > 60) == (effect != "нет")
+
+
+async def test_message_appearance():
+    ctx = make_context("gif", "появление")
+    ctx.message.reply_to_message = message(text="Привет!")
+    assert await GifFeature().chat(ctx)
+    file = ctx.message.reply_animation.await_args.args[0]
+    raw = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", "-", "-vf",
+        "select='eq(n,0)+eq(n,6)+eq(n,30)+eq(n,70)+eq(n,89)',scale=96:96",
+        "-vsync", "0", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"
+    ], input=file.input_file_content)
+    size = 96 * 96 * 3
+    assert len(raw) == 5 * size
+    counts = [sum(r < 80 and b > 200 for r, g, b in
+                  Image.frombytes("RGB", (96, 96), raw[i:i+size]).getdata())
+              for i in range(0, len(raw), size)]
+    assert counts[0] == counts[-1] == 0
+    assert counts[1] > counts[2] > 0
+    assert abs(counts[2] - counts[3]) < 5
+    assert parse_options("появление Привет", False) == ("Привет", "появление")
