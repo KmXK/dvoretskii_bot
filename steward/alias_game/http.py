@@ -14,6 +14,8 @@ from .packs import PACKS
 
 
 class Lobby:
+    room_type = Room
+
     def __init__(self):
         self.rooms = {}
         self.members = {}
@@ -34,7 +36,7 @@ class Lobby:
                 if action == "create":
                     selected = body.get("selected", ["warmup"])
                     code = new_code(self.rooms)
-                    room = Room(code, selected)
+                    room = self.room_type(code, selected)
                 else:
                     code = str(body.get("code", "")).strip().upper()
                     room = self.rooms.get(code)

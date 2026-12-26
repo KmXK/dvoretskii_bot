@@ -1,6 +1,6 @@
 """Public names and bounded labels shared by room invitations and statistics."""
 
-TITLES = {"spy": "Шпион", "mafia": "Мафия", "alias": "Алиас"}
+TITLES = {"crocodile": "Крокодил", "spy": "Шпион", "mafia": "Мафия", "alias": "Алиас"}
 EVENT_LABELS = {
     "create": "Создано комнат",
     "join": "Входы в комнату",

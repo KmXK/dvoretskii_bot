@@ -34,6 +34,9 @@ async def generate(request):
     if type(count) is not int or not 5 <= count <= 500:
         return web.json_response({"error": "Выберите от 5 до 500 карточек."}, status=400)
     task = "места для игры Шпион" if spy else "слова для объяснения в игре Алиас"
+    if request.path.startswith("/api/crocodile/"):
+        task = ("задания для пантомимы без слов в игре Крокодил. Расположи от простых "
+                "предметов через действия к сложным ситуациям, по трети каждого уровня")
     cards = []
     try:
         async with asyncio.timeout(120):

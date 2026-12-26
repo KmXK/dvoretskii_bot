@@ -14,6 +14,7 @@ import WatchApproveGate from './watch/WatchApproveGate'
 import AppDeepLinkGate from './layouts/AppDeepLinkGate'
 
 const AliasPage = lazy(() => import('./alias/AliasPage'))
+const CrocodilePage = lazy(() => import('./crocodile/CrocodilePage'))
 const SpyPage = lazy(() => import('./spy/SpyPage'))
 const PetsPage = lazy(() => import('./pets/PetsPage'))
 const BelarusPage = lazy(() => import('./belarus/BelarusPage'))
@@ -68,6 +69,7 @@ export default function App() {
                     <Route path="/pets" element={<PetsPage />} />
                     <Route path="/belarus" element={<BelarusPage />} />
                     <Route path="/alias" element={<AliasPage />} />
+                    <Route path="/crocodile" element={<CrocodilePage />} />
                     <Route path="/spy" element={<SpyPage />} />
                     <Route path="/boardgames" element={<BoardGamesPage />} />
                     <Route path="/tennis" element={<TennisPage />} />

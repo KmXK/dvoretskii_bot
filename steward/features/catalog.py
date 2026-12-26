@@ -206,6 +206,7 @@ class WebGame:
 
 
 WEB_GAMES = {
+    "crocodile": WebGame("steward.crocodile.http", "crocodile/CrocodilePage.jsx", "Крокодил — покажите слово без звука", introduced="2026-12-26"),
     "alias_game": WebGame("steward.alias_game.http", "alias/AliasPage.jsx", "Алиас — объяснение слов по командам", introduced="2026-12-14"),
     "spy": WebGame("steward.spy.http", "spy/SpyPage.jsx", "Шпион — комнаты по коду, тайные роли и голосование", introduced="2026-12-14"),
     "poker": WebGame("steward.poker.http", "pages/PokerPage.jsx", "Покерные столы, приглашения и статистика игроков"),
