@@ -144,7 +144,7 @@ class Room:
         groups = groups[offset:] + groups[:offset]
         self.queue = [g[(i + self.round // self.teams) % len(g)] for i in range(max(map(len, groups))) for g in groups]
         self.round += 1
-        self.scores = [0] * self.teams
+        self.scores = [0] * (len(self.players) if self.teams == 1 else self.teams)
         self.turn = self.hits = self.skips = 0
         self.phase = "ready"
         self.deck = []
@@ -254,20 +254,25 @@ class Room:
         else:
             raise GameError("Действие недоступно в лобби.")
 
+    def score_index(self):
+        speaker = self.queue[self.turn]
+        return list(self.players).index(speaker) if self.teams == 1 else self.players[speaker].team
+
     def finish_turn(self, cards, team):
         self.hits = sum(card["hit"] for card in cards)
         self.skips = len(cards) - self.hits
-        delta = [0] * self.teams
-        delta[self.players[self.queue[self.turn]].team] = self.hits - self.skips
+        delta = [0] * len(self.scores)
+        index = self.score_index()
+        delta[index] = self.hits if self.teams == 1 else self.hits - self.skips
         if team >= 0:
-            delta[team] += 1
+            delta[index if self.teams == 1 else team] += 1
         self.scores = [score + change for score, change in zip(self.before_turn, delta)]
         self.result = dict(word=self.word, team=team, cards=cards, delta=delta,
                            hits=self.hits, skips=self.skips)
         finished = self.turn + 1 == len(self.queue)
         if self.goal:
             best = max(self.scores)
-            finished = ((self.turn + 1) % self.teams == 0 and best >= self.goal
+            finished = ((self.turn + 1) % len(self.scores) == 0 and best >= self.goal
                         and self.scores.count(best) == 1)
         self.phase = "end" if finished else "summary"
 
@@ -305,9 +310,9 @@ class Room:
             self.draw()
         elif self.phase == "play" and action in ("hit", "skip"):
             check(seat == self.device)
-            team = self.players[self.queue[self.turn]].team
+            team = self.score_index()
             self.cards.append(dict(word=self.word, hit=action == "hit"))
-            self.scores[team] += 1 if action == "hit" else -1
+            self.scores[team] += 1 if action == "hit" else (0 if self.teams == 1 else -1)
             if action == "hit":
                 self.hits += 1
             else:

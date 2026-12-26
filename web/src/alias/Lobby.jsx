@@ -146,12 +146,12 @@ export function Lobby(props) {
               onClick={() => act('teams', { count })}>{count}</button>)}</div>}
         </div>
         {host && <button className="al-alt" disabled={busy} aria-pressed={room.teams === 1} onClick={() => act("teams", { count: room.teams === 1 ? 2 : 1 })}>{room.teams === 1 ? "Вернуться к командам" : "Один объясняет всем"}</button>}
-        {room.teams === 1 && <p>Общий счёт. Каждый по очереди объясняет всем остальным.</p>}
+        {room.teams === 1 && <p>Каждый объясняет всем по очереди. Очки получает объясняющий, пропуски без штрафа.</p>}
         {host && room.teams > 1 && <button className="al-alt" disabled={busy || room.players.length < room.teams}
           onClick={() => act('shuffle')}><Shuffle />Перемешать</button>}
         {groups.map((players, t) => {
           return <div className="al-team" key={t} data-team={t}>
-            <TeamName {...props} team={t} />
+            {room.teams === 1 ? <strong>Игроки</strong> : <TeamName {...props} team={t} />}
             {players.map(p => <Person key={p.id} player={p} {...props} />)}
             {!players.length && <small>Свободные места</small>}
           </div>

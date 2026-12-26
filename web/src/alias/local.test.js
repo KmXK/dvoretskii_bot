@@ -189,10 +189,37 @@ test('restored lobbies skip removed packs and never start with an empty deck', (
   assert.deepEqual(empty.selected, [])
 })
 
-test('everyone explains in turn for one shared score', () => {
+test('everyone explains in turn for individual scores', () => {
   let room = singlePhone(['test'], 'Лена')
   room = localAction(room, 'teams', { count: 1 }, packs, 0)
   room = localAction(room, 'start', {}, packs, 0)
   assert.deepEqual(room.queue, [1, 2, 3, 4])
-  assert.deepEqual(room.scores, [0])
+  assert.deepEqual(room.scores, [0, 0, 0, 0])
+})
+
+test('personal goal waits for equal turns and credits only the speaker', () => {
+  let r = singlePhone(['test'], 'Лена')
+  let now = 0
+  function act(action, data = {}) {
+    r = localAction(r, action, data, packs, now)
+  }
+  act('teams', { count: 1 })
+  act('goal', { goal: 1 })
+  act('start')
+  for (let i = 0; i < 4; i++) {
+    if (i) act('next')
+    act('begin')
+    act('skip')
+    if (i === 1) act('hit')
+    now += 61000
+    act('tick')
+    act('award', { team: 0 })
+    assert.equal(r.phase, i < 3 ? 'summary' : 'end')
+  }
+  assert.deepEqual(r.scores, [1, 2, 1, 1])
+  act('correct', { index: 0, hit: true })
+  assert.equal(r.phase, 'summary')
+  act('correct_last', { team: -1 })
+  assert.equal(r.phase, 'end')
+  assert.deepEqual(r.scores, [1, 2, 1, 1])
 })

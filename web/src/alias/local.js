@@ -72,7 +72,7 @@ function start(r, packs) {
   r.queue = Array.from({ length: Math.max(...groups.map(g => g.length)) },
     (_, i) => order.map(g => g[(i + Math.floor(r.game / r.teams)) % g.length].id)).flat()
   r.game++
-  r.scores = groups.map(() => 0)
+  r.scores = (r.teams === 1 ? r.players : groups).map(() => 0)
   r.turn = r.hits = r.skips = 0
   r.result = r.word = null
   if (r.phase === 'lobby') r.words = cards(r.selected, packs)
@@ -80,18 +80,23 @@ function start(r, packs) {
   r.deck = []
 }
 
+function scoreIndex(r) {
+  const index = r.players.findIndex(p => p.id === r.queue[r.turn])
+  return r.teams === 1 ? index : r.players[index].team
+}
+
 function finishTurn(r, played, team) {
-  const speaker = r.players.find(p => p.id === r.queue[r.turn])
+  const index = scoreIndex(r)
   r.hits = played.filter(card => card.hit).length
   r.skips = played.length - r.hits
   const delta = r.scores.map(() => 0)
-  delta[speaker.team] = r.hits - r.skips
-  if (team >= 0) delta[team]++
+  delta[index] = r.teams === 1 ? r.hits : r.hits - r.skips
+  if (team >= 0) delta[r.teams === 1 ? index : team]++
   r.scores = r.beforeTurn.map((score, i) => score + delta[i])
   r.result = { word: r.word, team, cards: played, delta, hits: r.hits, skips: r.skips }
   const best = Math.max(...r.scores)
   const finished = r.goal
-    ? (r.turn + 1) % r.teams === 0 && best >= r.goal && r.scores.filter(n => n === best).length === 1
+    ? (r.turn + 1) % r.scores.length === 0 && best >= r.goal && r.scores.filter(n => n === best).length === 1
     : r.turn + 1 === r.queue.length
   r.phase = finished ? 'end' : 'summary'
 }
@@ -139,10 +144,9 @@ export function localAction(room, action, body, packs, now) {
   } else if (r.phase === 'play') {
     if (now >= r.deadline) r.phase = 'last'
     else if (action === 'hit' || action === 'skip') {
-      const speaker = r.players.find(p => p.id === r.queue[r.turn])
       r.played = [...r.played, { word: r.word, hit: action === 'hit' }]
       r.scores = [...r.scores]
-      r.scores[speaker.team] += action === 'hit' ? 1 : -1
+      r.scores[scoreIndex(r)] += action === 'hit' ? 1 : r.teams === 1 ? 0 : -1
       if (action === 'hit') r.hits++
       else r.skips++
       draw(r)
