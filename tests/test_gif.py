@@ -3,9 +3,10 @@ import subprocess
 from io import BytesIO
 from unittest.mock import AsyncMock
 
-from PIL import Image
+import pytest
+from PIL import Image, ImageChops
 
-from steward.features.gif import GifFeature
+from steward.features.gif import GifFeature, encode, parse_options
 from tests.conftest import make_context
 from tests.test_screenshot import message
 
@@ -47,3 +48,32 @@ async def test_reply():
     ctx.message.reply_to_message = message(text="Привет")
     assert await GifFeature().chat(ctx)
     ctx.message.reply_animation.assert_awaited_once()
+
+
+def test_effect_and_caption():
+    assert parse_options("Тряска", True) == ("", "тряска")
+    assert parse_options("Радуга", False) == ("Радуга", "нет")
+    assert parse_options("-- Радуга", True) == ("Радуга", "нет")
+    assert parse_options("Радуга над рекой", True) == ("Радуга над рекой", "нет")
+    assert parse_options("эффект радуга Мой текст", False) == ("Мой текст", "радуга")
+    with pytest.raises(ValueError):
+        parse_options("эффект неизвестный", True)
+
+
+@pytest.mark.parametrize("effect", ["нет", "приближение", "тряска", "пульсация", "радуга"])
+def test_frame_changes_only_when_requested(effect):
+    buf = BytesIO()
+    image = Image.new("RGB", (240, 240), "white")
+    image.paste("red", (20, 20, 220, 220))
+    image.save(buf, "PNG")
+    video = encode([buf.getvalue()], effect)
+    raw = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", "-", "-vf", "select='eq(n,0)+eq(n,23)'",
+        "-vsync", "0", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"
+    ], input=video)
+    size = 240 * 240 * 3
+    assert len(raw) == 2 * size
+    first = Image.frombytes("RGB", image.size, raw[:size])
+    later = Image.frombytes("RGB", image.size, raw[size:])
+    diff = ImageChops.difference(first, later)
+    assert (max(channel[1] for channel in diff.getextrema()) > 60) == (effect != "нет")

@@ -6,6 +6,7 @@ from html import escape
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Literal, get_args
 
 from PIL import Image, ImageOps
 from telegram import InputFile, ReplyParameters
@@ -19,7 +20,47 @@ logger = logging.getLogger(__name__)
 _slots = asyncio.Semaphore(2)
 
 
-def encode(pictures: list[bytes]) -> bytes:
+Effect = Literal["нет", "приближение", "тряска", "пульсация", "радуга"]
+_ZOOM = {
+    "приближение": "1+0.015*(1-cos(2*PI*on/48))",
+    "пульсация": "1+0.04*(1-cos(6*PI*on/48))",
+    "тряска": "1.05",
+}
+_NAMES = get_args(Effect)
+
+
+def parse_options(text: str, reply: bool) -> tuple[str, Effect]:
+    parts = text.strip().split(maxsplit=1)
+    if not parts:
+        return "", "нет"
+    prefix = parts[0].lower()
+    if prefix == "--":
+        return parts[1] if len(parts) > 1 else "", "нет"
+    if prefix == "эффект":
+        parts = parts[1].split(maxsplit=1) if len(parts) > 1 else []
+    elif not reply or len(parts) > 1 or prefix not in _NAMES[1:]:
+        return text, "нет"
+    if not parts or parts[0].lower() not in _NAMES:
+        raise ValueError("Доступные эффекты — приближение, тряска, пульсация, радуга.")
+    return parts[1] if len(parts) > 1 else "", parts[0].lower()
+
+
+def filters_for(effect: Effect, width: int, height: int) -> str:
+    if effect == "нет":
+        return "fps=16"
+    if effect == "радуга":
+        return "fps=16,hue=H='2*PI*n/48'"
+    x, y = "iw/2-iw/zoom/2", "ih/2-ih/zoom/2"
+    if effect == "тряска":
+        x += "+0.018*iw*sin(14*PI*on/48)"
+        y += "+0.018*ih*sin(20*PI*on/48)"
+    return (
+        "scale=iw*2:ih*2,format=yuv444p,"
+        f"zoompan=z='{_ZOOM[effect]}':x='{x}':y='{y}':d=48:s={width}x{height}:fps=16"
+    )
+
+
+def encode(pictures: list[bytes], effect: Effect = "нет") -> bytes:
     with TemporaryDirectory() as folder:
         root = Path(folder)
         for i, data in enumerate(pictures):
@@ -34,15 +75,10 @@ def encode(pictures: list[bytes]) -> bytes:
             canvas = Image.new("RGB", (width, height), "white")
             canvas.paste(frame, ((width - frame.width)//2, (height - frame.height)//2), frame)
             canvas.save(root / f"{i}.png")
-        # One cosine cycle per page. Oversample to reduce integer crop jitter.
-        filters = (
-            "scale=iw*2:ih*2,format=yuv444p,"
-            "zoompan=z='1+0.015*(1-cos(2*PI*on/48))':"
-            f"x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=48:s={width}x{height}:fps=16"
-        )
+        filters = filters_for(effect, width, height)
         subprocess.run([
             "ffmpeg", "-v", "error", "-nostdin", "-filter_threads", "1",
-            "-i", "%d.png", "-vf", filters, "-an", "-c:v", "libx264",
+            "-framerate", "1/3", "-i", "%d.png", "-vf", filters, "-an", "-c:v", "libx264",
             "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p",
             "-movflags", "+faststart", "gif.mp4",
         ], cwd=root, check=True, timeout=40)
@@ -63,7 +99,7 @@ class GifResult:
         )
 
 
-async def prepare(ctx, text):
+async def prepare(ctx, text, effect):
     msg = ctx.message
     source = msg if msg.photo or msg.document else msg.reply_to_message
     content = ScreenshotContent()
@@ -103,7 +139,7 @@ async def prepare(ctx, text):
     previews = {f"preview:{i}": await fetch_tg_file_bytes(ctx.bot, fid)
                 for i, fid in enumerate(content.preview_ids)}
     pictures = await asyncio.to_thread(render_screenshot, body, previews) if body else list(previews.values())
-    data = await asyncio.to_thread(encode, pictures)
+    data = await asyncio.to_thread(encode, pictures, effect)
     return GifResult(data, (source or msg).message_id, (source or msg).has_protected_content is True)
 
 
@@ -111,13 +147,21 @@ class GifFeature(Feature):
     command = "gif"
     description = "Сделать GIF из сообщения, картинки или текста"
 
+    help_examples = [
+        "/gif — без эффекта",
+        "/gif тряска — ответом на сообщение",
+        "/gif эффект радуга Привет — эффект и надпись",
+        "Эффекты — приближение, тряска, пульсация, радуга",
+    ]
+
     @tool(status="Делаю GIF…")
-    async def make_gif(self, ctx, text: str = ""):
+    async def make_gif(self, ctx, text: str = "", effect: Effect = "нет"):
         """Сделать GIF из приложенного фото, сообщения в ответе или текста.
-        text — только запрошенная надпись, оставь пустой для конвертации без дополнений."""
+        text — только запрошенная надпись, оставь пустой для конвертации без дополнений.
+        effect — только явно запрошенный эффект, по умолчанию нет."""
         try:
             async with _slots:
-                return await prepare(ctx, text.strip())
+                return await prepare(ctx, text.strip(), effect)
         except (OSError, TelegramError, subprocess.SubprocessError, Image.DecompressionBombError) as exc:
             logger.warning("GIF conversion failed", exc_info=True)
             raise ValueError("Не удалось сделать GIF из этого сообщения.") from exc
@@ -129,7 +173,8 @@ class GifFeature(Feature):
     @subcommand("<text:rest>", description="Текст GIF или подпись к фото", catchall=True)
     async def from_text(self, ctx: FeatureContext, text: str):
         try:
-            result = await self.make_gif(ctx, text)
+            text, effect = parse_options(text, ctx.message.reply_to_message is not None)
+            result = await self.make_gif(ctx, text, effect)
         except ValueError as exc:
             await ctx.reply(str(exc), markdown=False)
             return
