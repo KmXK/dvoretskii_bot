@@ -59,6 +59,11 @@ CONTROLS = {
 }
 
 
+def check_ai_limit(user_id):
+    check_limit("ai_router", 15, Duration.MINUTE)
+    check_limit("ai_router_user", 5, 30 * Duration.SECOND, name=str(user_id))
+
+
 def _functions(tools, used):
     schemas = [function_schema(t.name, t.description, t.parameters()) for _, t in tools.values()]
     if not used:
@@ -152,8 +157,7 @@ class AiRouterHandler(Feature):
             await ctx.reply("Функция выключена в этом чате. /settings", markdown=False)
             return True
 
-        check_limit("ai_router", 15, Duration.MINUTE)
-        check_limit("ai_router_user", 5, 30 * Duration.SECOND, name=str(ctx.user_id))
+        check_ai_limit(ctx.user_id)
         async with reply_progress(ctx.message) as progress:
             try:
                 source = EditSources()

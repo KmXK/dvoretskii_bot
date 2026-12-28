@@ -340,6 +340,7 @@ class Bot:
         if query is None:
             return
 
+        from steward.bot.inline_ai import offer_question
         from steward.bot.inline_download import handle_inline_download
 
         user = query.from_user
@@ -352,20 +353,22 @@ class Bot:
         try:
             if await handle_inline_download(query, self.bot, metrics, self.repository):
                 return
+            await offer_question(query, metrics)
         except BaseException as e:
             logger.exception(e)
             return
-
-        await query.answer([], cache_time=300)
 
     async def _chosen_inline_result(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         chosen = update.chosen_inline_result
         if chosen is None:
             return
 
+        from steward.bot.inline_ai import handle_chosen_question
         from steward.bot.inline_download import handle_chosen_inline_result
 
         try:
+            if await handle_chosen_question(chosen, self.bot):
+                return
             await handle_chosen_inline_result(chosen, self.bot, self.repository)
         except BaseException as e:
             logger.exception(e)
@@ -423,10 +426,13 @@ class Bot:
             logger.warning(f"invalid callback call: {update}")
             return False
 
+        from steward.bot.inline_ai import handle_question_button
         from steward.bot.inline_download import handle_pending_inline_callback
 
         try:
             if await handle_pending_inline_callback(update.callback_query, self.bot):
+                return
+            if await handle_question_button(update.callback_query, self.bot):
                 return
         except BaseException as e:
             logger.exception(e)
