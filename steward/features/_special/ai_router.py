@@ -64,7 +64,7 @@ OPEN_CHART_REQUEST = re.compile(
 CONTROLS = {
     "chat": "Передать обычную беседу или работу с текстом разговорной модели.",
     "search": "Искать в интернете. В query сформулируй самостоятельный вопрос по смыслу диалога без данных участников.",
-    "answer": "Короткий ответ по данным или уточняющий вопрос, до 3500 символов.",
+    "answer": "Ответ по данным или уточняющий вопрос. В тексте можно использовать Markdown.",
 }
 
 
@@ -200,7 +200,7 @@ class AiRouterHandler(Feature):
             return True
 
         check_ai_limit(ctx.user_id)
-        async with reply_progress(ctx.message) as progress:
+        async with reply_progress(ctx.message, metrics=ctx.metrics) as progress:
             try:
                 source = EditSources()
                 async with asyncio.timeout(120):
@@ -243,7 +243,7 @@ class AiRouterHandler(Feature):
         web_mode = _web_mode(ctx, question)
         if web_mode == "explicit":
             sent = await search_web(ctx, question, progress)
-            await remember_ai_reply(ctx, sent, "ai", web_search=True)
+            await remember_ai_reply(ctx, sent, "ai", web_search=True, progress=progress)
             return
         if OPEN_CHART_REQUEST.fullmatch(question) and is_original_request(ctx) and not local_reply(ctx.message):
             target = self._available(ctx).get("discover_chart")
@@ -295,11 +295,11 @@ class AiRouterHandler(Feature):
             text = progress.publish_error() or decision["text"]
             sent = await send_mention_response(ctx.message, text, candidates)
         else:
-            sent = await progress.finish(decision["text"], markdown=session is not None)
+            sent = await progress.finish(decision["text"], markdown=True)
         if source_id and progress.publish_error():
             source_id = None
         searched = isinstance(decision, WebSearch) and not progress.publish_error()
-        await remember_ai_reply(ctx, sent, "ai", history_source_id=source_id, web_search=searched)
+        await remember_ai_reply(ctx, sent, "ai", history_source_id=source_id, web_search=searched, progress=progress)
 
     def _available(self, ctx):
         result = {}
@@ -385,11 +385,11 @@ class AiRouterHandler(Feature):
                 if name == "answer" and required and not session:
                     raise ValueError("Сначала вызови указанный инструмент.")
                 if name == "answer" and args.keys() == {"text"} and isinstance(args["text"], str):
-                    if args["text"].strip() and (session or len(args["text"]) <= 3500):
+                    if args["text"].strip():
                         if source_row:
                             link = source_row["link"]
-                            if link not in args["text"][:4096]:
-                                args["text"] = args["text"][:4094 - len(link)] + "\n\n" + link
+                            if link not in args["text"]:
+                                args["text"] += "\n\n" + link
                             args["history_source_id"] = source_row["id"]
                         return args
                 if name not in offered or name not in current:

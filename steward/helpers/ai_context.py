@@ -25,8 +25,8 @@ from steward.helpers.ai_mentions import (
 )
 from steward.helpers.chat_history import HISTORY_ERRORS, in_topic, message_page
 from steward.helpers.media import picture
-from steward.helpers.tg_streaming import stream_reply, typing_status
-from steward.helpers.tg_update_helpers import local_reply
+from steward.helpers.tg_streaming import reply_progress, stream_reply, typing_status
+from steward.helpers.tg_update_helpers import history_text, local_reply, message_text
 from steward.helpers.user_language import language_prompt_for
 from steward.helpers.user_memory import (
     add_facts,
@@ -79,6 +79,7 @@ DIALOGUE_SYSTEM_HINT = (
     "Имена, упомянутые в тексте реплик, не определяют их авторов. "
     "В обычном разговоре обращайся по имени, без @username и ссылок для упоминаний. "
     "Для уведомления нужен явный запрос позвать человека и отдельная инструкция. "
+    "Для заголовков, списков и таблиц используй обычный Markdown. Строки таблицы пиши подряд без пустых строк. "
     "Закончи ответ, когда ответил на вопрос."
 )
 
@@ -265,7 +266,7 @@ async def _recent_messages(context):
             page = await message_page(context, source.id)
             for mid in sorted(page, reverse=True):
                 message = page[mid]
-                if not getattr(message, "raw_text", None) and not history_picture(message):
+                if not history_text(message) and not history_picture(message):
                     continue
                 if in_topic(source, message):
                     recent[message.id] = message
@@ -296,13 +297,13 @@ async def _reply_chain(context, recent, chat_users, speaker_numbers, text, photo
                     sender = visible.sender_chat or visible.from_user
                     sender_id = sender.id if sender else None
                     details = _bot_api_details(visible, speaker_numbers)
-                    body = visible.text or visible.caption
+                    body = message_text(visible)
                     if photos is not None and picture(visible) and same_topic(current, visible):
                         photos[message_id] = visible
                 else:
                     sender_id = historical.sender_id
                     details = _history_details(historical, chat_users, speaker_numbers)
-                    body = historical.raw_text
+                    body = history_text(historical)
                     if photos is not None and history_picture(historical) and in_topic(current, historical):
                         photos[message_id] = historical
 
@@ -383,7 +384,7 @@ async def _dialogue_messages(
                 details["фото"] = True
             if parent_id := _history_reply_id(message, chat_id):
                 details["ответ_на"] = parent_id
-            details["текст"] = (message.raw_text or "")[:800]
+            details["текст"] = history_text(message)[:800]
             background.append(details)
         if background:
             result.append(("user", "Недавние сообщения в этом чате:\n" + json.dumps(
@@ -450,22 +451,21 @@ async def is_dialogue_reply(context, record: AiMessage) -> bool:
     return True
 
 
-async def remember_ai_reply(context, bot_message, handler_name: str, *, history_source_id=None, web_search=False):
+async def remember_ai_reply(
+    context, bot_message, handler_name: str, *, history_source_id=None, web_search=False, progress=None,
+):
     if bot_message is None:
         return
-    context.repository.db.ai_messages[
-        f"{context.message.chat.id}_{bot_message.id}"
-    ] = AiMessage(
+    replies = context.repository.db.ai_messages
+    record = AiMessage(
         time(), context.message.id, handler_name, explicit_dialogue=True,
         history_source_id=history_source_id, web_search=web_search,
     )
-
-    if len(context.repository.db.ai_messages) > 1000:
-        oldest = min(
-            context.repository.db.ai_messages,
-            key=lambda k: context.repository.db.ai_messages[k].timestamp,
-        )
-        del context.repository.db.ai_messages[oldest]
+    ids = progress.sent_ids if progress and progress.sent_ids else [bot_message.id]
+    for mid in ids:
+        replies[f"{context.message.chat.id}_{mid}"] = record
+    while len(replies) > 1000:
+        del replies[min(replies, key=lambda k: replies[k].timestamp)]
     await context.repository.save()
 
 
@@ -486,12 +486,14 @@ async def execute_ai_request(
     if isawaitable(response):
         response = await response
 
+    progress = None
     if candidates:
         bot_message = await send_mention_response(context.message, response, candidates)
     else:
-        bot_message = await context.message.reply_markdown(response)
+        async with reply_progress(context.message, metrics=context.metrics) as progress:
+            bot_message = await progress.finish(response, markdown=True)
 
-    await remember_ai_reply(context, bot_message, handler_name)
+    await remember_ai_reply(context, bot_message, handler_name, progress=progress)
 
 
 async def prepare_dialogue(context, text, handler_name="ai", *, include_photos=True, edit_source=None):
@@ -548,7 +550,9 @@ async def execute_ai_request_streaming(
         if post_process is not None:
             stream_for_reply = _captured_stream(stream_for_reply, captured)
 
-        bot_message = await stream_reply(context.message, stream_for_reply, progress=progress)
+        active = nullcontext(progress) if progress is not None else reply_progress(context.message, metrics=context.metrics)
+        async with active as progress:
+            bot_message = await stream_reply(context.message, stream_for_reply, progress=progress)
 
     if post_process is not None:
         result = post_process(bot_message, "".join(captured))
@@ -560,7 +564,7 @@ async def execute_ai_request_streaming(
             _remember_facts_bg(context.repository, user_id, text, quick_call)
         )
 
-    await remember_ai_reply(context, bot_message, handler_name)
+    await remember_ai_reply(context, bot_message, handler_name, progress=progress)
 
 
 async def _captured_stream(

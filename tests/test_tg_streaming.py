@@ -3,9 +3,11 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from telegram import Message
 from telegram.error import BadRequest, RetryAfter
 
 from steward.helpers import tg_streaming as tg
+from tests.conftest import CHAT_ID, MockRequest, make_bot
 
 
 @pytest.fixture
@@ -28,6 +30,82 @@ async def test_fast_answer_has_no_placeholder_or_extra_edit(target):
     target.reply_text.assert_awaited_once()
     assert target.reply_text.await_args.args[0] == "hello world"
     sent.edit_text.assert_not_awaited()
+
+
+async def test_native_markdown_table_is_a_real_reply_in_the_same_topic():
+    request = MockRequest()
+    bot, app = await make_bot(request)
+    target = Message.de_json({
+        "message_id": 45, "date": 1, "chat": {"id": CHAT_ID, "type": "supergroup"},
+        "message_thread_id": 11, "is_topic_message": True,
+    }, bot)
+
+    async def chunks():
+        yield "\\## Модели\n\n\\| Производитель | Маркировка |\n\n\\|---|---|\n\n"
+        yield "\\| **Debriefs** | [Печать](https://example.org/a_b) |\n\n\\- Найти\n\n1\\. Проверить"
+
+    try:
+        sent = await tg.stream_reply(target, chunks())
+    finally:
+        await app.shutdown()
+    assert sent.id == 1
+    (params,) = [data for endpoint, data in request.calls if endpoint == "sendRichMessage"]
+    assert params["chat_id"] == CHAT_ID and params["message_thread_id"] == 11
+    assert params["reply_parameters"]["message_id"] == 45
+    assert params["rich_message"]["markdown"] == (
+        "## Модели\n\n| Производитель | Маркировка |\n|---|---|\n"
+        "| **Debriefs** | [Печать](https://example.org/a_b) |\n\n- Найти\n\n1. Проверить"
+    )
+
+
+async def test_long_final_markdown_replaces_the_preview_without_losing_links_or_tail(target):
+    status = target.reply_text.return_value
+    status.message_id = 42
+    api = target.get_bot.return_value.do_api_request = AsyncMock(return_value=status)
+    answer = "а" * 3400 + "[источник](https://example.org/" + "b" * 720 + ")\n\n## Конец"
+    async with tg.reply_progress(target) as reply:
+        reply.preview(answer)
+        async with asyncio.timeout(1):
+            while not target.reply_text.await_count:
+                await asyncio.sleep(.002)
+        assert await reply.finish(answer, markdown=True) is status
+    assert len(target.reply_text.await_args.args[0]) == 4096
+    assert api.await_args.args == ("editMessageText",)
+    payload = api.await_args.kwargs["api_kwargs"]
+    assert payload["message_id"] == 42 and payload["rich_message"] == {"markdown": answer}
+    assert "text" not in payload and "parse_mode" not in payload
+    target.reply_text.assert_awaited_once()
+
+
+@pytest.mark.parametrize("reject", [True, False])
+async def test_oversized_reply_and_legacy_fallback_preserve_every_part(target, reject):
+    api = target.get_bot.return_value.do_api_request = AsyncMock()
+    if reject:
+        api.side_effect = BadRequest("rich messages unavailable")
+    answer = ("Текст 🙂 " * 4800) + "\n\nСамый конец."
+    async with tg.reply_progress(target) as reply:
+        await reply.finish(answer, markdown=True)
+    if reject:
+        parts = [call.args[0] for call in target.reply_text.await_args_list]
+    else:
+        parts = [call.kwargs["api_kwargs"]["rich_message"]["markdown"] for call in api.await_args_list]
+        target.reply_text.assert_not_awaited()
+    assert "".join(parts) == answer
+    assert len(parts) == len(reply.sent_ids) > 1
+    assert max(map(len, parts)) <= (4096 if reject else 32768)
+
+
+async def test_rich_retry_rechecks_access_before_sending_more(target):
+    async with tg.reply_progress(target) as reply:
+        def revoke(*args, **kwargs):
+            reply.publish_error = lambda: "Доступ изменился"
+            raise RetryAfter(0)
+
+        api = target.get_bot.return_value.do_api_request = AsyncMock(side_effect=revoke)
+        await reply.finish("## Данные\n" + "я" * 40000, markdown=True)
+    api.assert_awaited_once()
+    target.reply_text.assert_awaited_once()
+    assert target.reply_text.await_args.args == ("Доступ изменился",)
 
 
 async def test_slow_stream_shares_one_message_with_status_and_final_text(target):

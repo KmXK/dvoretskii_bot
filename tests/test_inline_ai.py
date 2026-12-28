@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from telegram import InlineQueryResultArticle, InlineQueryResultCachedPhoto
+from telegram.error import BadRequest
 
 import steward.bot.inline_ai as inline_ai
 import steward.bot.inline_download as inline_download
@@ -89,6 +90,41 @@ async def test_inline_question_waits_for_selection_and_edits_published_message(m
     assert edit["inline_message_id"] == "inline-message-42"
     assert "What is a black hole?" in edit["text"]
     assert "A useful answer" in edit["text"]
+
+
+async def test_inline_table_keeps_the_question_literal_and_full_answer(monkeypatch):
+    answer = "| A | B |\n|---|---|\n| 1 | 2 |\n\n" + "слово " * 800 + "конец"
+    monkeypatch.setattr(inline_ai, "make_text_query", AsyncMock(return_value=answer))
+    bot = _bot()
+    bot.bot.do_api_request = AsyncMock(return_value=True)
+    query = _query("A < B?")
+    await bot._inline_query(SimpleNamespace(inline_query=query), MagicMock())
+    result = query.answer.await_args.args[0][0]
+    await bot._chosen_inline_result(SimpleNamespace(chosen_inline_result=_chosen(result)), MagicMock())
+    bot.bot.do_api_request.assert_awaited_once_with("editMessageText", api_kwargs={
+        "inline_message_id": "inline-message-42",
+        "rich_message": {"markdown": "<p><b>A &lt; B?</b></p>\n\n" + answer},
+    })
+    bot.bot.edit_message_text.assert_not_awaited()
+
+
+async def test_inline_rich_rejection_pages_the_complete_answer_without_another_query(monkeypatch):
+    answer = "а" * 5000 + "конец"
+    ask = AsyncMock(return_value=answer)
+    monkeypatch.setattr(inline_ai, "make_text_query", ask)
+    bot = _bot()
+    bot.bot.do_api_request = AsyncMock(side_effect=BadRequest("unsupported"))
+    query = _query("Расскажи")
+    await bot._inline_query(SimpleNamespace(inline_query=query), MagicMock())
+    result = query.answer.await_args.args[0][0]
+    await bot._chosen_inline_result(SimpleNamespace(chosen_inline_result=_chosen(result)), MagicMock())
+    first = bot.bot.edit_message_text.await_args.kwargs
+    callback = _callback(result)
+    callback.data = first["reply_markup"].inline_keyboard[0][0].callback_data
+    await bot._callback(SimpleNamespace(callback_query=callback), MagicMock())
+    second = bot.bot.edit_message_text.await_args.kwargs
+    assert "".join(page["text"].partition("\n\n")[2] for page in [first, second]) == answer
+    ask.assert_awaited_once()
 
 
 async def test_inline_answer_button_checks_owner_and_deduplicates_chosen_race(monkeypatch):

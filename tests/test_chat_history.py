@@ -78,6 +78,22 @@ async def test_history_pages_are_local_deduplicated_and_chronological(ctx):
     assert calls == [list(range(349, 249, -1)), list(range(249, 149, -1))]
 
 
+async def test_read_history_includes_native_telegram_table(ctx):
+    from telethon.tl import types
+
+    row = message(349, text="")
+    table = types.PageBlockTable(types.TextEmpty(), [
+        types.PageTableRow([
+            types.PageTableCell(text=types.TextPlain("А")),
+            types.PageTableCell(text=types.TextBold(types.TextPlain("10"))),
+        ]),
+    ])
+    row.rich_message = types.RichMessage([table], [], [])
+    telegram(ctx, [row])
+    report = await AIFeature().read_messages(from_chat_context(ctx), count=1)
+    assert report["messages"][0]["text"] == "А | 10"
+
+
 @pytest.mark.parametrize("period, count, ids", [
     ("2h", None, [7, 8]), ("30m", None, [8]), ("today 10:00..12:00", None, [5, 6]),
     ("today", 2, [7, 8]), ("yesterday", None, [2, 3]),

@@ -1,4 +1,4 @@
-"""Telegram typing, delayed progress and streamed replies in a single message."""
+"""Telegram typing, delayed progress and streamed replies."""
 
 from __future__ import annotations
 
@@ -6,15 +6,18 @@ import asyncio
 import html
 import inspect
 import logging
+from collections import deque
 from contextlib import asynccontextmanager
 from time import monotonic
 from typing import Any, Awaitable, Callable, TypeVar
 
 from telegram import InputMediaPhoto, Message
 from telegram.constants import ChatAction, ParseMode
-from telegram.error import BadRequest, RetryAfter, TelegramError
+from telegram.error import BadRequest, EndPointNotFound, RetryAfter, TelegramError
 
+from steward.framework.markdown import rich_markdown
 from steward.framework.text import markdown as md_to_html
+from steward.helpers.tg_update_helpers import split_long_message
 from steward.helpers.thinking import random_phrase
 
 T = TypeVar("T")
@@ -24,6 +27,7 @@ logger = logging.getLogger(__name__)
 _DEFAULT_MIN_INTERVAL = 1.5  # seconds between edits during streaming
 _TYPING_REFRESH = 4.0  # seconds between chat-action pings (TG expires after ~5s)
 _TG_TEXT_LIMIT = 4096
+_TG_RICH_LIMIT = 32768
 _PLACEHOLDER_SUFFIX = "…"
 
 
@@ -95,9 +99,11 @@ _FIRST_TEXT_DELAY = 0.3
 class ReplyProgress:
     """One writer for waiting, partial output and the final Telegram message."""
 
-    def __init__(self, target):
+    def __init__(self, target, metrics=None):
         self.target = target
+        self.metrics = metrics
         self.message = None
+        self.sent_ids = []
         self.status = None
         self.partial = ""
         self.finished = False
@@ -202,48 +208,96 @@ class ReplyProgress:
                     break
         return await self.finish(fallback)
 
+    async def _write_rich(self, body, markup):
+        target = self.target
+        params = {
+            "chat_id": target.chat_id,
+            "business_connection_id": target.business_connection_id,
+            "rich_message": {"markdown": body},
+        }
+        if markup:
+            params["reply_markup"] = markup.to_dict()
+        if self.message is None:
+            endpoint = "sendRichMessage"
+            params["reply_parameters"] = {"message_id": target.message_id, "allow_sending_without_reply": True}
+            if target.is_topic_message:
+                params["message_thread_id"] = target.message_thread_id
+            if target.direct_messages_topic:
+                params["direct_messages_topic_id"] = target.direct_messages_topic.topic_id
+        else:
+            endpoint = "editMessageText"
+            params["message_id"] = self.message.message_id
+        return await target.get_bot().do_api_request(endpoint, api_kwargs=params, return_type=Message)
+
+    async def _write(self, body, mode, markup):
+        if mode == "rich":
+            self.message = await self._write_rich(body, markup)
+            return
+        rendered = md_to_html(body) if mode else body
+        if self.message is None:
+            self.message = await self.target.reply_text(rendered, parse_mode=mode, reply_markup=markup)
+        else:
+            await self.message.edit_text(rendered, parse_mode=mode, reply_markup=markup)
+
     async def finish(self, text, *, markdown=False, keyboard=None):
         await self.stop()
-        text = text[:_TG_TEXT_LIMIT]
-        markup = keyboard.to_markup() if keyboard else None
-
-        async def write(body, mode):
-            if self.message is None:
-                self.message = await self.target.reply_text(body, parse_mode=mode, reply_markup=markup)
-            else:
-                await self.message.edit_text(body, parse_mode=mode, reply_markup=markup)
-
-        for attempt in range(3):
+        if not text.strip():
+            text = "(пусто)"
+        rich = rich_markdown(text, force=len(text) > _TG_TEXT_LIMIT) if markdown else None
+        mode = "rich" if rich else ParseMode.HTML if markdown else None
+        limit = _TG_RICH_LIMIT if rich else _TG_TEXT_LIMIT
+        pending = deque((part, mode) for part in split_long_message(rich or text, limit) if part.strip())
+        retries = 0
+        while pending:
             await self._wait_retry()
+            body, mode = pending.popleft()
+            markup = keyboard.to_markup() if keyboard and not pending else None
             # Access may change while a status edit or Telegram retry is pending.
             if error := self.publish_error():
-                text, markdown, markup = error, False, None
+                pending.clear()
+                body, mode, markup = error, None, None
             try:
-                await write(md_to_html(text) if markdown else text, ParseMode.HTML if markdown else None)
-                break
+                await self._write(body, mode, markup)
             except RetryAfter as exc:
-                if attempt == 2:
+                if retries == 2:
                     raise
+                retries += 1
                 self._retry_at = monotonic() + _retry_seconds(exc)
-            except BadRequest as exc:
-                if "not modified" in str(exc).lower():
-                    break
-                if attempt == 2:
-                    raise
-                if markdown:
-                    markdown = False
-                elif self.message is not None:
-                    self.message = None  # The placeholder may have been deleted.
+                pending.appendleft((body, mode))
+                continue
+            except (BadRequest, EndPointNotFound) as exc:
+                if "not modified" in str(exc).lower() and self.message is not None:
+                    pass
+                elif self.message is not None and mode != ParseMode.HTML:
+                    await self._remove_status()
+                    pending.appendleft((body, mode))
+                    continue
+                elif mode:
+                    logger.info("Telegram rejected %s reply, falling back (%d chars)", mode, len(body))
+                    if self.metrics:
+                        self.metrics.inc("bot_ai_reply_fallback_total", {"format": mode})
+                    fallback = ParseMode.HTML if mode == "rich" else None
+                    parts = split_long_message(body, _TG_TEXT_LIMIT)
+                    pending.extendleft((part, fallback) for part in reversed(parts) if part.strip())
+                    continue
                 else:
                     raise
+            retries = 0
+            self.sent_ids.append(self.message.id)
+            if pending:
+                self.message = None
         self.finished = True
+        if rich:
+            logger.info("AI reply delivered: chars=%d parts=%d", len(text), len(self.sent_ids))
+            if self.metrics:
+                self.metrics.inc("bot_ai_rich_reply_total", {"split": str(len(self.sent_ids) > 1).lower()})
         return self.message
 
 
 @asynccontextmanager
-async def reply_progress(target):
+async def reply_progress(target, *, metrics=None):
     async with typing_status(target):
-        progress = ReplyProgress(target)
+        progress = ReplyProgress(target, metrics)
         try:
             yield progress
         finally:

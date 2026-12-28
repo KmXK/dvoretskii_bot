@@ -172,6 +172,45 @@ async def test_reply_targets_original_author_even_when_telegram_history_is_unava
     assert target_info["username"] == "vmt1n"
 
 
+async def test_every_part_of_a_long_answer_accepts_followups():
+    ctx = make_text_context("Дворецкий, расскажи")
+    ctx.message.id = 40
+    ctx.client = None
+    ctx.message.get_bot.return_value.do_api_request = AsyncMock(side_effect=[
+        SimpleNamespace(id=41), SimpleNamespace(id=42),
+    ])
+
+    async def stream(uid, messages):
+        yield "а" * 33000
+
+    await ai_context.execute_ai_request_streaming(ctx, ctx.message.text, stream, "ai")
+    for mid in (41, 42):
+        record = ctx.repository.db.ai_messages[f"{ctx.message.chat.id}_{mid}"]
+        assert record.message_id == 40 and record.explicit_dialogue
+
+
+async def test_followup_on_rich_answer_keeps_the_table_without_telegram_history():
+    ctx = make_text_context("А вторая модель?")
+    ctx.bot.id = 1
+    ctx.client = None
+    ctx.message.id = 50
+    previous = make_text_context(None, user_id=1).message
+    previous.id = 49
+    previous.to_dict.return_value = {"rich_message": {"blocks": [
+        {"type": "heading", "text": "Модели"},
+        {"type": "table", "cells": [
+            [{"text": "Модель"}, {"text": "Цена"}],
+            [{"text": {"type": "bold", "text": "А"}}, {"text": "10"}],
+            [{"text": "Б"}, {"text": "20"}],
+        ]},
+    ]}}
+    ctx.message.reply_to_message = previous
+    answer, question = await ai_context._dialogue_messages(ctx, ctx.message.text, "ai")
+    assert answer[0] == "assistant"
+    assert ai_context.dialogue_message_text(answer[1]) == "Модели\nМодель | Цена\nА | 10\nБ | 20"
+    assert question[0] == "user"
+
+
 async def test_recent_context_is_bounded_to_same_chat_and_topic_and_deduplicates_reply():
     ctx = make_text_context("Дворецкий, продолжай")
     ctx.message.id = 101

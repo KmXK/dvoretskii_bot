@@ -23,6 +23,36 @@ def local_reply(message):
     return None
 
 
+def _rich_text(value, separator=""):
+    """Read visible text from Bot API blocks and Telethon page blocks, without media or metadata."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (list, tuple)):
+        return separator.join(_rich_text(part) for part in value)
+    if not isinstance(value, dict):
+        return ""
+    if "cells" in value:
+        cells = value["cells"]
+        if cells and isinstance(cells[0], (list, tuple)):
+            return "\n".join(_rich_text(row, " | ") for row in cells)
+        return _rich_text(cells, " | ")
+    for key in ("blocks", "rows", "items"):
+        if value.get(key):
+            return _rich_text(value[key], "\n")
+    return _rich_text(value.get("text") or value.get("texts") or value.get("expression"))
+
+
+def message_text(message):
+    return message.text or message.caption or _rich_text(message.to_dict().get("rich_message"))
+
+
+def history_text(message):
+    if text := getattr(message, "raw_text", None):
+        return text
+    rich = getattr(message, "rich_message", None)
+    return _rich_text(rich.to_dict()) if rich else ""
+
+
 def get_from_user(update: Update):
     if update.message:
         return update.message.from_user
@@ -75,19 +105,13 @@ def _find_safe_break_position(text: str, start: int, end: int, max_length: int) 
     in_code_block = code_block_count % 2 == 1
     
     if in_code_block:
-        closing_backticks = text.find("```", end - 300, min(end + 300, len(text)))
-        if closing_backticks != -1:
-            return closing_backticks + 3
-        
-        code_block_start = text.rfind("```", max(0, start - 1000), end)
-        if code_block_start != -1:
-            last_newline_before_block = text.rfind("\n", max(0, code_block_start - 100), code_block_start)
-            if last_newline_before_block > 0:
-                return last_newline_before_block + 1
+        code_block_start = text.rfind("```", start, end)
+        if code_block_start > start:
             return code_block_start
     
-    last_newline = text.rfind("\n", start, end)
-    if last_newline > start + max_length - 200:
-        return last_newline + 1
+    for separator in ("\n\n", "\n", " "):
+        pos = text.rfind(separator, start + max_length // 2, end)
+        if pos != -1:
+            return pos + len(separator)
     
     return end

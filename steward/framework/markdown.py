@@ -1,4 +1,4 @@
-"""Convert a useful subset of Markdown to Telegram-flavored HTML.
+"""Prepare native rich messages and render simple replies as Telegram HTML.
 
 Telegram's legacy `Markdown` parse_mode is fragile: any unescaped `_`, `*`, `[`
 or backtick in the model's output blows up the whole message. HTML mode is
@@ -27,6 +27,37 @@ _ITALIC_UNDER_RE = re.compile(r"(?<![a-zA-Z0-9_])_([^_\n]+?)_(?![a-zA-Z0-9_])")
 _STRIKE_RE = re.compile(r"~~([^~\n]+?)~~")
 _CITATION_RE = re.compile(r"\[\[([^\]\n]+?)\]\]\(([^)\s]+?)\)")
 _LINK_RE = re.compile(r"\[([^\]\n]+?)\]\(([^)\s]+?)\)")
+_BLOCK = re.compile(
+    r"^ {0,3}(?:\\?(?:#{1,6}|[-+*]|>|\d+\\?[.)])[ \t]+|\\?\|.*\||:?-+\s*\||```|~~~)",
+    re.MULTILINE,
+)
+_ESCAPED_MARKER = re.compile(r"^( {0,3}\d*)\\(?=(?:#{1,6}|[-+*>.)])[ \t]+|\|.*\|)")
+_RICH_ESCAPES = {"<": "&lt;", "![": r"\!["}
+
+
+def rich_markdown(text: str, *, force: bool = False) -> str | None:
+    """Keep simple replies as regular messages. Use native Markdown for blocks and long answers."""
+    if not force and not _BLOCK.search(text):
+        return None
+
+    lines = []
+    fence = None
+    for line in text.split("\n"):
+        if marker := re.match(r"^ {0,3}(```+|~~~+)", line):
+            if fence is None:
+                fence = marker[1]
+            elif marker[1].startswith(fence) and not line[marker.end():].strip():
+                fence = None
+        elif not fence:
+            line = _ESCAPED_MARKER.sub(r"\1", line)
+            # Copied Markdown can have an empty paragraph between every pair of table rows.
+            if (line.lstrip().startswith("|") and len(lines) >= 2
+                    and not lines[-1].strip() and lines[-2].lstrip().startswith("|")):
+                lines.pop()
+            # Rich Markdown accepts HTML, including bot buttons, and remote media embeds.
+            line = re.sub(r"`[^`]+`|<|!\[", lambda m: _RICH_ESCAPES.get(m[0], m[0]), line)
+        lines.append(line)
+    return "\n".join(lines)
 
 
 def md_to_html(text: str) -> str:

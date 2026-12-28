@@ -8,6 +8,7 @@ from datetime import datetime, time, timedelta
 from telethon.errors import FloodWaitError, RPCError
 
 from steward.helpers.reminder_time import MINSK
+from steward.helpers.tg_update_helpers import history_text
 
 logger = logging.getLogger(__name__)
 HISTORY_ERRORS = (RPCError, OSError, ValueError, TimeoutError)
@@ -75,7 +76,7 @@ def history_window(period, now):
 
 
 def _entry(item, stamp, *, include_media):
-    text = (getattr(item, "raw_text", None) or "").strip()
+    text = history_text(item).strip()
     if not text and include_media and getattr(item, "media", None):
         # A photo without a caption can itself be the first message. Do not fetch its contents.
         labels = (("photo", "Фото"), ("sticker", "Стикер"), ("voice", "Голосовое сообщение"),

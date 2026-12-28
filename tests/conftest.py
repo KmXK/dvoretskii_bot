@@ -75,6 +75,7 @@ class MockRequest(BaseRequest):
                 "username": "testbot",
             },
             "sendMessage": msg,
+            "sendRichMessage": msg,
             "editMessageText": msg,
             "editMessageReplyMarkup": msg,
             "copyMessage": {"message_id": 1},
