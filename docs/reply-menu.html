@@ -1,0 +1,93 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Дворецкий · Автоответы</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101114;color:#f6f6fa;font:16px/1.45 system-ui;color-scheme:dark}main{max-width:510px;margin:auto;padding:24px 16px 48px}
+button,input,select{font:inherit;color:inherit;border:none;border-radius:13px;background:#28292f;padding:12px;min-width:0}button{cursor:pointer;font-weight:600}button:hover{filter:brightness(1.16)}input{width:100%}input:focus{outline:2px solid #9893ff}
+header,nav,.row,article{display:flex;align-items:center;gap:9px}header{justify-content:space-between}small,label,p{color:#abaebc;font-size:14px}label{display:block;margin:16px 0 6px}h1{font-size:31px;letter-spacing:-1.3px;margin:0}h2{font-size:18px;margin:22px 0 10px}
+nav,section{background:#1b1c21;border-radius:18px;margin:16px 0;overflow:hidden}nav{padding:4px;gap:3px}nav button{flex:1;background:none;color:#aaaebb;font-size:14px;padding:10px 4px}nav .on{background:#34353d;color:white}
+article{padding:15px 13px;border-bottom:1px solid #303138}article:last-child{border:0}.grow{flex:1;min-width:0}.item{text-align:left;padding:0;background:none;overflow-wrap:anywhere}.item small{display:block;font-weight:400;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+i{font-style:normal;background:#323043;color:#bbb5ff;border-radius:13px;width:42px;text-align:center;line-height:42px;font-size:22px}
+.switch{background:#474853;width:44px;padding:3px;border-radius:24px}.switch:after{content:'';display:block;width:21px;height:21px;background:white;border-radius:50%}.switch.on{background:#8175fb}.switch.on:after{margin-left:auto}
+.primary{background:#8073f6;width:100%;margin-top:12px}.gold{color:#ffda8d;background:#342e23;font-size:14px}.pad{padding:15px}.danger{color:#ff9999;background:none;width:100%;margin-top:12px}strong{color:#b3adff}input[type=number]{width:75px}input[type=checkbox]{width:auto;accent-color:#908aff}select{max-width:100%}footer{text-align:center;color:#9496a2;font-size:12px;margin:24px}
+</style>
+<main><div id="app"></div><footer>Макет · Данные сбросятся при перезагрузке</footer></main>
+<script>
+const $=id=>document.getElementById(id), app=$('app')
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
+const chats=['Свои люди','Рабочий чат'],users=['Все участники','Саша','Лена'],modes=['Содержит','Точно','Регулярное выражение']
+const rules=[
+ ['Доброе утро',0,[['И тебе доброе! ☀️',60],['☕',30]]],
+ ['Спасибо',0,[['Всегда пожалуйста!',70],['❤️',30]]],
+ ['Кто на кофе?',1,[['Я уже у кофемашины',100]],1],
+ ['Утро',0,[['🌅',40]]],
+ ['Спокойной ночи',1,[['Сладких снов 🌙',100]],0,false],
+ ['Обед',0,[['Встречаемся в 13:00',100]],0,true,1]
+].map(([key,mode,answers,user=0,on=true,chat=0])=>({key,mode,answers,user,on,chat,sensitive:false}))
+let chat=0,tab=0,idx,d
+const options=(a,n)=>a.map((v,i)=>'<option value="'+i+'" '+(n===i?'selected':'')+'>'+v+'</option>').join('')
+function home(t=0){
+ tab=t
+ app.innerHTML=`<header><div><small>Дворецкий</small><h1>Автоответы</h1></div><button class="gold" onclick="openChat()">В чат</button></header>
+ <select style="margin-top:16px;width:100%" onchange="chat=+this.value;home(tab)">${options(chats,chat)}</select>
+ <nav>${['Правила','На паузе','Проверка'].map((x,i)=>`<button class="${i===t?'on':''}" onclick="home(${i})">${x}</button>`).join('')}</nav>
+ ${t===2?`<select id="who" onchange="test()">${options(['Другой участник',...users.slice(1)],2)}</select><label>Пример сообщения</label><input id="sample" oninput="test()" value="Доброе утро!"><div id="result"></div>`:
+ '<input id="query" type="search" placeholder="Поиск по фразе или ответу" oninput="list()"><div id="items"></div><button class="primary" onclick="edit(-1)">＋ Новое правило</button>'}`
+ t===2?test():list()
+}
+function list(){
+ const q=$('query').value.toLowerCase()
+ let rows=[]
+ rules.forEach((r,i)=>{
+ if(r.chat!==chat||tab&&r.on||![r.key,...r.answers.map(a=>a[0])].join(' ').toLowerCase().includes(q))return
+ rows.push(`<article><i>${['≈','=','.*'][r.mode]}</i><button class="grow item" onclick="edit(${i})">${esc(r.key)}<small>${r.user?users[r.user]+' · ':''}${esc(r.answers[0][0])} ${r.answers.length>1?' +'+(r.answers.length-1):''}</small></button><button role="switch" aria-label="Активно" aria-checked="${r.on}" class="switch ${r.on?'on':''}" onclick="rules[${i}].on=!rules[${i}].on;list()"></button></article>`)
+ })
+ $('items').innerHTML=`<p>Найдено · ${rows.length}</p><section>${rows.join('')||'<div class="pad">Нет правил</div>'}</section>`
+}
+function test(){
+ const s=$('sample').value
+ const matches=rules.filter(r=>{
+ if(!r.on||chat!==r.chat||r.user&&r.user!==+$('who').value)return false
+ const norm=x=>r.sensitive?x:x.toLowerCase()
+ return r.mode===2?new RegExp(r.key,r.sensitive?'':'i').test(s):r.mode?norm(s)===norm(r.key):norm(s).includes(norm(r.key))
+ })
+ $('result').innerHTML=matches.length?`<h2>Подходят · ${matches.length}</h2>${matches.length>1?'<p>Бот случайно выберет одно правило. Шансы ниже уже учитывают этот выбор.</p>':''}`+matches.map(r=>`<section class="pad"><button class="item" onclick="edit(${rules.indexOf(r)})">${esc(r.key)} ›</button>${r.answers.map(([a,p])=>`<article><span class="grow" style="overflow-wrap:anywhere">${esc(a)}</span><strong>${+(p/matches.length).toFixed(2)}%</strong></article>`).join('')}</section>`).join('')+'Без ответа · '+ +(100-matches.reduce((a,r)=>a+sum(r),0)/matches.length).toFixed(2)+'%':'<p>Ни одно активное правило не подходит</p>'
+}
+function sum(r){return r.answers.reduce((n,a)=>n+a[1],0)}
+function edit(i){
+ idx=i;d=i<0?{chat,key:'',user:0,mode:0,on:true,sensitive:false,answers:[['',100]]}:JSON.parse(JSON.stringify(rules[i]))
+ app.innerHTML=`<header><button onclick="home(tab)">‹ Назад</button><small>${chats[chat]}</small></header>
+ <h2>${i<0?'Новое правило':'Редактирование'}</h2>
+ <form onsubmit="save();return false"><label>Сообщение</label><select onchange="d.mode=+this.value">${options(modes,d.mode)}</select>
+ <input style="margin-top:8px" required placeholder="Фраза" value="${esc(d.key)}" oninput="d.key=this.value">
+ <label><input type="checkbox" ${d.sensitive?'checked':''} onchange="d.sensitive=this.checked"> Учитывать регистр</label>
+ <label>От кого</label><select onchange="d.user=+this.value">${options(users,d.user)}</select>
+ <h2>Варианты ответа</h2><div id="answers"></div>
+ <div class="row"><button type="button" onclick="d.answers.push(['',0]);balance()">＋ Ответ</button><button type="button" onclick="balance()">Поровну</button></div>
+ <p id="left"></p><button class="primary">Сохранить</button></form>
+ ${i<0?'':'<button class="danger" onclick="removeRule()">Удалить правило</button>'}`
+ answers()
+}
+function answers(){
+ $('answers').innerHTML=d.answers.map(([a,p],i)=>`<div class="row" style="margin-bottom:10px"><input required placeholder="Текст или эмодзи" value="${esc(a)}" oninput="d.answers[${i}][0]=this.value"><input type="number" min="0" max="100" step="0.1" required value="${p}" oninput="d.answers[${i}][1]=+this.value;left()">%${d.answers.length>1?`<button type="button" onclick="d.answers.splice(${i},1);answers()">×</button>`:''}</div>`).join('')
+ left()
+}
+function balance(){
+ const n=d.answers.length
+ d.answers.forEach((a,i)=>a[1]=(Math.floor(1000/n)+(i<1000%n?1:0))/10)
+ answers()
+}
+function left(){
+ const rest=Math.round(1000-sum(d)*10)/10
+ $('left').textContent=rest<0?'Уменьшите сумму на '+(-rest)+'%':'Без ответа · '+rest+'%'
+}
+function save(){
+ if(Math.round(sum(d)*10)>1000||!d.key.trim()||d.answers.some(a=>!a[0].trim()))return alert('Проверьте фразу, ответы и сумму процентов')
+ if(d.mode===2)try{new RegExp(d.key)}catch{return alert('Ошибка в выражении')}
+ rules[idx<0?rules.length:idx]=d;home()
+}
+function removeRule(){if(confirm('Удалить правило из чата «'+chats[chat]+'»?')){rules.splice(idx,1);home()}}
+function openChat(){
+ app.innerHTML=`<h1>${chats[chat]}</h1><section class="pad" style="background:#19262e"><p style="text-align:right">/rules</p><strong>Дворецкий</strong><h2>Автоответы</h2>${rules.filter(r=>r.chat===chat&&r.on).length} активных правил<button class="primary" onclick="home()">Управлять автоответами ↗</button></section>`
+}
+home()
+</script></html>
