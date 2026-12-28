@@ -26,7 +26,7 @@ button:disabled{opacity:.5;cursor:default}
 <script>
 const $=id=>document.getElementById(id), app=$('app')
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
-const chats=['Свои люди','Рабочий чат'],users=['Все участники','Саша','Лена'],modes=['Содержит','Точно','Регулярное выражение']
+const chats=['Свои люди','Рабочий чат','Семья','Настолки'],users=['Все участники','Саша','Лена'],modes=['Содержит','Точно','Регулярное выражение']
 const rules=[
  ['Доброе утро',0,[['И тебе доброе! ☀️',60],['☕',30]]],
  ['Спасибо',0,[['Всегда пожалуйста!',70],['❤️',30]]],
@@ -37,7 +37,7 @@ const rules=[
 ].map(([key,mode,answers,user=0,on=true,chat=0])=>({key,mode,answers,user,on,chat,sensitive:false}))
 let chat=0,tab=0,idx,d
 let serial=0; rules.forEach(r=>r.id=++serial)
-const sheet=$('sheet'), targets=[...chats,'Семья','Настолки'], pending=new Map()
+const sheet=$('sheet')
 let who=2, selected=[], destinations=[]
 function panel(title,body){
  sheet.innerHTML=`<header><h2>${title}</h2><button aria-label="Закрыть" onclick="sheet.close()">✕</button></header>${body}`
@@ -82,19 +82,18 @@ function batch(){
  refresh()
 }
 function exists(r,c){return rules.some(x=>x.id===r.id&&x.chat===c)}
-function waiting(r,c){return pending.get(r.id)?.has(c)}
-function missing(c){return selected.filter(r=>!exists(r,c)&&!waiting(r,c))}
+function missing(c){return selected.filter(r=>!exists(r,c))}
 function share(group,multi=false){
  selected=group
  destinations=[]
  panel('Поделиться',`${multi?'<button class="gold" onclick="batch()">‹ Правил выбрано · '+group.length+'</button>':'<strong>'+esc(group[0].key)+'</strong>'}
- <section>${targets.map((name,c)=>{
+ <section>${chats.map((name,c)=>{
   if(c===chat)return ''
   const count=missing(c).length
-  const hint=count?(c<chats.length?'Подключить сразу':'Предложить администратору')+(multi?' · '+count:''):group.some(r=>waiting(r,c))?'Ожидает одобрения':'Уже подключено'
+  const hint=count?'Активировать сразу'+(multi?' · '+count:''):'Уже подключено'
   return `<button class="choice" data-chat="${c}" aria-pressed="false" ${count?'':'disabled'}><span>${name}<small>${hint}</small></span></button>`
  }).join('')}</section>
- <p>Изменения фразы и ответов будут видны во всех подключённых чатах. Пауза действует отдельно в каждом чате.</p>
+ <p>Изменения фразы и ответов будут видны во всех подключённых чатах. Даже правила на паузе включатся в новом чате.</p>
  <button class="primary" id="send" disabled onclick="sendRules()">Поделиться</button>`)
  const buttons=[...sheet.querySelectorAll('.choice')]
  buttons.forEach(b=>b.onclick=()=>{
@@ -107,14 +106,8 @@ function share(group,multi=false){
 function sendRules(){
  const result=destinations.map(c=>{
   const add=missing(c)
-  for(const r of add){
-   if(c<chats.length)rules.push({...r,chat:c})
-   else{
-    if(!pending.has(r.id))pending.set(r.id,new Set())
-    pending.get(r.id).add(c)
-   }
-  }
-  return `<article><div class="grow">${targets[c]}<small>${c<chats.length?'Подключено':'Ожидают одобрения'} · ${add.length}</small></div>${c<chats.length?`<button onclick="sheet.close();chat=${c};home()">Открыть</button>`:''}</article>`
+  for(const r of add)rules.push({...r,chat:c,on:true})
+  return `<article><div class="grow">${chats[c]}<small>Активировано · ${add.length}</small></div><button onclick="sheet.close();chat=${c};home()">Открыть</button></article>`
  })
  list()
  panel('Готово','<section>'+result.join('')+'</section><button class="primary" onclick="sheet.close()">Закрыть</button>')
@@ -144,7 +137,7 @@ function test(){
  const norm=x=>r.sensitive?x:x.toLowerCase()
  return r.mode===2?new RegExp(r.key,r.sensitive?'':'i').test(s):r.mode?norm(s)===norm(r.key):norm(s).includes(norm(r.key))
  })
- $('result').innerHTML=matches.length?`<h2>Подходят · ${matches.length}</h2>${matches.length>1?'<p>Бот случайно выберет одно правило. Шансы ниже уже учитывают этот выбор.</p>':''}`+matches.map(r=>`<section class="pad"><button class="item" onclick="edit(${rules.indexOf(r)})">${esc(r.key)} ›</button>${r.answers.map(([a,p])=>`<article><span class="grow" style="overflow-wrap:anywhere">${esc(a)}</span><strong>${+(p/matches.length).toFixed(2)}%</strong></article>`).join('')}</section>`).join('')+'Без ответа · '+ +(100-matches.reduce((a,r)=>a+sum(r),0)/matches.length).toFixed(2)+'%':'<p>Ни одно активное правило не подходит</p>'
+ $('result').innerHTML=matches.length?`<h2>Подходят · ${matches.length}</h2>${matches.length>1?'<p>Бот случайно выберет одно правило. Шансы ниже уже учитывают этот выбор.</p>':''}`+matches.map(r=>`<section class="pad"><button class="item" onclick="edit(${rules.indexOf(r)})">${esc(r.key)} ›</button>${r.answers.map(([a,p,m])=>`${preview(m)}<article><span class="grow" style="overflow-wrap:anywhere">${esc(a)}</span><strong>${+(p/matches.length).toFixed(2)}%</strong></article>`).join('')}</section>`).join('')+'Без ответа · '+ +(100-matches.reduce((a,r)=>a+sum(r),0)/matches.length).toFixed(2)+'%':'<p>Ни одно активное правило не подходит</p>'
 }
 function sum(r){return r.answers.reduce((n,a)=>n+a[1],0)}
 function edit(i){
@@ -157,13 +150,29 @@ function edit(i){
  <label><input type="checkbox" ${d.sensitive?'checked':''} onchange="d.sensitive=this.checked"> Учитывать регистр</label>
  <label>От кого</label>${picker('user')}
  <h2>Варианты ответа</h2><div id="answers"></div>
- <div class="row"><button type="button" onclick="d.answers.push(['',0]);balance()">＋ Ответ</button><button type="button" onclick="balance()">Поровну</button></div>
+ <input hidden id="media" type="file" accept="image/*,video/*,audio/*" onchange="attach(this)">
+ <div class="row" style="flex-wrap:wrap"><button type="button" onclick="$('media').click()">＋ Медиа</button><button type="button" onclick="d.answers.push(['',0]);balance()">＋ Ответ</button><button type="button" onclick="balance()">Поровну</button></div>
  <p id="left"></p><button class="primary">Сохранить</button></form>
  ${i<0?'':'<button class="danger" onclick="removeRule()">Убрать из этого чата</button>'}`
  answers()
 }
+function attach(input){
+ const f=input.files[0]
+ if(!f)return
+ const kind={image:'img',video:'video',audio:'audio'}[f.type.split('/')[0]]
+ if(!kind)return alert('Выберите фото, видео или аудио')
+ const media={kind,url:URL.createObjectURL(f)}
+ const label=({img:'Фото',video:'Видео',audio:'Аудио'})[kind]+' · '+f.name
+ const empty=d.answers.find(a=>!a[0].trim())
+ if(empty){empty[0]=label;empty[2]=media;answers()}
+ else{d.answers.push([label,0,media]);balance()}
+ input.value=''
+}
+function preview(m){
+ return m?`<${m.kind} src="${m.url}" controls style="display:block;width:100%;max-height:180px;object-fit:contain;border-radius:14px;margin-bottom:8px"></${m.kind}>`:''
+}
 function answers(){
- $('answers').innerHTML=d.answers.map(([a,p],i)=>`<div class="row" style="margin-bottom:10px"><input required placeholder="Текст или эмодзи" value="${esc(a)}" oninput="d.answers[${i}][0]=this.value"><input type="number" min="0" max="100" step="0.1" required value="${p}" oninput="d.answers[${i}][1]=+this.value;left()">%${d.answers.length>1?`<button type="button" onclick="d.answers.splice(${i},1);answers()">×</button>`:''}</div>`).join('')
+ $('answers').innerHTML=d.answers.map(([a,p,m],i)=>`${preview(m)}<div class="row" style="margin-bottom:10px"><input ${m?'readonly':''} required placeholder="Текст или эмодзи" value="${esc(a)}" oninput="d.answers[${i}][0]=this.value"><input type="number" min="0" max="100" step="0.1" required value="${p}" oninput="d.answers[${i}][1]=+this.value;left()">%${d.answers.length>1?`<button type="button" onclick="d.answers.splice(${i},1);answers()">×</button>`:''}</div>`).join('')
  left()
 }
 function balance(){
