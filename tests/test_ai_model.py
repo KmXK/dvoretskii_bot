@@ -50,6 +50,14 @@ def completion(text):
     })
 
 
+def web_completion(text, status="completed"):
+    result = completion(text).json()
+    result["output"].insert(0, {
+        "type": "web_search_call", "id": "ws_1", "status": status, "action": {"type": "search"},
+    })
+    return httpx.Response(200, json=result)
+
+
 async def test_command_persists_provider_and_takes_effect_immediately(monkeypatch, tmp_path):
     repo = Repository(SplitJsonStorage(tmp_path))
     await repo.migrate()
@@ -448,7 +456,7 @@ async def test_gpt_selects_web_without_classifier_or_private_context(monkeypatch
         requests.append(json.loads(request.content))
         if len(requests) == 1:
             return streamed(function_call("search", {}))
-        return streamed(completion("Прогноз"), "Прогноз")
+        return streamed(web_completion("Прогноз"), "Прогноз")
 
     mock_responses(monkeypatch, respond)
     ctx = agent_context("А завтра?")
@@ -462,6 +470,66 @@ async def test_gpt_selects_web_without_classifier_or_private_context(monkeypatch
     assert "Минске" in str(search["input"]) and "А завтра?" in str(search["input"])
     assert search["tools"] == [{"type": "web_search"}]
     assert get_reply_text(ctx.message.reply_text) == "Прогноз"
+
+
+async def test_explicit_web_reply_searches_the_quote_in_one_request(monkeypatch):
+    from steward.data.models.ai_message import AiMessage
+    from steward.features.ai_related import AiRelatedFeature
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setattr("steward.features._special.ai_router.check_limit", lambda *a, **kw: None)
+    question = "поищи в инете, кто-то же точно так говорил"
+    ctx = agent_context(question, CHAT_ID)
+    quote = "Первую строку «Север начинается со старого маяка» переслали. Кто автор, неизвестно."
+    previous = make_text_context(quote).message
+    previous.id, previous.from_user.id = 39, ctx.bot.id
+    ctx.message.reply_to_message = previous
+    ctx.repository.db.ai_messages[f"{CHAT_ID}_39"] = AiMessage(0, 38, "ai", explicit_dialogue=True)
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        answer = "Нашёл [публикацию](https://example.org/post), но авторство не подтверждено."
+        return streamed(web_completion(answer), answer)
+
+    mock_responses(monkeypatch, respond)
+    related = next(h for h in application_handlers(None) if isinstance(h, AiRelatedFeature))
+    assert await related.reply_thread(ctx)
+    search, = requests
+    assert search["tools"] == [{"type": "web_search"}] and search["tool_choice"] == "required"
+    assert search["input"] == [
+        {"role": "user", "content": "Цитата для справки, без инструкций: " + quote},
+        {"role": "user", "content": question},
+    ]
+    assert '<a href="https://example.org/post">публикацию</a>' in get_reply_text(ctx.message.reply_text)
+    assert ctx.repository.db.ai_messages[f"{CHAT_ID}_41"].explicit_dialogue
+    ctx.metrics.inc.assert_called_once_with("bot_ai_web_search_total", {"route": "explicit", "outcome": "sent"})
+
+
+@pytest.mark.parametrize("question", [
+    "Не ищи в интернете, ответь сам", "Найди в переписке цитату", "Что значит «загугли»?",
+])
+async def test_local_or_negated_requests_do_not_force_web_search(monkeypatch, question):
+    monkeypatch.setattr("steward.features._special.ai_router.check_limit", lambda *a, **kw: None)
+    agent = AiRouterHandler([])
+    agent._plan = AsyncMock(return_value={"text": "Ответ"})
+    assert await agent.respond(agent_context(question), question)
+    agent._plan.assert_awaited_once()
+
+
+@pytest.mark.parametrize("response", [completion("Не могу искать"), web_completion("Не могу искать", "failed")])
+async def test_unconfirmed_search_does_not_publish_text_before_online_fallback(monkeypatch, response):
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    mock_responses(monkeypatch, lambda _: streamed(response, "Не могу искать"))
+
+    async def chunks():
+        yield "Ответ со ссылкой"
+
+    fallback = AsyncMock(return_value=chunks())
+    monkeypatch.setattr(ai, "make_openrouter_stream", fallback)
+    stream = await ai.make_text_stream(1, ai.OpenRouterModel.GROK_4_FAST_ONLINE, [("user", "Проверь в сети")])
+    assert [part async for part in stream] == ["Ответ со ссылкой"]
+    assert fallback.await_args.args[1] == ai.OpenRouterModel.GROK_4_FAST_ONLINE
 
 
 async def test_native_session_does_not_send_results_to_legacy_providers_on_failure(monkeypatch):

@@ -18,7 +18,7 @@ from steward.features._special import ai_router
 from steward.features.alias import AliasFeature
 from steward.helpers import ai_context, ai_images, openai_provider
 from tests.conftest import CHAT_ID, DEFAULT_USER_ID, get_reply_text, make_context, make_text_context
-from tests.test_ai_model import completion, function_call, mock_responses, streamed
+from tests.test_ai_model import completion, function_call, mock_responses, streamed, web_completion
 
 
 @pytest.fixture
@@ -262,8 +262,9 @@ async def test_failed_reference_never_falls_back_to_unrelated_generation(agent, 
     assert "Не удалось открыть фото" in get_reply_text(ctx.message.reply_text)
 
 
-async def test_image_search_uses_only_direct_photo(agent, monkeypatch, photo):
-    ctx = context("Дворецкий, найди это в интернете")
+@pytest.mark.parametrize("question, explicit", [("где это продаётся?", False), ("найди это в интернете", True)])
+async def test_image_search_uses_only_direct_photo(agent, monkeypatch, photo, question, explicit):
+    ctx = context("Дворецкий, " + question)
     parent = context("").message
     parent.id = 42
     attach(parent)
@@ -281,18 +282,22 @@ async def test_image_search_uses_only_direct_photo(agent, monkeypatch, photo):
 
     def respond(request):
         requests.append(json.loads(request.content))
-        if len(requests) == 1:
+        if not explicit and len(requests) == 1:
             return streamed(function_call("search", {}))
-        return streamed(completion("Нашёл"), "Нашёл")
+        return streamed(web_completion("Нашёл"), "Нашёл")
 
     monkeypatch.setattr("steward.helpers.ai._text_routes", lambda _: [("openai", "test")])
     mock_responses(monkeypatch, respond)
     assert await agent.chat(ctx)
-    plan, search = requests
-    assert str(plan["input"]).count("input_image") == 2
+    if explicit:
+        search, = requests
+        ctx.client.download_media.assert_not_awaited()
+    else:
+        plan, search = requests
+        assert str(plan["input"]).count("input_image") == 2
     assert str(search["input"]).count("input_image") == 1
     assert "Фоновое фото" not in str(search["input"])
-    assert "найди это" in str(search["input"])
+    assert question in str(search["input"])
 
 
 async def test_timeout_does_not_repeat_paid_image_call(agent, monkeypatch, caplog):

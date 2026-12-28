@@ -52,12 +52,12 @@ async def openai_parts(
     timeout=None, max_tokens=None, stream=False,
 ) -> AsyncIterator[str]:
     options = {}
-    if web_search:
-        options.update(tools=[{"type": "web_search"}], tool_choice="required")
     if max_tokens is not None:
         # Responses counts reasoning tokens in the output budget, even for YES/NO.
         options["max_output_tokens"] = max(128, max_tokens)
-    async with aclosing(_request(user_id, _response_input(messages), system_prompt, timeout, stream, **options)) as parts:
+    async with aclosing(_request(
+        user_id, _response_input(messages), system_prompt, timeout, stream, web_search=web_search, **options,
+    )) as parts:
         async for part in parts:
             yield part
 
@@ -89,8 +89,28 @@ def _log_cache_usage(response):
                     getattr(details, "cache_write_tokens", None))
 
 
+def _answer_text(response):
+    return "".join(
+        part.text if part.type == "output_text" else part.refusal
+        for item in response.output if item.type == "message" and getattr(item, "phase", None) != "commentary"
+        for part in item.content if part.type in ("output_text", "refusal")
+    )
+
+
+def _web_answer(response):
+    searches = [item for item in response.output if item.type == "web_search_call"]
+    if response.status != "completed" or not any(item.status == "completed" for item in searches):
+        logger.warning("OpenAI returned no completed web search (calls=%d)", len(searches))
+        raise ValueError("Missing web search")
+    answer = _answer_text(response)
+    if not answer.strip():
+        raise ValueError("Empty web search answer")
+    logger.info("OpenAI web search completed (calls=%d)", len(searches))
+    return answer
+
+
 async def _request(user_id, items, instructions, timeout, stream=False, functions=False,
-                   shared_prompt="", **options):
+                   shared_prompt="", web_search=False, **options):
     keys = configured_keys()
     if not keys:
         return
@@ -106,6 +126,8 @@ async def _request(user_id, items, instructions, timeout, stream=False, function
     }
     if shared_prompt:
         _agent_prompt(payload, shared_prompt)
+    if web_search:
+        payload.update(tools=[{"type": "web_search"}], tool_choice="required")
     start = next(_requests) % len(keys)
     for key in keys[start:] + keys[:start]:
         emitted = False
@@ -122,11 +144,15 @@ async def _request(user_id, items, instructions, timeout, stream=False, function
                             if event.type == "response.output_item.added" and getattr(event.item, "phase", None) == "commentary":
                                 commentary.add(event.output_index)
                             elif event.type in ("response.output_text.delta", "response.refusal.delta") and event.delta:
-                                if getattr(event, "output_index", None) in commentary:
+                                # Keep the online fallback available until the search is confirmed.
+                                if web_search or getattr(event, "output_index", None) in commentary:
                                     continue
                                 emitted = True
                                 yield event.delta
                             elif event.type == "response.completed":
+                                if web_search:
+                                    yield _web_answer(event.response)
+                                    return
                                 if functions:
                                     if event.response.status != "completed":
                                         raise ValueError("Incomplete agent response")
@@ -202,11 +228,7 @@ class FunctionSession:
             raise RuntimeError("OpenAI unavailable")
         calls = [item for item in response.output if item.type == "function_call"]
         if not calls:
-            answer = "".join(
-                part.text if part.type == "output_text" else part.refusal
-                for item in response.output if item.type == "message" and getattr(item, "phase", None) != "commentary"
-                for part in item.content if part.type in ("output_text", "refusal")
-            ) or text
+            answer = _answer_text(response) or text
             if not answer.strip():
                 raise ValueError("Empty agent response")
             return "answer", {"text": answer}

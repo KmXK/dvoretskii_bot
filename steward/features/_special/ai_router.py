@@ -17,10 +17,10 @@ from steward.framework import (
 from steward.handlers.handler import Handler
 from steward.helpers.agent_protocol import parse_action
 from steward.helpers.ai import Model, get_prompt, make_text_query, uses_openai_functions
-from steward.helpers.ai_address import BUTLER_ADDRESS, is_direct_request
+from steward.helpers.ai_address import BUTLER_ADDRESS, is_direct_request, is_original_request
 from steward.helpers.ai_context import prepare_dialogue, remember_ai_reply
 from steward.helpers.ai_images import (
-    EditSources, ImageRequest, can_request_image, direct_photo, direct_video, draw, same_topic,
+    EditSources, ImageRequest, direct_photo, direct_video, draw, same_topic,
 )
 from steward.helpers.ai_mentions import send_mention_response
 from steward.features.gif import GifResult
@@ -42,9 +42,14 @@ LINK_REQUEST = re.compile(
     r"(?:а\s+)?(?:(?:дай|скинь|пришли|покажи)\s+)?(?:ссылк[ау]|линк)"
     r"(?:\s+(?:дай|скинь|пришли|покажи))?(?:\s+на (?:это |то )?сообщение)?[?!. ]*", re.I,
 )
+WEB_REQUEST = re.compile(
+    r"^\s*(?:(?:а|ну|тогда|пожалуйста)[,\s]+)*"
+    r"(?:(?:за|по)гугли(?:те)?|(?:поищи|найди|проверь|посмотри)(?:те)?(?:\s+это)?"
+    r"(?:,?\s+пожалуйста,?)?\s+(?:в\s+(?:интернете|инете|сети|гугле)|по\s+сети|онлайн))\b", re.I,
+)
 CONTROLS = {
     "chat": "Передать обычную беседу или работу с текстом разговорной модели.",
-    "search": "Найти свежие сведения в интернете для исходного вопроса.",
+    "search": "Искать в интернете по вопросу и прямой цитате. Для проверки фактов, авторства, источников и свежих сведений.",
     "answer": "Короткий ответ по данным или уточняющий вопрос, до 3500 символов.",
 }
 
@@ -184,6 +189,10 @@ class AiRouterHandler(Feature):
     async def _run(self, ctx, question, progress, source) -> ImageRequest | None:
         if await self._repeat_source(ctx, question, progress):
             return
+        if WEB_REQUEST.match(question) and is_original_request(ctx):
+            sent = await search_web(ctx, question, progress)
+            await remember_ai_reply(ctx, sent, "ai")
+            return
         prepared = await prepare_dialogue(
             ctx, question, edit_source=source,
             include_photos=ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature),
@@ -215,7 +224,7 @@ class AiRouterHandler(Feature):
         if isinstance(decision, ChartReport):
             sent = await progress.finish_photo(decision)
         elif decision == "search":
-            sent = await search_web(ctx, question, progress, content=messages[-1][1])
+            sent = await search_web(ctx, question, progress, images=source.images)
         elif candidates:
             # Telegram only notifies a mentioned person on a new message.
             await progress.discard()
@@ -249,7 +258,7 @@ class AiRouterHandler(Feature):
         used = set()
         history_read = False
         source_row = None
-        allow_image = can_request_image(ctx)
+        allow_image = is_original_request(ctx)
         clock = f"Время запроса в Минске: {request_time(ctx.message):%Y-%m-%d %H:%M %a}."
 
         def publish_error():

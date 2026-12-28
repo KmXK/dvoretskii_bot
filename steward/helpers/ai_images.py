@@ -107,18 +107,6 @@ async def photo_parts(ctx, sources, edit_source=None, *, limit=MAX_IMAGES):
     return parts
 
 
-def can_request_image(ctx) -> bool:
-    msg = ctx.message
-    if (
-        msg is not ctx.update.message or msg.forward_origin or msg.sender_chat
-        or not msg.from_user or msg.from_user.is_bot
-        or getattr(ctx.tg_context, "alias_expanded", False) is True
-    ):
-        return False
-    entities = msg.entities if msg.text else msg.caption_entities
-    return not any(e.type in ("blockquote", "expandable_blockquote", "code", "pre") for e in entities or ())
-
-
 def same_topic(current, other):
     topic = current.message_thread_id if current.is_topic_message else 1
     other_topic = other.message_thread_id if getattr(other, "is_topic_message", False) else 1
