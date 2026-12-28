@@ -1,10 +1,12 @@
 import logging
 import random
-import re
 
+import regex
 from telegram import ReactionTypeEmoji
+from telegram.error import TelegramError
 
 from steward.data.models.rule import Rule
+from steward.features.rule_media import send_media
 from steward.framework import Feature, FeatureContext, collection, on_message
 from steward.helpers.ai_address import BUTLER_ADDRESS
 
@@ -26,16 +28,22 @@ class RuleAnswerFeature(Feature):
 
         def matches(rule: Rule) -> bool:
             # Правило срабатывает только в чатах из своего скоупа.
-            if ctx.chat_id not in rule.chats:
+            if ctx.chat_id not in rule.chats or ctx.chat_id in rule.paused_chats:
                 return False
-            if not re.search(
-                rule.pattern.regex,
-                ctx.message.text,
-                re.IGNORECASE if rule.pattern.ignore_case_flag == 1 else 0,
-            ):
+            if ctx.user_id not in rule.from_users and 0 not in rule.from_users:
                 return False
-            # from_users пуст => не от кого; {0} => от всех.
-            return ctx.user_id in rule.from_users or 0 in rule.from_users
+            try:
+                return bool(
+                    regex.search(
+                        rule.pattern.regex,
+                        ctx.message.text,
+                        regex.IGNORECASE if rule.pattern.ignore_case_flag else 0,
+                        timeout=0.02,
+                    )
+                )
+            except (regex.error, TimeoutError, OverflowError):
+                logger.warning("Skipped invalid or slow rule %s", rule.id)
+                return False
 
         available = [r for r in rules_list if matches(r)]
         if not available:
@@ -48,16 +56,24 @@ class RuleAnswerFeature(Feature):
 
         lower_bound = 0
         idx = 0
-        while idx < len(rule.responses) and lower_bound + rule.responses[idx].probability <= probability_choice:
+        while (
+            idx < len(rule.responses) and lower_bound + rule.responses[idx].probability <= probability_choice
+        ):
             lower_bound += rule.responses[idx].probability
             idx += 1
         if idx >= len(rule.responses):
             return False
         response = rule.responses[idx]
-        if response.reaction_emoji is not None:
-            await ctx.message.set_reaction([ReactionTypeEmoji(emoji=response.reaction_emoji)])
-        elif response.text is not None:
-            await ctx.message.reply_text(response.text)
-        else:
-            await ctx.message.reply_copy(response.from_chat_id, response.message_id)
+        try:
+            if response.reaction_emoji is not None:
+                await ctx.message.set_reaction([ReactionTypeEmoji(emoji=response.reaction_emoji)])
+            elif response.text is not None:
+                await ctx.message.reply_text(response.text)
+            elif response.file_id:
+                await send_media(ctx.bot, ctx.chat_id, response, ctx.message.message_id)
+            else:
+                await ctx.message.reply_copy(response.from_chat_id, response.message_id)
+        except TelegramError:
+            logger.warning("Cannot send response for rule %s", rule.id, exc_info=True)
+            return False
         return True

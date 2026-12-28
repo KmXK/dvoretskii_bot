@@ -17,6 +17,8 @@ from steward.framework import (
     subcommand,
     wizard,
 )
+from steward.framework.text import send_text
+from steward.helpers.webapp import get_webapp_deep_link
 from steward.session.step import Step
 
 logger = logging.getLogger(__name__)
@@ -496,9 +498,13 @@ class _ResponsesStep(Step):
                 )
                 extra: list[tuple[int, int]] = []
                 try:
-                    copied = await context.bot.copy_message(
-                        chat_id, r.from_chat_id, r.message_id
-                    )
+                    if r.text is not None:
+                        copied = await send_text(context.bot, chat_id, r.text)
+                    elif r.file_id:
+                        from steward.features.rule_media import send_media
+                        copied = await send_media(context.bot, chat_id, r)
+                    else:
+                        copied = await context.bot.copy_message(chat_id, r.from_chat_id, r.message_id)
                     extra.append((chat_id, copied.message_id))
                 except Exception:
                     pass
@@ -804,6 +810,13 @@ class RuleFeature(Feature):
 
     @subcommand("", description="Список правил", permission="rules.manage")
     async def list_(self, ctx: FeatureContext):
+        link = get_webapp_deep_link(ctx.bot, f"rules_{ctx.chat_id}")
+        if link:
+            count = sum(ctx.chat_id in r.chats and ctx.chat_id not in r.paused_chats for r in self.rules)
+            await ctx.reply(f"Автоответы · активно {count}", keyboard=Keyboard([
+                [Button("Управлять автоответами ↗", url=link)]
+            ]))
+            return
         if not list(self.rules):
             await ctx.reply("Правил нет")
             return
@@ -865,6 +878,8 @@ class RuleFeature(Feature):
             rule = self.rules.find_by(id=rule_id)
             if rule is None:
                 await ctx.reply(f"Ошибка. Правила с id={rule_id} не существует")
+            elif rule.chats and not self._can_edit(ctx, rule):
+                await ctx.reply("Нет прав на удаление этого правила.")
             else:
                 self.rules.remove(rule)
                 await self.rules.save()
@@ -887,7 +902,12 @@ class RuleFeature(Feature):
         if rule is None:
             await ctx.reply("Правила с таким id не существует")
             return
-        await ctx.reply(_render_rule(rule, ctx.repository), markdown=False)
+        visible = _visible_rule_chats(ctx.repository, rule, _current_chat_participants(
+            ctx.repository, ctx.chat_id, ctx.user_id))
+        if rule.chats and not visible and not self._can_edit(ctx, rule):
+            await ctx.reply("Правило недоступно.")
+            return
+        await ctx.reply(_render_rule(rule, ctx.repository, visible), markdown=False)
 
     # ── Add-визард ───────────────────────────────────────────────────────────
 
@@ -939,7 +959,8 @@ class RuleFeature(Feature):
     def _can_edit(self, ctx: FeatureContext, rule: Rule) -> bool:
         if ctx.repository.is_admin(ctx.user_id):
             return True
-        return any(ctx.repository.is_chat_admin(ctx.user_id, c) for c in rule.chats)
+        return any(str(c) not in rule.shared_by and ctx.repository.is_chat_admin(ctx.user_id, c)
+                   for c in rule.chats)
 
     async def _render_edit_root(self, ctx: FeatureContext, rule: Rule, edit: bool = False, *, owner_id: int):
         ic = "вкл" if rule.pattern.ignore_case_flag else "выкл"
@@ -1012,6 +1033,8 @@ class RuleFeature(Feature):
         if not ctx.repository.is_chat_admin(ctx.user_id, chat_id):
             await ctx.toast("Это не твой чат")
             return
+        rule.shared_by.pop(str(chat_id), None)
+        rule.paused_chats.discard(chat_id)
         rule.chats.discard(chat_id) if chat_id in rule.chats else rule.chats.add(chat_id)
         await self.rules.save()
         await self._render_chat_editor(ctx, rule, owner_id=owner_id)
@@ -1137,6 +1160,8 @@ class RuleFeature(Feature):
             await ctx.reply("Правило не найдено")
             return
         rule.pattern.regex = pattern
+        rule.pattern.mode = "regex"
+        rule.pattern.phrase = ""
         await self.rules.save()
         await ctx.reply("Шаблон обновлён")
 
