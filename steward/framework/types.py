@@ -4,7 +4,6 @@ from steward.framework import text as tg_text
 from telegram import (
     CallbackQuery,
     ForceReply,
-    InputFile,
     InputMediaAnimation,
     InputMediaDocument,
     Message,
@@ -143,7 +142,7 @@ class FeatureContext:
     async def edit_animation(self, data: bytes, keyboard: Keyboard) -> None:
         if self.callback_query:
             await self.callback_query.edit_message_media(
-                media=InputMediaAnimation(InputFile(data, filename="gif.mp4")),
+                media=InputMediaAnimation(data, filename="gif.mp4"),
                 reply_markup=keyboard.to_markup(),
             )
 

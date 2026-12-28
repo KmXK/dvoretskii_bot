@@ -34,6 +34,14 @@ def _typeset(html, size, *, centered=False, color="white", background="black"):
             yield page.crop(bounds)
 
 
+def author_mask(author):
+    name = next(_typeset(escape(author.strip() or "Автор"), 34), None)
+    if name is None:
+        return None
+    name.thumbnail((540, 33), Image.Resampling.LANCZOS)
+    return name.convert("L")
+
+
 def message_pages(html, length, author="", bubble=False):
     size = 74 if length < 12 else 57 if length < 21 else 46 if length < 72 else 38 if length < 200 else 32
     pages = []
@@ -51,9 +59,8 @@ def message_pages(html, length, author="", bubble=False):
         y = (h - ink_height) // 2
         if author:
             draw.rounded_rectangle((56, y - 6, 62, y + ink_height + 6), radius=3, fill="#7fb6ff")
-            name = next(_typeset(escape(author.strip() or "Автор"), 34))
-            name.thumbnail((540, 33), Image.Resampling.LANCZOS)
-            canvas.paste("#91c6ff", (x, y, x + name.width, y + name.height), name.convert("L"))
+            if name := author_mask(author):
+                canvas.paste("#91c6ff", (x, y, x + name.width, y + name.height), name)
             y += 60
         canvas.paste(ImageChops.lighter(canvas.crop((x, y, x + ink.width, y + ink.height)), ink), (x, y))
         pages.append(_png(canvas))

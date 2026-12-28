@@ -2,7 +2,7 @@ import asyncio
 import json
 import subprocess
 from io import BytesIO
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from PIL import Image, ImageChops
@@ -49,7 +49,11 @@ async def test_photo_tool(monkeypatch):
 async def test_reply():
     ctx = make_context("gif")
     ctx.message.reply_to_message = message(text="Привет")
-    assert await GifFeature().chat(ctx)
+    from steward.helpers.gif_art import author_mask
+
+    with patch("steward.helpers.gif_bubble.author_mask", wraps=author_mask) as render_name:
+        assert await GifFeature().chat(ctx)
+    render_name.assert_called_once_with("Аня")
     ctx.message.reply_animation.assert_awaited_once()
 
 
@@ -209,6 +213,7 @@ async def test_inline_effects_edit_in_place():
     assert await feature.callback(callback)
     edit = query.edit_message_media.await_args.kwargs
     assert edit["reply_markup"].inline_keyboard[1][1].text == "✓ Радуга"
+    assert edit["media"].media.attach_uri.startswith("attach://")
     assert edit["media"].media.input_file_content != ctx.message.reply_animation.await_args.args[0].input_file_content
     ctx.message.reply_animation.assert_awaited_once()
 

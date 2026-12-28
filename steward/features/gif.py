@@ -75,7 +75,7 @@ def filters_for(effect: Effect, width: int, height: int) -> str:
     )
 
 
-def encode(pictures: list[bytes], effect: Effect = "нет", text_only: bool = False) -> bytes:
+def encode(pictures: list[bytes], effect: Effect = "нет", text_only: bool = False, author: str = "") -> bytes:
     with TemporaryDirectory() as folder:
         root = Path(folder)
         for i, data in enumerate(pictures):
@@ -87,7 +87,7 @@ def encode(pictures: list[bytes], effect: Effect = "нет", text_only: bool = F
             if effect == "появление":
                 flat = Image.new("RGB", frame.size, "white")
                 flat.paste(frame, mask=frame.getchannel("A"))
-                write_bubble(root, i, flat, text_only)
+                write_bubble(root, i, flat, text_only, author)
                 continue
             if i == 0:
                 width, height = (max(160, n + n % 2) for n in frame.size)
@@ -169,20 +169,24 @@ class Draft:
     author: str = ""
     effect: Effect = "нет"
     busy: bool = False
+    quoted_text: bool = False
 
     def render(self, effect):
         if self.html:
-            pages = message_pages(self.html, self.length, self.author, effect == "появление")
+            pages = message_pages(self.html, self.length, self.author if self.quoted_text else "", effect == "появление")
         else:
             pages = self.pictures
-        return encode(pages, effect, bool(self.html))
+        return encode(pages, effect, bool(self.html), self.author)
 
 
 async def prepare(ctx, text, source):
+    original = source or ctx.message
+    sender = original.sender_chat or original.from_user or original.chat
+    author = sender.full_name or sender.title or ""
     if not source:
         if not text:
             raise ValueError("Ответь /gif на сообщение или напиши /gif Привет")
-        return Draft([], escape(text), len(text))
+        return Draft([], escape(text), len(text), author=author)
     doc = source.document
     if source.photo or (doc and doc.mime_type in {"image/png", "image/jpeg", "image/webp", "image/gif"}):
         picture = source.photo[-1] if source.photo else doc
@@ -190,12 +194,10 @@ async def prepare(ctx, text, source):
             raise ValueError("Пришли картинку как фото или файлом до 20 МБ.")
         raw = await fetch_tg_file_bytes(ctx.bot, picture.file_id)
         caption = escape(text) or (source.caption_html if source is not ctx.message else "")
-        return Draft(await asyncio.to_thread(overlay, raw, caption) if caption else [raw])
+        return Draft(await asyncio.to_thread(overlay, raw, caption) if caption else [raw], author=author)
     if source.text and not source.to_dict().get("rich_message"):
-        sender = source.sender_chat or source.from_user or source.chat
-        author = sender.full_name or sender.title or ""
         html = source.text_html + ("<br>" + escape(text) if text else "")
-        return Draft([], html, len(source.text) + len(text), author)
+        return Draft([], html, len(source.text) + len(text), author, quoted_text=True)
     content = ScreenshotContent()
     body = content.message(source)
     if not body:
@@ -209,12 +211,12 @@ async def prepare(ctx, text, source):
             label = source.game.title
         else:
             label = f"Сообщение №{source.message_id}"
-        return Draft([], escape(label + (" " + text if text else "")), len(label) + len(text))
+        return Draft([], escape(label + (" " + text if text else "")), len(label) + len(text), author=author)
     if text:
         body += f"<h2>{escape(text)}</h2>"
     previews = {f"preview:{i}": await fetch_tg_file_bytes(ctx.bot, fid)
                 for i, fid in enumerate(content.preview_ids)}
-    return Draft(await asyncio.to_thread(render_screenshot, body, previews))
+    return Draft(await asyncio.to_thread(render_screenshot, body, previews), author=author)
 
 
 class GifFeature(Feature):

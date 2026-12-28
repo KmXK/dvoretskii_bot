@@ -150,6 +150,7 @@ def _make_message_mock(
     message.from_user.username = "testuser"
     message.from_user.name = "testuser"
     message.from_user.first_name = "Test"
+    message.from_user.full_name = "Test"
     message.from_user.last_name = None
     message.from_user.is_bot = False
     message.id = message.message_id = 1

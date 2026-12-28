@@ -3,6 +3,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
+from steward.helpers.gif_art import author_mask
+
 BLUE = "#087aff"
 
 
@@ -24,8 +26,14 @@ def bubble_image(frame: Image.Image, text_only: bool) -> Image.Image:
     return bubble
 
 
-def write_bubble(root: Path, page: int, frame: Image.Image, text_only: bool):
+def write_bubble(root: Path, page: int, frame: Image.Image, text_only: bool, author: str = ""):
     bubble = bubble_image(frame, text_only)
+    if author and (name := author_mask(author)):
+        labeled = Image.new("RGBA", (max(bubble.width, name.width + 28), bubble.height + name.height + 14))
+        x = labeled.width - name.width - 28
+        labeled.paste("#475675", (x, 0, x + name.width, name.height), name)
+        labeled.paste(bubble, (labeled.width - bubble.width, name.height + 14))
+        bubble = labeled
     size = (768, max(352, bubble.height + 118 + bubble.height % 2))
     background = ImageOps.colorize(
         Image.linear_gradient("L").resize(size), "#fafcff", "#dce6f6"
