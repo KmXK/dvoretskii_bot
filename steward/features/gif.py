@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from typing import BinaryIO, Literal, get_args
 
 from PIL import Image, ImageOps
-from telegram import InputFile, ReplyParameters
+from telegram import InputFile, Message, ReplyParameters
 from telegram.error import TelegramError
 
 from steward.framework import INITIATOR_ONLY, Feature, FeatureContext, Keyboard, on_callback, subcommand, tool
@@ -126,14 +126,39 @@ class GifResult:
             )
 
 
+def animation_attachment(message):
+    if isinstance(getattr(message.animation, "file_id", None), str):
+        return message.animation
+    if message.document and message.document.mime_type == "image/gif":
+        return message.document
+    return None
+
+
 def clip_attachment(message):
-    for item in (video_attachment(message), message.video_note, message.animation):
+    for item in (video_attachment(message), message.video_note, animation_attachment(message)):
         if isinstance(getattr(item, "file_id", None), str):
             return item
     return None
 
 
-async def video_gif(ctx, source, clip):
+def animation_filter(effect: Effect) -> str:
+    if effect == "нет":
+        return "null"
+    if effect == "радуга":
+        return "colorbalance=bs=.14:bm=.12,hue=H='2*PI*t/3'"
+    if effect == "тряска":
+        x = ".025+.018*sin(14*PI*on/48)"
+        y = ".025+.018*sin(20*PI*on/48)"
+    else:
+        x = y = f"(1-1/({_ZOOM[effect]}))/2"
+    # Move the sampled rectangle without changing frame timestamps.
+    return (
+        f"perspective=x0=W*({x}):y0=H*({y}):x1=W*(1-({x})):y1=H*({y}):"
+        f"x2=W*({x}):y2=H*(1-({y})):x3=W*(1-({x})):y3=H*(1-({y})):eval=frame"
+    )
+
+
+async def video_gif(ctx, source, clip, effect: Effect = "нет"):
     async with AsyncExitStack() as stack:
         await stack.enter_async_context(_video_slot)
         folder = stack.enter_context(TemporaryDirectory())
@@ -144,15 +169,28 @@ async def video_gif(ctx, source, clip):
         else:
             await fetch_tg_file_to(ctx.bot, clip.file_id, path, max_bytes=50_000_000)
         async with asyncio.timeout(120):
-            await run_ffmpeg(
+            inputs = (
                 "-v", "error", "-nostdin", "-protocol_whitelist", "file",
                 "-format_whitelist", "mov,matroska,webm,avi,mpeg,mpegts,gif,flv,ogg",
                 "-threads", "2", "-i", str(path), "-map", "0:V:0", "-an",
                 "-map_metadata", "-1", "-map_chapters", "-1",
-                "-vf", "scale='min(720,iw)':'min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-                "-c:v", "libx264", "-threads", "2", "-preset", "veryfast",
-                "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(output),
             )
+            target = ("-movflags", "+faststart", str(output))
+            animation = clip is animation_attachment(source)
+            copy_stream = animation and effect == "нет" and clip.mime_type in (None, "video/mp4")
+            if copy_stream:
+                try:
+                    await run_ffmpeg(*inputs, "-c:v", "copy", "-tag:v", "avc1", *target)
+                except RuntimeError:
+                    copy_stream = False
+            if not copy_stream:
+                filters = "scale='min(720,iw)':'min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
+                if animation:
+                    filters = animation_filter(effect) + ",pad=ceil(iw/2)*2:ceil(ih/2)*2"
+                await run_ffmpeg(
+                    *inputs, "-vf", filters, "-c:v", "libx264", "-threads", "2", "-preset", "veryfast",
+                    "-crf", "17" if animation else "23", "-pix_fmt", "yuv420p", *target,
+                )
         if output.stat().st_size > 50_000_000:
             raise ValueError("GIF получилась больше 50 МБ. Пришли ролик покороче.")
         path.unlink()
@@ -170,6 +208,7 @@ class Draft:
     effect: Effect = "нет"
     busy: bool = False
     quoted_text: bool = False
+    animation_source: Message | None = None
 
     def render(self, effect):
         if self.html:
@@ -226,6 +265,7 @@ class GifFeature(Feature):
     custom_help = (
         "/gif в ответ на текст — появление в стиле iMessage. Так же работает /gif Привет!\n"
         "/gif в ответ на фото — без эффекта. /gif Доброе утро наложит текст поверх фото.\n"
+        "/gif в ответ на GIF — эффекты без подписи.\n"
         "/gif в ответ на видео — только ролик без звука, подписи и эффектов.\n"
         "В меню «Эффекты» можно изменить GIF до 15 минут после отправки.\n"
         "/gif none — без эффекта · /gif imessage — появление · /gif zoom — приближение\n"
@@ -237,7 +277,7 @@ class GifFeature(Feature):
         super().__init__()
         self._drafts = {}
 
-    def _keyboard(self, initiator, key, effect, expanded=False):
+    def _keyboard(self, initiator, key, effect, expanded=False, animation=False):
         cb = self.cb("gif:fx")
 
         def button(label, action):
@@ -247,7 +287,7 @@ class GifFeature(Feature):
             return Keyboard.row(button("✨ Эффекты", "open"))
         labels = ["Оригинал", "Зум", "Тряска", "Пульс", "Радуга", "iMessage"]
         choices = [button(("✓ " if name == effect else "") + labels[i], str(i))
-                   for i, name in enumerate(_NAMES)]
+                   for i, name in enumerate(_NAMES) if not (animation and name == "появление")]
         return Keyboard.grid([choices[:3], choices[3:], [button("Готово", "done")]])
 
     def _remember(self, ctx, draft):
@@ -274,20 +314,33 @@ class GifFeature(Feature):
             return
         if action in ("open", "done"):
             await ctx.toast()
-            await ctx.edit_keyboard(self._keyboard(initiator, key, draft.effect, action == "open"))
+            await ctx.edit_keyboard(self._keyboard(
+                initiator, key, draft.effect, action == "open", animation=draft.animation_source is not None,
+            ))
             return
         if action not in map(str, range(len(_NAMES))) or _NAMES[int(action)] == draft.effect:
             await ctx.toast()
             return
         effect = _NAMES[int(action)]
+        if draft.animation_source is not None and effect == "появление":
+            await ctx.toast("iMessage доступен для текста и фото")
+            return
         draft.busy = True
         try:
             await ctx.toast("Применяю эффект…")
-            async with _slots:
-                data = await asyncio.to_thread(draft.render, effect)
-            await ctx.edit_animation(data, self._keyboard(initiator, key, effect, True))
+            keyboard = self._keyboard(initiator, key, effect, True, draft.animation_source is not None)
+            if draft.animation_source is not None:
+                source = draft.animation_source
+                result = await video_gif(ctx, source, animation_attachment(source), effect)
+                async with result.resources:
+                    data = await asyncio.to_thread(result.data.read)
+                    await ctx.edit_animation(data, keyboard)
+            else:
+                async with _slots:
+                    data = await asyncio.to_thread(draft.render, effect)
+                await ctx.edit_animation(data, keyboard)
             draft.effect = effect
-        except (OSError, ValueError, TelegramError, subprocess.SubprocessError):
+        except (OSError, ValueError, RuntimeError, TelegramError, subprocess.SubprocessError):
             logger.warning("GIF effect failed", exc_info=True)
             await ctx.reply("Не удалось применить эффект. Попробуй ещё раз.")
         finally:
@@ -295,7 +348,7 @@ class GifFeature(Feature):
 
     @tool(status="Делаю GIF…")
     async def make_gif(self, ctx, text: str = "", effect: Effect = None):
-        """Сделать GIF из видео (только ролик без звука, эффектов и подписи), фото, сообщения в ответе или текста.
+        """Сделать GIF из анимации с эффектами, видео (только ролик без звука, эффектов и подписи), фото, сообщения в ответе или текста.
         text — только запрошенная надпись, оставь пустой для конвертации без дополнений.
         effect — null по умолчанию (iMessage для текста, без эффекта для фото и видео).
         Для явного запроса без эффекта выбери «нет», для iMessage — «появление»."""
@@ -305,7 +358,14 @@ class GifFeature(Feature):
             if source and source.has_media_spoiler:
                 raise ValueError("Не могу сделать GIF из скрытого вложения.")
             if source and (clip := clip_attachment(source)):
-                return await video_gif(ctx, source, clip)
+                if clip is not animation_attachment(source):
+                    return await video_gif(ctx, source, clip)
+                if effect == "появление":
+                    raise ValueError("iMessage доступен для текста и фото")
+                draft = Draft([], effect=effect or "нет", animation_source=source)
+                result = await video_gif(ctx, source, clip, draft.effect)
+                result.keyboard = self._remember(ctx, draft)
+                return result
             async with _slots:
                 draft = await prepare(ctx, text.strip(), source)
                 draft.effect = effect if effect is not None else ("появление" if draft.html else "нет")

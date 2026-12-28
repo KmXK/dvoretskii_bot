@@ -268,3 +268,71 @@ async def test_message_default_and_explicit_original(monkeypatch):
     ctx.message.reply_to_message = message(text="Привет")
     assert await feature.chat(ctx)
     assert ctx.message.reply_animation.await_args.args[0].input_file_content.decode() == "нет"
+
+
+async def test_animation_effects_use_original_stream(monkeypatch, tmp_path):
+    original = tmp_path / "source.mp4"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=960x540:r=12:d=0.5",
+        "-c:v", "libx264", "-movflags", "+faststart", str(original)
+    ], check=True)
+
+    def frames(data):
+        return subprocess.check_output([
+            "ffmpeg", "-v", "error", "-i", "-", "-f", "framemd5", "-"
+        ], input=data)
+
+    async def download(bot, file_id, path, **kwargs):
+        assert file_id == "original"
+        path.write_bytes(original.read_bytes())
+
+    monkeypatch.setattr("steward.features.gif.fetch_tg_file_to", download)
+    ctx = make_context("gif")
+    ctx.message.reply_to_message = message(animation=dict(
+        file_id="original", file_unique_id="id", width=960, height=540, duration=1, mime_type="video/mp4",
+    ))
+    feature = GifFeature()
+    result = await feature.make_gif(from_chat_context(ctx))
+    expected = frames(original.read_bytes())
+    async with result.resources:
+        assert frames(result.data.read()) == expected
+    query = MagicMock(message=ctx.message, from_user=ctx.message.from_user)
+    query.answer = AsyncMock()
+    query.edit_message_reply_markup = AsyncMock()
+    query.edit_message_media = AsyncMock()
+    ctx.update.message = ctx.update.edited_message = None
+    ctx.update.callback_query = query
+    callback = CallbackBotContext(ctx.repository, ctx.bot, ctx.client, ctx.update, ctx.tg_context, ctx.metrics, query)
+    query.data = result.keyboard.to_markup().inline_keyboard[0][0].callback_data
+    assert await feature.callback(callback)
+    menu = query.edit_message_reply_markup.await_args.kwargs["reply_markup"]
+    assert len(menu.inline_keyboard[1]) == 2
+    for row, col in [(0, 1), (0, 2), (1, 0), (1, 1), (0, 0)]:
+        query.data = menu.inline_keyboard[row][col].callback_data
+        query.edit_message_media.reset_mock()
+        assert await feature.callback(callback)
+        edit = query.edit_message_media.await_args.kwargs
+        actual = frames(edit["media"].media.input_file_content)
+        assert b"960x540" in actual
+        assert (actual == expected) == (row == col == 0)
+
+
+async def test_gif_document_with_effect(monkeypatch):
+    async def download(bot, file_id, path, **kwargs):
+        Image.new("RGB", (800, 200), "red").save(
+            path, format="GIF", save_all=True, duration=100,
+            append_images=[Image.new("RGB", (800, 200), "blue")],
+        )
+
+    monkeypatch.setattr("steward.features.gif.fetch_tg_file_to", download)
+    ctx = make_context("gif")
+    ctx.message.reply_to_message = message(document=dict(
+        file_id="original", file_unique_id="id", mime_type="image/gif",
+    ))
+    result = await GifFeature().make_gif(from_chat_context(ctx), effect="радуга")
+    async with result.resources:
+        assert result.keyboard
+        stream = json.loads(subprocess.check_output([
+            "ffprobe", "-v", "error", "-show_streams", "-of", "json", result.data.name,
+        ]))["streams"][0]
+        assert (stream["width"], stream["height"], stream["nb_frames"]) == (800, 200, "2")
