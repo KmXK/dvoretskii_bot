@@ -283,7 +283,7 @@ async def test_image_search_uses_only_direct_photo(agent, monkeypatch, photo, qu
     def respond(request):
         requests.append(json.loads(request.content))
         if not explicit and len(requests) == 1:
-            return streamed(function_call("search", {}))
+            return streamed(function_call("search", {"query": question}))
         return streamed(web_completion("Нашёл"), "Нашёл")
 
     monkeypatch.setattr("steward.helpers.ai._text_routes", lambda _: [("openai", "test")])

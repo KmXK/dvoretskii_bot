@@ -472,7 +472,7 @@ async def test_gpt_selects_web_without_classifier_or_private_context(monkeypatch
     def respond(request):
         requests.append(json.loads(request.content))
         if len(requests) == 1:
-            return streamed(function_call("search", {}))
+            return streamed(function_call("search", {"query": "Будет ли завтра дождь в Минске?"}))
         return streamed(web_completion("Прогноз"), "Прогноз")
 
     mock_responses(monkeypatch, respond)
@@ -484,7 +484,7 @@ async def test_gpt_selects_web_without_classifier_or_private_context(monkeypatch
     assert await AiRouterHandler([]).respond(ctx, "А завтра?")
     plan, search = requests
     assert "Личный факт" in str(plan["input"]) and "Личный факт" not in str(search["input"])
-    assert "Минске" in str(search["input"]) and "А завтра?" in str(search["input"])
+    assert search["input"] == [{"role": "user", "content": "Будет ли завтра дождь в Минске?"}]
     assert search["tools"] == [{"type": "web_search"}]
     assert get_reply_text(ctx.message.reply_text) == "Прогноз"
 
@@ -521,6 +521,42 @@ async def test_explicit_web_reply_searches_the_quote_in_one_request(monkeypatch)
     assert '<a href="https://example.org/post">публикацию</a>' in get_reply_text(ctx.message.reply_text)
     assert ctx.repository.db.ai_messages[f"{CHAT_ID}_41"].explicit_dialogue
     ctx.metrics.inc.assert_called_once_with("bot_ai_web_search_total", {"route": "explicit", "outcome": "sent"})
+
+
+@pytest.mark.parametrize("revoke", [False, True])
+async def test_history_search_reports_short_read_and_rechecks_access_before_sending(monkeypatch, revoke):
+    from steward.features import ai as feature
+    from steward.features._special import ai_router
+    from tests.test_chat_history import message, telegram
+
+    monkeypatch.setattr(ai_router, "check_limit", lambda *a, **kw: None)
+    monkeypatch.setattr(ai_router, "uses_openai_functions", lambda: False)
+    question = "Загугли, кто прав, сначала прочитай последние 50 сообщений"
+    ctx = make_text_context("Дворецкий, " + question)
+    ctx.message.id = 40
+    capabilities = ctx.repository.chat_settings_for(CHAT_ID).enabled_capabilities
+    capabilities.add("ai")
+    telegram(ctx, [message(39, text="Может ли кот видеть в темноте?")])
+    plan = AsyncMock(side_effect=[
+        '{"tool":"read_messages","count":50}',
+        '{"tool":"search","query":"Что видят кошки ночью?"}',
+    ])
+    monkeypatch.setattr(ai_router, "make_text_query", plan)
+
+    async def stream():
+        yield "Ответ поиска"
+        if revoke:
+            capabilities.discard("ai")
+
+    search = AsyncMock(return_value=stream())
+    monkeypatch.setattr(feature, "make_text_stream", search)
+    assert await AiRouterHandler([feature.AIFeature()]).chat(ctx)
+    assert search.await_args.args[2] == [("user", "Что видят кошки ночью?")]
+    reply = get_reply_text(ctx.message.reply_text)
+    if revoke:
+        assert reply == ai_router.ACCESS_CHANGED
+    else:
+        assert "1 из 50" in reply and "Ответ поиска" in reply
 
 
 @pytest.mark.parametrize("question", [

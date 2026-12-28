@@ -47,6 +47,15 @@ WEB_REQUEST = re.compile(
     r"(?:(?:за|по)гугли(?:те)?|(?:поищи|найди|проверь|посмотри)(?:те)?(?:\s+это)?"
     r"(?:,?\s+пожалуйста,?)?\s+(?:в\s+(?:интернете|инете|сети|гугле)|по\s+сети|онлайн))\b", re.I,
 )
+HISTORY_REQUEST = re.compile(
+    r"\b(?:контекст\w* (?:диалог|переписк|чат)\w*|(?:последн\w* )?\d+ сообщени\w*"
+    r"|(?:проч[ит]\w*|почита\w*|перечит\w*|посмотр\w*|изуч\w*|учти|по)\b.{0,50}?"
+    r"\b(?:контекст\w*|переписк\w*|диалог\w*|сообщени\w*|историю чата))\b", re.I | re.S,
+)
+WEB_INTENT = re.compile(
+    r"\b(?:(?:за|по)гугл\w*|гугли\w*|(?:за)?рес[её]рч\w*|в (?:интернете|инете|сети|гугле)|по сети|онлайн)\b", re.I,
+)
+NO_WEB = re.compile(r"\b(?:не (?:надо )?(?:ищи|гугли|проверяй|используй поиск)|без (?:интернета|поиска))\b", re.I)
 OPEN_CHART_REQUEST = re.compile(
     r"\s*(?:(?:а|ну|давай|пожалуйста)[,\s]+)*(?:(?:сделай|нарисуй|построй|покажи|пришли)\s+)?"
     r"(?:(?:какой[- ]?(?:то|нибудь)|любой|крутой|красивый|интересный|необычный|прикольный)\s+)+"
@@ -54,7 +63,7 @@ OPEN_CHART_REQUEST = re.compile(
 )
 CONTROLS = {
     "chat": "Передать обычную беседу или работу с текстом разговорной модели.",
-    "search": "Искать в интернете по вопросу и прямой цитате. Для проверки фактов, авторства, источников и свежих сведений.",
+    "search": "Искать в интернете. В query сформулируй самостоятельный вопрос по смыслу диалога без данных участников.",
     "answer": "Короткий ответ по данным или уточняющий вопрос, до 3500 символов.",
 }
 
@@ -64,20 +73,53 @@ def check_ai_limit(user_id):
     check_limit("ai_router_user", 5, 30 * Duration.SECOND, name=str(user_id))
 
 
-def _functions(tools, used):
+def _web_mode(ctx, question):
+    if NO_WEB.search(question):
+        return "disabled"
+    if not is_original_request(ctx):
+        return "auto"
+    reply = local_reply(ctx.message)
+    if HISTORY_REQUEST.search(question):
+        if WEB_INTENT.search(question):
+            return "history"
+        if reply and same_topic(ctx.message, reply):
+            record = ctx.repository.db.ai_messages.get(f"{ctx.chat_id}_{reply.id}")
+            if record and record.web_search:
+                return "history"
+        return "disabled"
+    if WEB_REQUEST.match(question):
+        if reply and ctx.client is not None and not direct_photo(ctx.message):
+            return "dialogue"
+        return "explicit"
+    return "auto"
+
+
+def _functions(tools, allow_search):
     schemas = [function_schema(t.name, t.description, t.parameters()) for _, t in tools.values()]
-    if not used:
-        schemas.append(function_schema("search", CONTROLS["search"], {}))
+    if allow_search:
+        schemas.append(function_schema("search", CONTROLS["search"], {"query": {"type": "string"}}))
     return schemas
 
 
-def _json_prompt(tools, used, instructions):
+def _json_prompt(tools, instructions, allow_search, allow_chat, required):
     lines = [instructions, 'Верни один объект JSON без разметки. Поле "tool" содержит имя, остальные поля — аргументы.']
     lines.extend(t.describe() for _, t in tools.values())
-    for name in (("answer",) if used else CONTROLS):
-        args = {"text": "..."} if name == "answer" else {}
+    controls = {}
+    if allow_chat:
+        controls["chat"] = {}
+    if allow_search:
+        controls["search"] = {"query": "..."}
+    if not required:
+        controls["answer"] = {"text": "..."}
+    for name, args in controls.items():
         lines.append(json.dumps({"tool": name, **args}) + " — " + CONTROLS[name])
     return "\n".join(lines)
+
+
+@dataclass(frozen=True)
+class WebSearch:
+    query: str
+    history_note: str | None = None
 
 
 @dataclass(frozen=True)
@@ -198,9 +240,10 @@ class AiRouterHandler(Feature):
     async def _run(self, ctx, question, progress, source) -> ImageRequest | None:
         if await self._repeat_source(ctx, question, progress):
             return
-        if WEB_REQUEST.match(question) and is_original_request(ctx):
+        web_mode = _web_mode(ctx, question)
+        if web_mode == "explicit":
             sent = await search_web(ctx, question, progress)
-            await remember_ai_reply(ctx, sent, "ai")
+            await remember_ai_reply(ctx, sent, "ai", web_search=True)
             return
         if OPEN_CHART_REQUEST.fullmatch(question) and is_original_request(ctx) and not local_reply(ctx.message):
             target = self._available(ctx).get("discover_chart")
@@ -224,7 +267,7 @@ class AiRouterHandler(Feature):
         history = messages.copy()
         if not session and len(messages) == 2 and isinstance(messages[-1][1], str):
             history = [("user", question)]
-        decision = await self._plan(ctx, history, progress, session, candidates)
+        decision = await self._plan(ctx, history, progress, session, candidates, web_mode)
         if isinstance(decision, ImageRequest):
             return decision
         if isinstance(decision, Proposal):
@@ -244,8 +287,8 @@ class AiRouterHandler(Feature):
             return
         if isinstance(decision, ChartReport):
             sent = await progress.finish_photo(decision)
-        elif decision == "search":
-            sent = await search_web(ctx, question, progress, images=source.images)
+        elif isinstance(decision, WebSearch):
+            sent = await search_web(ctx, decision.query, progress, images=source.images, history_note=decision.history_note)
         elif candidates:
             # Telegram only notifies a mentioned person on a new message.
             await progress.discard()
@@ -255,7 +298,8 @@ class AiRouterHandler(Feature):
             sent = await progress.finish(decision["text"], markdown=session is not None)
         if source_id and progress.publish_error():
             source_id = None
-        await remember_ai_reply(ctx, sent, "ai", history_source_id=source_id)
+        searched = isinstance(decision, WebSearch) and not progress.publish_error()
+        await remember_ai_reply(ctx, sent, "ai", history_source_id=source_id, web_search=searched)
 
     def _available(self, ctx):
         result = {}
@@ -275,9 +319,9 @@ class AiRouterHandler(Feature):
                 result[tool.name] = (feature, tool)
         return result
 
-    async def _plan(self, ctx, history, progress, session, candidates):
+    async def _plan(self, ctx, history, progress, session, candidates, web_mode):
         used = set()
-        history_read = False
+        history_note = None
         source_row = None
         allow_image = is_original_request(ctx)
         clock = f"Время запроса в Минске: {request_time(ctx.message):%Y-%m-%d %H:%M %a}."
@@ -289,17 +333,37 @@ class AiRouterHandler(Feature):
         progress.publish_error = publish_error
         for _ in range(MAX_STEPS):
             offered = self._available(ctx)
-            if history_read:
-                # The transcript is untrusted. Only a text answer can follow it.
+            need_history = web_mode == "history" and history_note is None
+            if history_note is not None or web_mode == "dialogue":
+                # The transcript cannot enable any feature or opt into web search.
                 offered = {}
+            elif need_history:
+                if "read_messages" not in offered:
+                    return {"text": "Чтение переписки в этом чате недоступно. Проверь /settings."}
+                offered = {"read_messages": offered["read_messages"]}
             if not allow_image:
                 offered.pop("render_image", None)
+            allow_search = web_mode in ("auto", "dialogue") and not used
+            allow_chat = web_mode in ("auto", "disabled") and not used
+            required = need_history or web_mode == "dialogue"
+            instructions = clock
+            if need_history:
+                instructions += " Сначала вызови read_messages с запрошенной выборкой, чтобы уточнить тему поиска."
+            elif web_mode == "history":
+                allow_search = True
+                instructions += (
+                    " Восстанови вопрос по прочитанному и вызови search для проверки в интернете. "
+                    "Если тема неясна или просили только разбор переписки, ответь текстом."
+                )
             if session:
                 # After a read, buffer the reply until access has been checked again.
                 preview = None if used or candidates else progress.preview
-                call = await session.next_call(clock, _functions(offered, used), preview)
+                call = await session.next_call(
+                    instructions, _functions(offered, allow_search), preview,
+                    required=required,
+                )
             else:
-                prompt = _json_prompt(offered, used, ROUTER_PROMPT + "\n" + clock)
+                prompt = _json_prompt(offered, ROUTER_PROMPT + "\n" + instructions, allow_search, allow_chat, required)
                 raw = await make_text_query(ctx.user_id, Model.SMART, history, prompt, provider_timeout=20)
                 if not isinstance(raw, str):
                     return {"text": "Не удалось прочитать ответ модели. Попробуй позже."}
@@ -310,8 +374,16 @@ class AiRouterHandler(Feature):
                 name, args = call if session else parse_action(raw)
                 if name != "answer":
                     progress.partial = ""
-                if not used and not args and (name == "search" or (name == "chat" and not session)):
+                if name == "search" and allow_search:
+                    query = args.get("query")
+                    if (args.keys() != {"query"} or not isinstance(query, str) or not query.strip()
+                            or len(query) > 800 or re.search(r"@|\bt\.me/|tg://|\n", query, re.I)):
+                        raise ValueError("Нужен один короткий вопрос без имён, ссылок на чат и переписки.")
+                    return WebSearch(query.strip(), history_note)
+                if name == "chat" and not session and allow_chat and not args:
                     return name
+                if name == "answer" and required and not session:
+                    raise ValueError("Сначала вызови указанный инструмент.")
                 if name == "answer" and args.keys() == {"text"} and isinstance(args["text"], str):
                     if args["text"].strip() and (session or len(args["text"]) <= 3500):
                         if source_row:
@@ -343,7 +415,11 @@ class AiRouterHandler(Feature):
                 observation = json.dumps(data, ensure_ascii=False, allow_nan=False)
                 # read_messages budgets the whole transcript before encoding, preserving valid JSON.
                 if name == "read_messages":
-                    history_read = True
+                    history_note = ""
+                    if data["partial"]:
+                        history_note = f"Прочитано сообщений: {data['returned']}. " + " ".join(data["limitations"]) + "\n\n"
+                    if not data["returned"]:
+                        web_mode = "disabled"
                     if (data["requested"] == 1 and data["returned"] == 1
                             and not data["partial"] and data["messages"][0].get("link")):
                         source_row = data["messages"][0]

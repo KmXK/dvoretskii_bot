@@ -450,12 +450,15 @@ async def is_dialogue_reply(context, record: AiMessage) -> bool:
     return True
 
 
-async def remember_ai_reply(context, bot_message, handler_name: str, *, history_source_id=None):
+async def remember_ai_reply(context, bot_message, handler_name: str, *, history_source_id=None, web_search=False):
     if bot_message is None:
         return
     context.repository.db.ai_messages[
         f"{context.message.chat.id}_{bot_message.id}"
-    ] = AiMessage(time(), context.message.id, handler_name, explicit_dialogue=True, history_source_id=history_source_id)
+    ] = AiMessage(
+        time(), context.message.id, handler_name, explicit_dialogue=True,
+        history_source_id=history_source_id, web_search=web_search,
+    )
 
     if len(context.repository.db.ai_messages) > 1000:
         oldest = min(
