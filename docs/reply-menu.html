@@ -38,7 +38,7 @@ const rules=[
 let chat=0,tab=0,idx,d
 let serial=0; rules.forEach(r=>r.id=++serial)
 const sheet=$('sheet')
-let who=2, selected=[], destinations=[]
+let selected=[], destinations=[]
 function panel(title,body){
  sheet.innerHTML=`<header><h2>${title}</h2><button aria-label="Закрыть" onclick="sheet.close()">✕</button></header>${body}`
  if(!sheet.open)sheet.showModal()
@@ -46,7 +46,6 @@ function panel(title,body){
 }
 const pickers={
  chat:['Выберите чат',chats,()=>chat,i=>{chat=i;home(tab)}],
- who:['Автор сообщения',['Другой участник',...users.slice(1)],()=>who,i=>{who=i;test()}],
  mode:['Совпадение',modes,()=>d.mode,i=>d.mode=i],
  user:['От кого',users,()=>d.user,i=>d.user=i]
 }
@@ -116,10 +115,9 @@ function home(t=0){
  tab=t
  app.innerHTML=`<header><div><small>Дворецкий</small><h1>Автоответы</h1></div><button class="gold" onclick="openChat()">В чат</button></header>
  ${picker('chat')}
- <nav>${['Правила','На паузе','Проверка'].map((x,i)=>`<button class="${i===t?'on':''}" onclick="home(${i})">${x}</button>`).join('')}</nav>
- ${t===2?`${picker('who')}<label>Пример сообщения</label><input id="sample" oninput="test()" value="Доброе утро!"><div id="result"></div>`:
- '<input id="query" type="search" placeholder="Поиск по фразе или ответу" oninput="list()"><div id="items"></div><button class="primary" onclick="edit(-1)">＋ Новое правило</button>'}`
- t===2?test():list()
+ <nav>${['Правила','На паузе'].map((x,i)=>`<button class="${i===t?'on':''}" onclick="home(${i})">${x}</button>`).join('')}</nav>
+ <input id="query" type="search" placeholder="Поиск по фразе или ответу" oninput="list()"><div id="items"></div><button class="primary" onclick="edit(-1)">＋ Новое правило</button>`
+ list()
 }
 function list(){
  const q=$('query').value.toLowerCase()
@@ -129,15 +127,6 @@ function list(){
  rows.push(`<article><i>${['≈','=','.*'][r.mode]}</i><button class="grow item" onclick="edit(${i})">${esc(r.key)}<small>${r.user?users[r.user]+' · ':''}${esc(r.answers[0][0])} ${r.answers.length>1?' +'+(r.answers.length-1):''}</small></button><button class="share" aria-label="Поделиться правилом" onclick="share([rules[${i}]])"><svg width="20" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M9 10.5 15 7M9 13.5 15 17"/></svg></button><button role="switch" aria-label="Активно" aria-checked="${r.on}" class="switch ${r.on?'on':''}" onclick="rules[${i}].on=!rules[${i}].on;list()"></button></article>`)
  })
  $('items').innerHTML=`<header><p>Найдено · ${rows.length}</p><button class="gold" onclick="selected=[];batch()">Поделиться</button></header><section>${rows.join('')||'<div class="pad">Нет правил</div>'}</section>`
-}
-function test(){
- const s=$('sample').value
- const matches=rules.filter(r=>{
- if(!r.on||chat!==r.chat||r.user&&r.user!==who)return false
- const norm=x=>r.sensitive?x:x.toLowerCase()
- return r.mode===2?new RegExp(r.key,r.sensitive?'':'i').test(s):r.mode?norm(s)===norm(r.key):norm(s).includes(norm(r.key))
- })
- $('result').innerHTML=matches.length?`<h2>Подходят · ${matches.length}</h2>${matches.length>1?'<p>Бот случайно выберет одно правило. Шансы ниже уже учитывают этот выбор.</p>':''}`+matches.map(r=>`<section class="pad"><button class="item" onclick="edit(${rules.indexOf(r)})">${esc(r.key)} ›</button>${r.answers.map(([a,p,m])=>`${preview(m)}<article><span class="grow" style="overflow-wrap:anywhere">${esc(a)}</span><strong>${+(p/matches.length).toFixed(2)}%</strong></article>`).join('')}</section>`).join('')+'Без ответа · '+ +(100-matches.reduce((a,r)=>a+sum(r),0)/matches.length).toFixed(2)+'%':'<p>Ни одно активное правило не подходит</p>'
 }
 function sum(r){return r.answers.reduce((n,a)=>n+a[1],0)}
 function edit(i){
