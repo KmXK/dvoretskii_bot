@@ -14,7 +14,7 @@ dialog{background:#1b1c21;color:inherit;width:min(100%,510px);max-width:100%;bor
 dialog::backdrop{background:#000a}dialog h2{margin:8px 0}dialog header{margin-bottom:14px}
 body:has(dialog[open]){overflow:hidden}
 .choice,.pick{display:flex;width:100%;justify-content:space-between;align-items:center;text-align:left;gap:12px;margin:6px 0;min-height:52px}
-.choice:after{content:'';flex:none;width:22px;height:22px;border-radius:50%;border:1px solid #676976;text-align:center}
+.choice[aria-pressed]:after{content:'';flex:none;width:22px;height:22px;border-radius:50%;border:1px solid #676976;text-align:center}
 .choice[aria-pressed=true]{background:#373253}.choice[aria-pressed=true]:after{content:'✓';background:#8175fb;border-color:transparent}
 .pick:after{content:'⌄';color:#b3adff}.choice small,dialog small{display:block;font-weight:400}
 button:disabled{opacity:.5;cursor:default}
@@ -150,26 +150,54 @@ function edit(i){
  <label><input type="checkbox" ${d.sensitive?'checked':''} onchange="d.sensitive=this.checked"> Учитывать регистр</label>
  <label>От кого</label>${picker('user')}
  <h2>Варианты ответа</h2><div id="answers"></div>
- <input hidden id="media" type="file" accept="image/*,video/*,audio/*" onchange="attach(this)">
- <div class="row" style="flex-wrap:wrap"><button type="button" onclick="$('media').click()">＋ Медиа</button><button type="button" onclick="d.answers.push(['',0]);balance()">＋ Ответ</button><button type="button" onclick="balance()">Поровну</button></div>
+ <input hidden multiple id="media" type="file" accept="image/*,video/*,audio/*" onchange="attach(this)">
+ <div class="row" style="flex-wrap:wrap"><button type="button" onclick="mediaMenu()">＋ Медиа</button><button type="button" onclick="telegram(true)">＋ Реакция</button><button type="button" onclick="d.answers.push(['',0]);balance()">＋ Текст</button><button type="button" onclick="balance()">Поровну</button></div>
  <p id="left"></p><button class="primary">Сохранить</button></form>
  ${i<0?'':'<button class="danger" onclick="removeRule()">Убрать из этого чата</button>'}`
  answers()
 }
-function attach(input){
- const f=input.files[0]
- if(!f)return
- const kind={image:'img',video:'video',audio:'audio'}[f.type.split('/')[0]]
- if(!kind)return alert('Выберите фото, видео или аудио')
- const media={kind,url:URL.createObjectURL(f)}
- const label=({img:'Фото',video:'Видео',audio:'Аудио'})[kind]+' · '+f.name
+function mediaMenu(){
+ panel('Добавить медиа',`
+ <button class="choice" onclick="sheet.close();$('media').click()">Из галереи или файлов</button>
+ <button class="choice" onclick="telegram(false)">Отправить в чат с ботом</button>
+ <p>Каждый файл станет отдельным вариантом ответа.</p>`)
+}
+function telegram(reaction){
+ panel('Telegram · макет',`
+ <section class="pad" style="background:#19262e">
+ <strong>Дворецкий</strong>
+ <div style="background:#263b49;padding:14px;border-radius:16px 16px 16px 3px;margin:12px 0">
+ ${reaction?'Поставь реакцию на это сообщение 👇':'Пришли фото, видео или аудио для правила.'}
+ ${reaction?`<div style="display:flex;flex-wrap:wrap;margin-top:12px">${['👍','❤️','🔥','👏','😁','🤔'].map(e=>`<button style="font-size:22px;padding:7px;background:transparent" onclick="reactToMessage('${e}')">${e}</button>`).join('')}</div>`:''}
+ </div>
+ <div id="sent"></div>
+ ${reaction?'':`<input hidden multiple id="chatFiles" type="file" accept="image/*,video/*,audio/*" onchange="attach(this,true)">
+ <button class="pick" onclick="$('chatFiles').click()">📎 Отправить медиа</button>`}
+ </section>
+ <button class="primary" onclick="sheet.close()">Вернуться к правилу</button>`)
+}
+function addVariant(label,media){
  const empty=d.answers.find(a=>!a[0].trim())
  if(empty){empty[0]=label;empty[2]=media;answers()}
  else{d.answers.push([label,0,media]);balance()}
+}
+function reactToMessage(emoji){
+ addVariant('Реакция '+emoji,{kind:'reaction',emoji})
+ panel('Telegram · макет',`<section class="pad" style="background:#19262e"><strong>Дворецкий</strong><p>Реакция добавлена</p>${emoji} 1</section><button class="primary" onclick="sheet.close()">Вернуться к правилу</button>`)
+}
+function attach(input,inChat=false){
+ for(const f of input.files){
+  const kind={image:'img',video:'video',audio:'audio'}[f.type.split('/')[0]]
+  if(!kind){alert('Выберите фото, видео или аудио');continue}
+  const media={kind,url:URL.createObjectURL(f)}
+  const label=({img:'Фото',video:'Видео',audio:'Аудио'})[kind]+' · '+f.name
+  addVariant(label,media)
+  if(inChat)$('sent').insertAdjacentHTML('beforeend',`<div style="background:#305478;padding:10px;border-radius:14px;margin:8px 0 8px 36px">${preview(media)}${esc(label)} ✓</div>`)
+ }
  input.value=''
 }
 function preview(m){
- return m?`<${m.kind} src="${m.url}" controls style="display:block;width:100%;max-height:180px;object-fit:contain;border-radius:14px;margin-bottom:8px"></${m.kind}>`:''
+ return m&&m.kind!=='reaction'?`<${m.kind} src="${m.url}" controls style="display:block;width:100%;max-height:180px;object-fit:contain;border-radius:14px;margin-bottom:8px"></${m.kind}>`:''
 }
 function answers(){
  $('answers').innerHTML=d.answers.map(([a,p,m],i)=>`${preview(m)}<div class="row" style="margin-bottom:10px"><input ${m?'readonly':''} required placeholder="Текст или эмодзи" value="${esc(a)}" oninput="d.answers[${i}][0]=this.value"><input type="number" min="0" max="100" step="0.1" required value="${p}" oninput="d.answers[${i}][1]=+this.value;left()">%${d.answers.length>1?`<button type="button" onclick="d.answers.splice(${i},1);answers()">×</button>`:''}</div>`).join('')
