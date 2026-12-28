@@ -167,7 +167,7 @@ COMMANDS = (
           section="stats", title="Итоги года", introduced="2026-12-03", automatic=True),
     Entry("react.ReactFeature", "react", "fun", 5,
           section="fun", title="Реакции"),
-    Entry("rule.RuleFeature", "rule", "rules", 1,
+    Entry("rule.RuleFeature", "rule", "rules", 1, http="steward.features.rules_http", web=("rules",),
           section="manage", title="Правила автоответов", automatic=True, options=("rules",)),
 )
 

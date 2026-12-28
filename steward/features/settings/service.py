@@ -203,7 +203,7 @@ def cards(repo, chat_id, user_id):
             status = "Подписки в личке · /news"
         automatic = entry.automatic
         if key == "rule":
-            automation = active and any(chat_id in r.chats for r in repo.db.rules)
+            automation = active and any(chat_id in r.chats and chat_id not in r.paused_chats for r in repo.db.rules)
         if key in ("watch", "recap"):
             from steward.delayed_action.recap import RecapNotice
             from steward.delayed_action.watch import WatchDelayedAction

@@ -46,3 +46,4 @@ Pillow
 numpy
 weasyprint>=69,<71
 pypdfium2>=5,<6
+regex

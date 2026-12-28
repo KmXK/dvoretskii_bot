@@ -374,6 +374,10 @@ class Bot:
             logger.exception(e)
 
     async def _chat(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        from steward.features.rule_media import capture_reply
+
+        if await capture_reply(update, self.bot):
+            return
         logging.info("Got update")
         if update.message is not None:
             ctx = ChatBotContext(

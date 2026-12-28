@@ -8,11 +8,13 @@ import AuthGate from './layouts/AuthGate'
 import AppLayout from './layouts/AppLayout'
 import HomePage from './pages/HomePage'
 import Loader from './components/Loader'
+import { rulesTarget } from './rules/startParam'
 import CryptoSearch from './crypto/CryptoSearch'
 import { cryptoTarget } from './crypto/startParam'
 import WatchApproveGate from './watch/WatchApproveGate'
 import AppDeepLinkGate from './layouts/AppDeepLinkGate'
 
+const RulesPage = lazy(() => import('./rules/RulesPage'))
 const AliasPage = lazy(() => import('./alias/AliasPage'))
 const CrocodilePage = lazy(() => import('./crocodile/CrocodilePage'))
 const SpyPage = lazy(() => import('./spy/SpyPage'))
@@ -50,13 +52,14 @@ function PageFallback() {
 
 export default function App() {
   const chart = cryptoTarget()
+  const rules = rulesTarget()
   return (
     <ThemeProvider>
     <AuthProvider>
       <ToastProvider>
         <BrowserRouter>
           <AuthGate>
-            {chart ? <CryptoSearch target={chart} /> : <>
+            {rules ? <Suspense fallback={<PageFallback />}><RulesPage target={rules} /></Suspense> : chart ? <CryptoSearch target={chart} /> : <>
             <WatchApproveGate />
             <AppDeepLinkGate />
             <AppLayout>
