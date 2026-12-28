@@ -80,7 +80,7 @@ async def deliver_stats(ctx: FeatureContext, question: str) -> bool:
                 except TelegramError:
                     logger.debug("Could not send agent status", exc_info=True)
                 async with typing_status(ctx.message):
-                    report = await asyncio.wait_for(answer_stats_question(ctx, question), timeout=90)
+                    report = await asyncio.wait_for(answer_stats_question(ctx, question), timeout=150)
         except TimeoutError:
             report = "Расчёт занял слишком много времени. Попробуй сузить период."
         except BucketFullException:

@@ -42,6 +42,7 @@ services:
     command: ["python", "main.py", "--prod"]
     env_file: .env
     environment:
+      OPENAI_MODEL: gpt-6.3-astra
       HOME: /home/app
       PYTHONUNBUFFERED: "1"
       BOT_DATABASE_DIR: /app/data/database

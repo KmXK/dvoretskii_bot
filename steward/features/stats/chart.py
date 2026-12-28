@@ -9,7 +9,7 @@ from steward.helpers.chart_paper import number
 from steward.metrics.catalog import METRIC_META
 
 logger = logging.getLogger(__name__)
-Chart = Literal["none", "auto", "bar", "line", "area", "ranking", "donut", "table", "card"]
+Chart = Literal["none", "auto", "bar", "line", "area", "ranking", "donut", "table", "card", "calendar"]
 _MONTHS = "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split()
 _SCOPES = {"me": "По всем твоим чатам", "chat": "В этой группе", "bot": "По всему боту"}
 _LABELS = {
@@ -32,11 +32,17 @@ def _dates(start, end):
     return f"{days} {suffix}"
 
 
-def activity_chart(data, group_by, kind):
+def metric_title(data):
     metric = data["metric"]
     title = _LABELS.get(metric) or METRIC_META[metric][0].replace(": ", " · ")
     if isinstance(data.get("source"), str):
         title += " " + data["source"]
+    return title
+
+
+def activity_chart(data, group_by, kind):
+    metric = data["metric"]
+    title = metric_title(data)
     start, end = (datetime.fromisoformat(data[k]) for k in ("start", "end"))
     dates = _dates(start, end)
     same_day = start.date() == (end - timedelta(seconds=1)).date()

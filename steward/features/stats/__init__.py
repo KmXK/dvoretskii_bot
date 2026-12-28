@@ -18,6 +18,8 @@ from steward.features.stats.service import (
     promql,
     Scope,
 )
+from steward.features.stats.suggest import suggest_chart
+from steward.features.stats.timeline import timeline_report
 from steward.framework import (
     Button,
     Feature,
@@ -61,7 +63,12 @@ class StatsFeature(Feature):
         group_by для одной метрики, hour до 72 часов, day до 90 суток. Для сравнения платформ group_by=source. null — нет наблюдений.
         chart=auto сразу отправляет график по этим данным и завершает ответ. Для динамики
         выбери hour для часов или day для дней, для рейтинга — by_member и одну метрику, для сводки — summary.
+        Для календаря активности выбери calendar и одну метрику по дням. Если тема на твой выбор, вызови discover_chart.
         """
+        if chart == "calendar":
+            if by_member or group_by not in ("day", "none") or (metric == "summary" and source == "all"):
+                raise ValueError("Для календаря выбери один показатель по дням")
+            group_by = "day"
         if chart != "none" and not by_member and group_by == "none":
             if chart in ("donut", "ranking") and metric in ("downloads", "bot_downloads_total") and source == "all":
                 group_by = "source"
@@ -73,9 +80,25 @@ class StatsFeature(Feature):
             data = await read_activity(ctx, scope, period, by_member, metric, source, group_by, chart=chart != "none")
             if chart == "none":
                 return data
+            if chart == "calendar":
+                if "hours" in data:
+                    raise ValueError("Для календаря выбери несколько дней")
+                if any(v is not None for v in data["days"].values()):
+                    return await asyncio.to_thread(timeline_report, data, style="calendar")
+                chart = "auto"
             return await asyncio.to_thread(activity_chart, data, group_by, chart)
         except MetricQueryError as exc:
             raise ValueError("Источник статистики недоступен") from exc
+
+    @tool(status="Изучаю статистику и выбираю график…")
+    async def discover_chart(
+        self, ctx: FeatureContext, scope: Literal["me", "chat", "bot"] = None, period: str = "14d",
+    ):
+        """Самостоятельно подобрать и отправить интересный график, когда показатель не задан.
+        Проверяет доступные ряды и разбивки, сравнивает их, выбирает композицию и рисует PNG.
+        По умолчанию в группе исследует эту группу, в личке — автора. bot только по явной просьбе.
+        Период как в activity, для динамики до 90 дней. Завершает ответ."""
+        return await suggest_chart(ctx, scope or ("chat" if ctx.chat_id < 0 else "me"), period, self.available_to)
 
     @subcommand("", description="Открыть статистику")
     async def show(self, ctx: FeatureContext):

@@ -6,7 +6,7 @@ from telegram.error import BadRequest
 
 from steward.framework import Feature, FeatureContext, Keyboard, on_callback, on_init, subcommand
 from steward.helpers.ai import OPENROUTER_PRESETS, bind_ai_settings
-from steward.helpers.openai_provider import configured_keys
+from steward.helpers.openai_provider import REASONING_EFFORT, configured_keys, configured_model
 from steward.helpers.openrouter_catalog import CatalogUnavailable, text_models
 
 
@@ -35,8 +35,10 @@ class AiModelFeature(Feature):
     def _status(self):
         provider = self.repository.db.ai_provider
         status = f"Основная модель для всех чатов — {_MODEL_LABELS.get(provider, provider)}."
-        if provider == "gpt" and not configured_keys():
-            status += " Ключ OpenAI не задан, работает резервная модель команды."
+        if provider == "gpt":
+            status += f"\n{configured_model()} · reasoning {REASONING_EFFORT}."
+            if not configured_keys():
+                status += " Ключ OpenAI не задан, работает резервная модель команды."
         elif provider != "gpt" and not environ.get("OPENROUTER_KEY"):
             status += " OPENROUTER_KEY не задан, бот попробует резервную модель команды."
         return status + "\nПоиск моделей OpenRouter — /aimodel search <название или ID>"

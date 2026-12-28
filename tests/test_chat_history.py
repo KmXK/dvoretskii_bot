@@ -212,7 +212,9 @@ async def test_revocation_after_read_prevents_publishing(ctx, agent, monkeypatch
     assert get_reply_text(ctx.message.reply_text) == ai_router.ACCESS_CHANGED
 
 
-@pytest.mark.parametrize("model, mode", [("gpt-6.2-sol", "off"), ("gpt-6.2-astra", "12h"), ("gpt-5", "30m")])
+@pytest.mark.parametrize("model, mode", [
+    ("gpt-6.3-astra", "12h"), ("gpt-6.2-sol", "off"), ("gpt-6.2-astra", "12h"), ("gpt-5", "30m"),
+])
 async def test_agent_cache_configuration(ctx, agent, monkeypatch, model, mode):
     monkeypatch.setenv("OPENAI_AGENT_CACHE", mode)
     monkeypatch.setenv("OPENAI_MODEL", model)
@@ -226,6 +228,7 @@ async def test_agent_cache_configuration(ctx, agent, monkeypatch, model, mode):
     mock_responses(monkeypatch, respond)
     assert await agent.chat(ctx)
     (payload,) = requests
+    assert payload["reasoning"] == {"effort": "high"}
     if model == "gpt-5":
         assert "prompt_cache_options" not in payload and ai_router.ROUTER_PROMPT in payload["instructions"]
     elif mode == "off":

@@ -47,6 +47,11 @@ WEB_REQUEST = re.compile(
     r"(?:(?:за|по)гугли(?:те)?|(?:поищи|найди|проверь|посмотри)(?:те)?(?:\s+это)?"
     r"(?:,?\s+пожалуйста,?)?\s+(?:в\s+(?:интернете|инете|сети|гугле)|по\s+сети|онлайн))\b", re.I,
 )
+OPEN_CHART_REQUEST = re.compile(
+    r"\s*(?:(?:а|ну|давай|пожалуйста)[,\s]+)*(?:(?:сделай|нарисуй|построй|покажи|пришли)\s+)?"
+    r"(?:(?:какой[- ]?(?:то|нибудь)|любой|крутой|красивый|интересный|необычный|прикольный)\s+)+"
+    r"график(?:\s+на (?:свой|твой) (?:вкус|выбор))?[.!? ]*", re.I,
+)
 CONTROLS = {
     "chat": "Передать обычную беседу или работу с текстом разговорной модели.",
     "search": "Искать в интернете по вопросу и прямой цитате. Для проверки фактов, авторства, источников и свежих сведений.",
@@ -152,7 +157,7 @@ class AiRouterHandler(Feature):
         async with reply_progress(ctx.message) as progress:
             try:
                 source = EditSources()
-                async with asyncio.timeout(60):
+                async with asyncio.timeout(120):
                     drawing = await self._run(ctx, question, progress, source)
                 if isinstance(drawing, ImageRequest):
                     # A terminal image response has its own deadline and never re-enters the planner.
@@ -191,6 +196,18 @@ class AiRouterHandler(Feature):
             return
         if WEB_REQUEST.match(question) and is_original_request(ctx):
             sent = await search_web(ctx, question, progress)
+            await remember_ai_reply(ctx, sent, "ai")
+            return
+        if OPEN_CHART_REQUEST.fullmatch(question) and is_original_request(ctx) and not local_reply(ctx.message):
+            target = self._available(ctx).get("discover_chart")
+            if not target:
+                await progress.finish("Статистика в этом чате недоступна. Проверь /settings.")
+                return
+            feature, tool = target
+            progress.status = tool.status
+            progress.publish_error = lambda: None if tool.name in self._available(ctx) else ACCESS_CHANGED
+            report = await tool.func(feature, ctx)
+            sent = await progress.finish_photo(report)
             await remember_ai_reply(ctx, sent, "ai")
             return
         prepared = await prepare_dialogue(

@@ -30,7 +30,7 @@ async def run_admin_agent(
             return ADMIN_REQUIRED
         try:
             raw = await make_text_query(
-                ctx.user_id, Model.SMART, history, prompt, provider_timeout=20,
+                ctx.user_id, Model.SMART, history, prompt, provider_timeout=45,
             )
         except BucketFullException:
             return "Слишком много запросов. Попробуй чуть позже."

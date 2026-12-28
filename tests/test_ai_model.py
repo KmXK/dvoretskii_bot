@@ -70,6 +70,7 @@ async def test_command_persists_provider_and_takes_effect_immediately(monkeypatc
     assert gate._validate_admin(feature, DEFAULT_USER_ID)
     reply, _ = await invoke(AiModelFeature, "/aimodel", repo)
     assert "GPT" in reply and "Ключ OpenAI не задан" in reply
+    assert "gpt-6.3-astra · reasoning high" in reply
 
     monkeypatch.setenv("OPENROUTER_KEY", "shared-router-key")
     router = AsyncMock(return_value="текст")
@@ -88,7 +89,7 @@ async def test_command_persists_provider_and_takes_effect_immediately(monkeypatc
     assert repo.db.ai_provider == "grok" and ai._text_routes(ai.Model.SMART)[0][1] == ai.OpenRouterModel.GROK_4_FAST
 
 
-async def test_sol_rotates_distinct_keys_and_preserves_web_and_image_input(monkeypatch, caplog):
+async def test_astra_rotates_distinct_keys_and_preserves_web_and_image_input(monkeypatch, caplog):
     monkeypatch.setenv("OPENAI_API_KEY10", "secret-b")
     monkeypatch.setenv("OPENAI_API_KEY2", "secret-a")
     monkeypatch.setenv("OPENAI_API_KEY1", " ")
@@ -99,7 +100,8 @@ async def test_sol_rotates_distinct_keys_and_preserves_web_and_image_input(monke
         attempts.append(key)
         body = json.loads(request.content)
         assert request.url == "https://api.openai.com/v1/responses"
-        assert body["model"] == "gpt-6.2-sol"
+        assert body["model"] == "gpt-6.3-astra"
+        assert body["reasoning"] == {"effort": "high"}
         assert body["instructions"] == "Инструкция"
         assert body["tools"] == [{"type": "web_search"}]
         assert body["input"][0]["content"][0]["image_url"] == "data:image/png;base64,eA=="
@@ -115,6 +117,21 @@ async def test_sol_rotates_distinct_keys_and_preserves_web_and_image_input(monke
         assert result == "Ответ"
     assert attempts == ["Bearer secret-a", "Bearer secret-b", "Bearer secret-b"]
     assert "secret-a" not in caplog.text
+
+
+async def test_openai_model_override_preserves_high_reasoning(monkeypatch):
+    monkeypatch.setenv("OPENAI_MODEL", "gpt-6.2-sol")
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        return completion("Ответ")
+
+    mock_responses(monkeypatch, respond)
+    assert await ai.make_text_query(7, ai.Model.SMART, [("user", "вопрос")]) == "Ответ"
+    assert requests[0]["model"] == "gpt-6.2-sol"
+    assert requests[0]["reasoning"] == {"effort": "high"}
 
 
 @pytest.mark.parametrize("legacy_model, provider", [

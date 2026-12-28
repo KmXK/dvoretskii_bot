@@ -16,6 +16,11 @@ from steward.helpers.limiter import Duration, check_limit
 
 logger = logging.getLogger(__name__)
 _requests = count()
+REASONING_EFFORT = "high"
+
+
+def configured_model():
+    return environ.get("OPENAI_MODEL") or "gpt-6.3-astra"
 
 
 def configured_keys() -> tuple[str, ...]:
@@ -63,10 +68,11 @@ async def openai_parts(
 
 
 def _agent_prompt(payload, shared_prompt):
-    # On GPT-6.2 top-level instructions are always uncached. Keep the clock there.
+    # Keep the changing clock in top-level instructions, outside the cached prefix.
     mode = environ.get("OPENAI_AGENT_CACHE", "30m").strip().lower() or "30m"
     if mode not in {"30m", "12h", "off"} or not re.fullmatch(
-        r"gpt-6\.2-(?:sol|astra)(?:-\d{4}-\d{2}-\d{2})?", payload["model"]
+        r"gpt-(?:6\.3-astra|6\.2-(?:sol|astra))(?:-\d{4}-\d{2}-\d{2})?",
+        payload["model"],
     ):
         payload["instructions"] = shared_prompt + "\n" + payload["instructions"]
         return
@@ -117,12 +123,12 @@ async def _request(user_id, items, instructions, timeout, stream=False, function
     check_limit("openai_total", 30, Duration.MINUTE)
     check_limit("openai_per_user", 10, 20 * Duration.SECOND, name=user_id)
     payload = {
-        "model": environ.get("OPENAI_MODEL") or "gpt-6.2-sol",
+        "model": configured_model(),
         "input": items,
         "instructions": instructions,
         **options,
         "store": False,
-        "reasoning": {"effort": "low"},
+        "reasoning": {"effort": REASONING_EFFORT},
     }
     if shared_prompt:
         _agent_prompt(payload, shared_prompt)
@@ -134,7 +140,7 @@ async def _request(user_id, items, instructions, timeout, stream=False, function
         try:
             async with AsyncOpenAI(
                 api_key=key, base_url="https://api.openai.com/v1",
-                timeout=timeout if timeout is not None else 30.0, max_retries=0,
+                timeout=timeout if timeout is not None else 60.0, max_retries=0,
             ) as client:
                 if stream:
                     events = await client.responses.create(**payload, stream=True)
@@ -204,16 +210,16 @@ class FunctionSession:
         self.user_id = user_id
         self.items = _response_input(messages)
 
-    async def next_call(self, instructions, tools, preview=None):
+    async def next_call(self, instructions, tools, preview=None, *, required=False):
         # Keep the prefix stable for an answer-only turn. Both the API and router disable calls.
         if tools:
             self.previous_tools = tools
         response = None
         text = ""
         async with aclosing(_request(
-            self.user_id, self.items, instructions, timeout=20, functions=True, stream=preview is not None,
+            self.user_id, self.items, instructions, timeout=45, functions=True, stream=preview is not None,
             shared_prompt=self.shared_prompt, tools=self.previous_tools,
-            tool_choice="auto" if tools else "none", parallel_tool_calls=False,
+            tool_choice=("required" if required else "auto") if tools else "none", parallel_tool_calls=False,
             include=["reasoning.encrypted_content"],
         )) as parts:
             async for part in parts:
