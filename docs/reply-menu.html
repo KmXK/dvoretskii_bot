@@ -6,7 +6,6 @@ button,input{font:inherit;color:inherit;border:none;border-radius:13px;backgroun
 header,nav,.row,article{display:flex;align-items:center;gap:9px}header{justify-content:space-between}small,label,p{color:#abaebc;font-size:14px}label{display:block;margin:16px 0 6px}h1{font-size:31px;letter-spacing:-1.3px;margin:0}h2{font-size:18px;margin:22px 0 10px}
 nav,section{background:#1b1c21;border-radius:18px;margin:16px 0;overflow:hidden}nav{padding:4px;gap:3px}nav button{flex:1;background:none;color:#aaaebb;font-size:14px;padding:10px 4px}nav .on{background:#34353d;color:white}
 article{padding:15px 13px;border-bottom:1px solid #303138}article:last-child{border:0}.grow{flex:1;min-width:0}.item{text-align:left;padding:0;background:none;overflow-wrap:anywhere}.item small{display:block;font-weight:400;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-i{font-style:normal;background:#323043;color:#bbb5ff;border-radius:13px;width:42px;text-align:center;line-height:42px;font-size:22px}
 .switch{background:#474853;width:44px;padding:3px;border-radius:24px}.switch:after{content:'';display:block;width:21px;height:21px;background:white;border-radius:50%}.switch.on{background:#8175fb}.switch.on:after{margin-left:auto}
 .primary{background:#8073f6;width:100%;margin-top:12px}.gold{color:#ffda8d;background:#342e23;font-size:14px}.pad{padding:15px}.danger{color:#ff9999;background:none;width:100%;margin-top:12px}strong{color:#b3adff}input[type=number]{width:75px}input[type=checkbox]{width:auto;accent-color:#908aff}footer{text-align:center;color:#9496a2;font-size:12px;margin:24px}
 
@@ -15,12 +14,24 @@ dialog::backdrop{background:#000a}dialog h2{margin:8px 0}dialog header{margin-bo
 body:has(dialog[open]){overflow:hidden}
 .choice,.pick{display:flex;width:100%;justify-content:space-between;align-items:center;text-align:left;gap:12px;margin:6px 0;min-height:52px}
 .choice[aria-pressed]:after{content:'';flex:none;width:22px;height:22px;border-radius:50%;border:1px solid #676976;text-align:center}
-.choice[aria-pressed=true]{background:#373253}.choice[aria-pressed=true]:after{content:'✓';background:#8175fb;border-color:transparent}
-.pick:after{content:'⌄';color:#b3adff}.choice small,dialog small{display:block;font-weight:400}
+.choice[aria-pressed=true]{background:#373253}.choice[aria-pressed=true]:after{background:#8175fb url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 12l4 4 8-8' fill='none' stroke='white' stroke-width='2.2'/%3E%3C/svg%3E") center/contain;border-color:transparent}
+.pick:after{content:'';flex:none;width:8px;height:8px;border:solid #b3adff;border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg);margin-right:5px}.choice small,dialog small{display:block;font-weight:400}
 button:disabled{opacity:.5;cursor:default}
 .share{display:grid;place-items:center;background:transparent;color:#b3adff;padding:10px;min-height:44px}
-#items article{gap:4px;padding:12px 10px}#items i{margin-right:6px}
+#items article{gap:4px;padding:12px 12px 12px 16px}
 #pick-chat{margin-top:16px}
+
+.plus,.close:before{display:inline-block;width:14px;height:14px;background:linear-gradient(currentColor,currentColor) center/100% 2px no-repeat,linear-gradient(currentColor,currentColor) center/2px 100% no-repeat}
+.plus{vertical-align:-1px;margin-right:9px}
+.close{display:grid;place-items:center;flex:none;width:40px;height:44px;padding:0}
+.close:before{content:'';transform:rotate(45deg)}
+.actions{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
+.actions button{padding:12px 2px;font-size:14px}
+.actions button:last-child{grid-column:1/-1;color:#bbb5ff;background:none}
+.share{width:44px;height:44px;flex:none}
+#answers input[type=number]{flex:none;width:65px;padding:10px 6px;text-align:center;appearance:textfield}
+#answers input::-webkit-inner-spin-button{appearance:none}
+@media(max-width:350px){h1{font-size:27px}.row{gap:5px}}
 </style><dialog id="sheet"></dialog>
 <main><div id="app"></div><footer>Макет · Данные сбросятся при перезагрузке</footer></main>
 <script>
@@ -31,8 +42,8 @@ const rules=[
  ['Доброе утро',0,[['И тебе доброе! ☀️',60],['☕',30]]],
  ['Спасибо',0,[['Всегда пожалуйста!',70],['❤️',30]]],
  ['Кто на кофе?',1,[['Я уже у кофемашины',100]],1],
- ['Утро',0,[['🌅',40]]],
- ['Спокойной ночи',1,[['Сладких снов 🌙',100]],0,false],
+ ['Утро',0,[['С добрым утром!',40]]],
+ ['Спокойной ночи',1,[['Сладких снов!',100]],0,false],
  ['Обед',0,[['Встречаемся в 13:00',100]],0,true,1]
 ].map(([key,mode,answers,user=0,on=true,chat=0])=>({key,mode,answers,user,on,chat,sensitive:false}))
 let chat=0,tab=0,idx,d
@@ -40,7 +51,7 @@ let serial=0; rules.forEach(r=>r.id=++serial)
 const sheet=$('sheet')
 let selected=[], destinations=[]
 function panel(title,body){
- sheet.innerHTML=`<header><h2>${title}</h2><button aria-label="Закрыть" onclick="sheet.close()">✕</button></header>${body}`
+ sheet.innerHTML=`<header><h2>${title}</h2><button aria-label="Закрыть" onclick="sheet.close()" class="close"></button></header>${body}`
  if(!sheet.open)sheet.showModal()
  sheet.scrollTop=0
 }
@@ -116,7 +127,7 @@ function home(t=0){
  app.innerHTML=`<header><div><small>Дворецкий</small><h1>Автоответы</h1></div><button class="gold" onclick="openChat()">В чат</button></header>
  ${picker('chat')}
  <nav>${['Правила','На паузе'].map((x,i)=>`<button class="${i===t?'on':''}" onclick="home(${i})">${x}</button>`).join('')}</nav>
- <input id="query" type="search" placeholder="Поиск по фразе или ответу" oninput="list()"><div id="items"></div><button class="primary" onclick="edit(-1)">＋ Новое правило</button>`
+ <input id="query" type="search" placeholder="Поиск по фразе или ответу" oninput="list()"><div id="items"></div><button class="primary" onclick="edit(-1)"><span class="plus" aria-hidden="true"></span>Новое правило</button>`
  list()
 }
 function list(){
@@ -124,7 +135,7 @@ function list(){
  let rows=[]
  rules.forEach((r,i)=>{
  if(r.chat!==chat||tab&&r.on||![r.key,...r.answers.map(a=>a[0])].join(' ').toLowerCase().includes(q))return
- rows.push(`<article><i>${['≈','=','.*'][r.mode]}</i><button class="grow item" onclick="edit(${i})">${esc(r.key)}<small>${r.user?users[r.user]+' · ':''}${esc(r.answers[0][0])} ${r.answers.length>1?' +'+(r.answers.length-1):''}</small></button><button class="share" aria-label="Поделиться правилом" onclick="share([rules[${i}]])"><svg width="20" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M9 10.5 15 7M9 13.5 15 17"/></svg></button><button role="switch" aria-label="Активно" aria-checked="${r.on}" class="switch ${r.on?'on':''}" onclick="rules[${i}].on=!rules[${i}].on;list()"></button></article>`)
+ rows.push(`<article><button class="grow item" title="${modes[r.mode]}" onclick="edit(${i})">${esc(r.key)}<small>${r.user?users[r.user]+' · ':''}${esc(r.answers[0][0])} ${r.answers.length>1?' +'+(r.answers.length-1):''}</small></button><button class="share" aria-label="Поделиться правилом" onclick="share([rules[${i}]])"><svg width="20" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M9 10.5 15 7M9 13.5 15 17"/></svg></button><button role="switch" aria-label="Активно" aria-checked="${r.on}" class="switch ${r.on?'on':''}" onclick="rules[${i}].on=!rules[${i}].on;list()"></button></article>`)
  })
  $('items').innerHTML=`<header><p>Найдено · ${rows.length}</p><button class="gold" onclick="selected=[];batch()">Поделиться</button></header><section>${rows.join('')||'<div class="pad">Нет правил</div>'}</section>`
 }
@@ -140,7 +151,7 @@ function edit(i){
  <label>От кого</label>${picker('user')}
  <h2>Варианты ответа</h2><div id="answers"></div>
  <input hidden multiple id="media" type="file" accept="image/*,video/*,audio/*" onchange="attach(this)">
- <div class="row" style="flex-wrap:wrap"><button type="button" onclick="mediaMenu()">＋ Медиа</button><button type="button" onclick="telegram(true)">＋ Реакция</button><button type="button" onclick="d.answers.push(['',0]);balance()">＋ Текст</button><button type="button" onclick="balance()">Поровну</button></div>
+ <div class="actions"><button type="button" onclick="mediaMenu()">Медиа</button><button type="button" onclick="telegram(true)">Реакция</button><button type="button" onclick="d.answers.push(['',0]);balance()">Текст</button><button type="button" onclick="balance()">Поровну</button></div>
  <p id="left"></p><button class="primary">Сохранить</button></form>
  ${i<0?'':'<button class="danger" onclick="removeRule()">Убрать из этого чата</button>'}`
  answers()
@@ -189,7 +200,7 @@ function preview(m){
  return m&&m.kind!=='reaction'?`<${m.kind} src="${m.url}" controls style="display:block;width:100%;max-height:180px;object-fit:contain;border-radius:14px;margin-bottom:8px"></${m.kind}>`:''
 }
 function answers(){
- $('answers').innerHTML=d.answers.map(([a,p,m],i)=>`${preview(m)}<div class="row" style="margin-bottom:10px"><input ${m?'readonly':''} required placeholder="Текст или эмодзи" value="${esc(a)}" oninput="d.answers[${i}][0]=this.value"><input type="number" min="0" max="100" step="0.1" required value="${p}" oninput="d.answers[${i}][1]=+this.value;left()">%${d.answers.length>1?`<button type="button" onclick="d.answers.splice(${i},1);answers()">×</button>`:''}</div>`).join('')
+ $('answers').innerHTML=d.answers.map(([a,p,m],i)=>`${preview(m)}<div class="row" style="margin-bottom:10px"><input ${m?'readonly':''} required placeholder="Текст или эмодзи" value="${esc(a)}" oninput="d.answers[${i}][0]=this.value"><input type="number" min="0" max="100" step="0.1" required value="${p}" oninput="d.answers[${i}][1]=+this.value;left()">%${d.answers.length>1?`<button type="button" onclick="d.answers.splice(${i},1);answers()" class="close" aria-label="Удалить ответ"></button>`:''}</div>`).join('')
  left()
 }
 function balance(){
