@@ -1,4 +1,4 @@
-"""Two-seat Durak. Cards are encoded as rank followed by suit."""
+"""Two to six seat Durak. Cards are encoded as rank followed by suit."""
 from random import SystemRandom
 
 RANKS = "6789XJQKA"
@@ -6,16 +6,16 @@ CARDS = [r + s for s in "♠♥♦♣" for r in RANKS]
 
 
 class Game:
-    def __init__(self, transfer=False, *, rng=None):
+    def __init__(self, transfer=False, *, seats=2, rng=None):
         self.transfer = transfer
         self.deck = CARDS.copy()
         rng = rng or SystemRandom()
         rng.shuffle(self.deck)
         self.trump = self.deck[0][1]
-        self.hands = [[], []]
-        self.draw(0)
-        trumps = [(self.cost(c), i) for i in range(2) for c in self.hands[i] if c[1] == self.trump]
-        self.attack = min(trumps)[1] if trumps else rng.randrange(2)
+        self.hands = [[] for _ in range(seats)]
+        self.draw(range(seats))
+        trumps = [(self.cost(c), i) for i in range(seats) for c in self.hands[i] if c[1] == self.trump]
+        self.attack = min(trumps)[1] if trumps else rng.randrange(seats)
         self.result = None
         self.round = 0
         self.begin()
@@ -23,20 +23,28 @@ class Game:
     def cost(self, card):
         return RANKS.index(card[0]) + 10 * (card[1] == self.trump)
 
-    def draw(self, first):
-        for i in (first, 1-first):
+    def draw(self, order):
+        for i in order:
             while self.deck and len(self.hands[i]) < 6:
                 self.hands[i].append(self.deck.pop())
+
+    def order(self, first):
+        return [(first + i) % len(self.hands) for i in range(len(self.hands))]
 
     def begin(self):
         self.round += 1
         self.table = []
         self.taking = False
-        self.limit = min(6, len(self.hands[1-self.attack]))
+        self.defender = self.order(self.attack)[1]
+        self.thrower = self.attack
+        self.passed = set()
+        self.limit = min(6, len(self.hands[self.defender]))
 
     @property
     def turn(self):
-        return 1-self.attack if not self.taking and any(not b for _, b in self.table) else self.attack
+        if not self.taking and any(not b for _, b in self.table):
+            return self.defender
+        return self.thrower
 
     def beats(self, card, target):
         return (card[1] in (target[1], self.trump) and self.cost(card) > self.cost(target))
@@ -45,7 +53,7 @@ class Game:
         if self.result is not None:
             return []
         hand = self.hands[self.turn]
-        if self.turn == self.attack:
+        if self.turn != self.defender:
             ranks = {c[0] for pair in self.table for c in pair if c}
             moves = ["pass"] if ranks else []
             if len(self.table) < self.limit:
@@ -58,7 +66,7 @@ class Game:
                     moves.append(f"{c}:{i}")
             if (self.transfer and not any(b for _, b in self.table)
                     and c[0] == self.table[0][0][0]
-                    and len(self.table) < min(6, len(self.hands[self.attack]))):
+                    and len(self.table) < min(6, len(self.hands[self.order(self.defender)[1]]))):
                 moves.append(c + ":send")
         return moves
 
@@ -71,23 +79,31 @@ class Game:
             card, _, action = move.partition(":")
             self.hands[self.turn].remove(card)
             if action == "send":
-                self.limit = min(6, len(self.hands[self.attack]))
-                self.attack = 1-self.attack
+                self.thrower = self.defender
+                self.defender = self.order(self.defender)[1]
+                self.limit = min(6, len(self.hands[self.defender]))
             if action in ("", "send"):
                 self.table.append([card, None])
             else:
                 self.table[int(action)][1] = card
         if move == "pass":
-            self.finish_round()
+            self.passed.add(self.thrower)
+            for i in self.order(self.thrower):
+                if i != self.defender and i not in self.passed:
+                    self.thrower = i
+                    break
+            else:
+                self.finish_round()
 
     def finish_round(self):
         if self.taking:
-            self.hands[1-self.attack].extend(c for pair in self.table for c in pair if c)
-        self.draw(self.attack)
-        if not self.taking:
-            self.attack = 1-self.attack
-        if not all(self.hands):
-            self.result = -1 if not any(self.hands) else int(bool(self.hands[0]))
+            self.hands[self.defender].extend(c for pair in self.table for c in pair if c)
+        # The original attacker draws first, the final defender last.
+        self.draw([j for j in self.order(self.attack) if j != self.defender] + [self.defender])
+        self.attack = self.order(self.defender)[int(self.taking)]
+        out = [i for i, hand in enumerate(self.hands) if not hand]
+        if out:
+            self.result = out[0] if len(out) == 1 else -1
         self.begin()
 
     def bot(self):

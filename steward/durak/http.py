@@ -12,7 +12,8 @@ from .engine import Game
 
 
 class Table:
-    def __init__(self, host, stake, transfer):
+    def __init__(self, host, stake, transfer, seats):
+        self.seats = seats
         self.id = uuid4().hex
         self.players = [host]
         self.stake = stake
@@ -23,15 +24,30 @@ class Table:
         self.collecting = False
         self.deadline = time.time() + 180
 
-    def start(self, other):
-        for user in [*self.players, other]:
-            if user and user.monkeys < self.stake:
-                raise ValueError("Недостаточно обезьянок у игрока")
-        self.game = Game(self.transfer)
-        self.players.append(other)
-        for user in self.players:
-            if user:
-                user.monkeys -= self.stake
+    def join(self, user):
+        if user.monkeys < self.stake:
+            raise ValueError("Недостаточно обезьянок")
+        if len(self.players) + 1 == self.seats:
+            self.start(user)
+        else:
+            self.players.append(user)
+
+    def start(self, other=None):
+        players = self.players + ([other] if other else [])
+        if any(user.monkeys < self.stake for user in players):
+            raise ValueError("Недостаточно обезьянок у игрока")
+        self.game = Game(self.transfer, seats=self.seats)
+        self.players = players + [None] * (self.seats - len(players))
+        for user in players:
+            user.monkeys -= self.stake
+        self.advance()
+        self.deadline += 2
+
+    def play(self, move):
+        self.game.play(move)
+        # Keep the last cards visible before sweeping them off the table.
+        while self.game.moves() == ["pass"] and len(self.game.passed) < self.seats - 2:
+            self.game.play("pass")
         self.advance()
 
     def advance(self):
@@ -53,23 +69,30 @@ class Table:
         self.deadline = time.time() + 120
         for i, user in enumerate(self.players):
             if user:
-                user.monkeys += self.stake * (1 if winner == -1 else 2 * (winner == i))
+                user.monkeys += self.stake * (1 if winner == -1 else self.seats * (winner == i))
+
+    def name(self, i):
+        user = self.players[i]
+        if user:
+            return user.username or f"Игрок {i+1}"
+        return "Бот " + ("Лис", "Феликс", "Луна", "Макс", "Туз", "Мира")[i]
 
     def summary(self):
-        return dict(id=self.id, stake=self.stake, transfer=self.transfer,
-                    host=self.players[0].username or "Игрок")
+        return dict(id=self.id, stake=self.stake, transfer=self.transfer, seats=self.seats,
+                    host=self.name(0), occupied=len(self.players))
 
     def state(self, uid):
-        data = dict(**self.summary(), version=self.version, seconds=max(0, self.deadline-time.time()))
+        i = next(i for i, p in enumerate(self.players) if p and p.id == uid)
+        data = dict(**self.summary(), version=self.version, seconds=max(0, self.deadline-time.time()),
+                    me=i, names=[self.name(j) for j in range(len(self.players))])
         g = self.game
         if g:
-            i = int(uid != self.players[0].id)
-            opponent = self.players[1-i]
             data.update(hand=sorted(g.hands[i], key=lambda c: (c[1] == g.trump, c[1], g.cost(c))),
-                        opponent=(opponent.username or "Игрок") if opponent else "Бот Феликс",
-                        bot=opponent is None, count=len(g.hands[1-i]), deck=len(g.deck),
+                        counts=list(map(len, g.hands)), turn=g.turn, defender=g.defender,
+                        bot=self.players[g.turn] is None, deck=len(g.deck),
                         trump=g.trump, bottom=g.deck[0] if g.deck else None,
-                        table=g.table, round=g.round, taking=g.taking, attacking=i == g.attack,
+                        table=g.table, round=g.round, taking=g.taking, attacking=i != g.defender,
+                        winner=self.name(g.result) if g.result is not None and g.result >= 0 else None,
                         collecting=self.collecting, reason=self.reason,
                         moves=g.moves() if g.turn == i and not self.collecting else [],
                         result=None if g.result is None else "draw" if g.result == -1
@@ -91,29 +114,42 @@ class Lobby:
                 stake = data.get("stake")
                 if type(stake) is not int or stake not in (0, 5, 10, 25, 50) or stake > user.monkeys:
                     raise ValueError("Проверьте ставку и баланс")
-                room = Table(user, stake, data.get("transfer") is True)
+                seats = data.get("seats", 2)
+                if type(seats) is not int or not 2 <= seats <= 6:
+                    raise ValueError("За столом от 2 до 6 игроков")
+                room = Table(user, stake, data.get("transfer") is True, seats)
                 if data.get("bot") is True:
                     room.start(None)
             elif action == "join":
                 room = next((r for r in self.rooms.values() if r.id == data.get("id") and not r.game), None)
                 if not room:
                     raise ValueError("Стол уже закрыт")
-                room.start(user)
+                room.join(user)
             else:
                 raise ValueError("Выберите стол")
             self.rooms[uid] = room
             return
         if data.get("id") != room.id or data.get("version") != room.version:
             raise ValueError("Состояние стола изменилось")
-        if action == "leave":
+        if action == "fill" and not room.game and room.players[0] is user:
+            room.start()
+        elif action == "leave":
             if room.game and room.version > 0:
-                room.finish(int(room.players[0].id == uid), "Сдача")
+                if room.seats == 2:
+                    room.finish(int(room.players[0].id == uid), "Сдача")
+                else:
+                    idx = room.players.index(user)
+                    room.players[idx] = None
+                    del self.rooms[uid]
+                    if room.game.turn == idx:
+                        room.deadline = time.time() + 1
             else:
                 del self.rooms[uid]
+                if not room.game:
+                    room.players.remove(user)
         elif (action == "play" and room.version > 0 and
               room.players[room.game.turn] is user):
-            room.game.play(data.get("move"))
-            room.advance()
+            room.play(data.get("move"))
         else:
             raise ValueError("Сейчас ход соперника")
 
@@ -128,17 +164,15 @@ class Lobby:
                     if p and self.rooms.get(p.id) is room:
                         del self.rooms[p.id]
             elif room.collecting:
-                room.game.play("pass")
-                room.advance()
-            elif room.players[room.game.turn] is None:
-                room.game.play(room.game.bot())
-                room.advance()
+                room.play("pass")
+            elif room.players[room.game.turn] is None or room.seats > 2:
+                room.play(room.game.bot())
             else:
                 room.finish(1-room.game.turn, "Время вышло")
         return changed
 
     async def publish(self):
-        tables = [r.summary() for r in self.rooms.values() if not r.game]
+        tables = [r.summary() for r in set(self.rooms.values()) if not r.game]
         sends = []
         for ws, user in list(self.clients.items()):
             room = self.rooms.get(user.id)
@@ -183,6 +217,7 @@ async def socket(request):
         lobby.clients.pop(ws, None)
         room = lobby.rooms.get(uid)
         if room and not room.game and user not in lobby.clients.values():
+            room.players.remove(user)
             del lobby.rooms[uid]
             await lobby.publish()
     return ws
