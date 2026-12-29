@@ -23,6 +23,7 @@ from steward.framework import (
 )
 from steward.framework import text as tg
 from steward.helpers.formats import format_lined_list
+from steward.helpers.tg_update_helpers import get_from_user, get_message
 
 
 _VOTE_EMOJIS = {"❤", "\U0001f44d", "\U0001f525"}
@@ -149,6 +150,32 @@ class FeatureRequestFeature(Feature):
             if (not mine or f.author_id == ctx.user_id) and (status == "all" or status == f.status.name.lower())
         ]
 
+    @tool(confirm="Добавить предложение «{text}»?")
+    async def idea_create(self, ctx, text: str):
+        """Добавить предложение по улучшению бота в этом чате."""
+        if not text.strip():
+            raise ValueError("Укажи текст предложения.")
+        fr = self._new_idea(ctx, text.strip(), get_message(ctx.update).message_id, None)
+        await self.feature_requests.save()
+        return f"Предложение №{fr.id} добавлено · {fr.text}"
+
+    def _vote_preview(self, ctx, id, voted):
+        fr = self.feature_requests.find_by(chat_id=ctx.chat_id, id=id)
+        if not fr:
+            raise ValueError("В этой беседе нет такого предложения.")
+        action = "Поддержать" if voted else "Снять голос за"
+        return f"{action} №{id} «{fr.text}»?"
+
+    @tool(confirm=_vote_preview)
+    async def idea_vote(self, ctx, id: int, voted: bool):
+        """Поддержать предложение этой беседы (true) или отозвать свой голос (false)."""
+        fr = self.feature_requests.find_by(chat_id=ctx.chat_id, id=id)
+        if not fr:
+            raise ValueError("Предложение не найдено.")
+        if set_vote(fr, ctx.user_id, voted):
+            await self.feature_requests.save()
+        return f"Предложение №{id} · голосов {len(fr.votes)}"
+
     @subcommand("", description="Список открытых")
     async def list_default(self, ctx: FeatureContext):
         await self.paginate(ctx, "frs", metadata=_ListState().encode())
@@ -268,24 +295,22 @@ class FeatureRequestFeature(Feature):
     async def cmd_like(self, ctx: FeatureContext, ids: str):
         await self._batch_like(ctx, ids.split())
 
+    def _new_idea(self, ctx, text, message_id, source_id):
+        fr = FeatureRequest(
+            id=max((item.id for item in self.feature_requests), default=0) + 1,
+            author_name=get_from_user(ctx.update).name, text=text, author_id=ctx.user_id,
+            message_id=message_id, chat_id=ctx.chat_id, creation_timestamp=datetime.datetime.now().timestamp(),
+            source_message_id=source_id,
+        )
+        self.feature_requests.add(fr)
+        return fr
+
     @subcommand("<text:rest>", description="Добавить фичу", catchall=True)
     async def add(self, ctx: FeatureContext, text: str):
         if ctx.message is None:
             return
-        msg = ctx.message
-        items = list(self.feature_requests)
-        fr_id = len(items) + 1
-        fr = FeatureRequest(
-            id=fr_id,
-            author_name=msg.from_user.name,
-            text=text,
-            author_id=msg.from_user.id,
-            message_id=msg.message_id,
-            chat_id=msg.chat_id,
-            creation_timestamp=datetime.datetime.now().timestamp(),
-            source_message_id=msg.message_id,
-        )
-        self.feature_requests.add(fr)
+        fr = self._new_idea(ctx, text, ctx.message.message_id, ctx.message.message_id)
+        fr_id = fr.id
         reply = await ctx.reply(
             f"Фича-реквест #{fr_id} добавлен\n"
             f"_Поставь ❤️ реакцию на это сообщение, чтобы лайкнуть_"

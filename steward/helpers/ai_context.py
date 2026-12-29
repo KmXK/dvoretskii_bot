@@ -25,6 +25,7 @@ from steward.helpers.ai_mentions import (
 )
 from steward.helpers.chat_history import HISTORY_ERRORS, in_topic, message_page
 from steward.helpers.media import picture
+from steward.helpers.memory import background
 from steward.helpers.tg_streaming import reply_progress, stream_reply, typing_status
 from steward.helpers.tg_update_helpers import history_text, local_reply, message_text
 from steward.helpers.user_language import language_prompt_for
@@ -504,6 +505,13 @@ async def prepare_dialogue(context, text, handler_name="ai", *, include_photos=T
     messages = await _dialogue_messages(
         context, text, handler_name, include_photos=include_photos, edit_source=edit_source,
     )
+
+    if handler_name == "ai" and context.repository.db.memories:
+        from steward.features.ai import AIFeature
+
+        if context.repository.is_capability_enabled(context.message.chat.id, AIFeature):
+            if saved := background(context.repository, context.message, user_id):
+                messages = [("user", saved), *messages]
 
     prune_expired(context.repository)
     # Stored free text can mention other people and has no reliable chat provenance.

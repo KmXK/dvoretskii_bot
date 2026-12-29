@@ -23,6 +23,7 @@ from steward.framework import (
     on_callback,
     on_message,
     subcommand,
+    tool,
 )
 from steward.helpers.ai_address import BUTLER_ADDRESS, is_direct_request
 from steward.helpers.ai_context import RecordingInput
@@ -123,7 +124,24 @@ class _RouterMessageProxy:
 class VoiceVideoFeature(Feature):
     command = "voice_to_video"
     description = "Сделать видео-ответ из голосового"
-    excluded_from_ai_router = True
+
+    @tool(status="Расшифровываю запись…")
+    async def transcribe_reply(self, ctx):
+        """Расшифровать голосовое или кружок, на который пользователь ответил в этой теме."""
+        source = local_reply(ctx.message)
+        if not source or not same_topic(ctx.message, source):
+            raise ValueError("Ответь на запись в этой теме.")
+        recording = source.voice or source.video_note
+        if not recording or (recording.file_size or 0) > 20 * 1024 * 1024:
+            raise ValueError("Нужно голосовое или кружок до 20 МБ.")
+        path = await self._resolve_audio_path(ctx, recording.file_id)
+        try:
+            result = await transcribe_voice(path, source.from_user.full_name if source.from_user else "Автор")
+            if not result:
+                raise ValueError("Не удалось распознать речь.")
+            return {"transcript": result[:5000], "partial": len(result) > 5000}
+        finally:
+            self._remove_audio_path(path)
 
     VIDEO_OFFSET_KEY = "stupid_video"
     BG_AUDIO_OFFSET_KEY = "lofi_audio"

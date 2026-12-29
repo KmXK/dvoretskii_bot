@@ -2,6 +2,7 @@ import logging
 from typing import Literal
 
 from steward.framework import Feature, FeatureContext, on_init, subcommand, tool
+from steward.helpers import assistant_schedule, history_index, memory
 from steward.helpers.ai import (
     BUTLER_PROMPT,
     Model,
@@ -15,8 +16,9 @@ from steward.helpers.ai_context import (
 )
 from steward.helpers.ai_images import ImageAction, ImageRequest, direct_photo, direct_video, jpeg_part, load_photo
 from steward.helpers.chat_history import read_history
+from steward.helpers.chat_search import Media, search_history
 from steward.helpers.tg_streaming import stream_reply
-from steward.helpers.tg_update_helpers import local_reply, message_text
+from steward.helpers.tg_update_helpers import get_message, local_reply, message_text
 from steward.helpers.thinking import ensure_cached as ensure_thinking_phrases
 
 logger = logging.getLogger(__name__)
@@ -91,6 +93,137 @@ class AIFeature(Feature):
         today 10:00..12:00 или YYYY-MM-DD HH:MM..YYYY-MM-DD HH:MM (Минск). Начало включено.
         Поле link ведёт к оригиналу сообщения, если в этом чате есть ссылки."""
         return await read_history(ctx, count=count, period=period, order=order)
+
+    def _index_preview(self, ctx, enabled):
+        return history_index.preview(ctx, enabled)
+
+    @tool(confirm=_index_preview)
+    async def history_index_set(self, ctx, enabled: bool):
+        """Включить индекс новых сообщений текущей темы или отключить и удалить его. Только по явной просьбе."""
+        return await history_index.configure(ctx, enabled)
+
+    @tool(status="Ищу в переписке…")
+    async def search_messages(self, ctx, query: str = "", author: str = "", period: str = "",
+                              media: Media = "any", limit: int = 8, order: Literal["first", "last"] = "last",
+                              context: int = 2, message_id: int = None, meaning: str = ""):
+        """Поиск в текущей теме. query — все ключевые слова в любом порядке и падеже, «цитата»
+        для точного фрагмента, | между вариантами. author — имя, @username или me. period как
+        в read_messages, для first обязателен. limit 1–20. context 0–5 соседей и цепочка ответов.
+        Для одного сообщения по номеру передай message_id без фильтров. Для поиска по смыслу
+        передай meaning с темой вопроса, query при этом необязательный предварительный фильтр."""
+        return await search_history(ctx, query=query, author=author, period=period, media=media, limit=limit,
+                                    order=order, context=context, message_id=message_id, meaning=meaning)
+
+    @tool(status="Сверяю записи…")
+    async def memory_search(self, ctx, query: str = "", offset: int = 0):
+        """Сохранённые записи текущей темы или лички. Пустой query — все, иначе поиск по смыслу. Листай по next."""
+        return await memory.find(ctx, query, offset)
+
+    def _memory_preview(self, ctx, **args):
+        return memory.preview(ctx, **args)
+
+    @tool(confirm=_memory_preview)
+    async def memory_save(self, ctx, text: str, kind: Literal["fact", "preference", "meme", "agreement"] = "fact",
+                          status: Literal["proposed", "confirmed", "cancelled"] = "confirmed",
+                          event: str = "", expires: str = "", replace_id: int = None):
+        """Явная просьба запомнить или исправить запись. Группа — общая память темы, личка — личная.
+        replace_id только своей записи. Для договорённости передай статус и дату события event, если известна.
+        event и expires — YYYY-MM-DD HH:MM Минск. Без expires хранится до удаления или сутки после события."""
+        return await memory.save(ctx, text=text, kind=kind, status=status, event=event,
+                                 expires=expires, replace_id=replace_id)
+
+    def _forget_preview(self, ctx, id):
+        return f"Забыть запись №{id} «{memory.owned(ctx, id).text}»?"
+
+    @tool(confirm=_forget_preview)
+    async def memory_delete(self, ctx, id: int):
+        """Забыть свою сохранённую запись в этой беседе по номеру."""
+        ctx.repository.db.memories.remove(memory.owned(ctx, id))
+        await ctx.repository.save()
+        return f"Запись №{id} удалена."
+
+    def _schedule_preview(self, ctx, **args):
+        job = assistant_schedule.prepare(ctx, **args)
+        return "Запланировать публикацию в этой теме?\n" + assistant_schedule.describe(job)
+
+    @tool(confirm=_schedule_preview)
+    async def schedule_task(self, ctx, kind: assistant_schedule.Kind, task: str, when: str,
+                            frequency: assistant_schedule.Frequency, change: float = 0):
+        """Повторяющийся отчёт в текущей теме. when — первый запуск YYYY-MM-DD HH:MM Минск.
+        task для crypto — тикер (CAKE), rate — USD/BYN, summary — задание для итогов чата,
+        tasks — список дел, debts — личные долги в личке, poll — Вопрос|Да|Нет,
+        web — публичный вопрос без данных чата, prompt — текст без инструментов.
+        change — разовый сигнал об изменении цены crypto в процентах от первой проверки, например 15 или -5.
+        hourly только для сигнала, остальные не чаще раза в день."""
+        job = assistant_schedule.prepare(ctx, kind, task, when, frequency, change)
+        ctx.repository.db.next_schedule_id += 1
+        ctx.repository.db.delayed_actions.append(job)
+        await ctx.repository.save()
+        return f"Расписание №{job.id} создано.\n{assistant_schedule.describe(job)}"
+
+    @tool(status="Смотрю расписание…")
+    async def scheduled_tasks(self, ctx):
+        """Расписания этой темы, ближайший запуск и результат последнего."""
+        return [{"id": j.id, "mine": j.user_id == ctx.user_id, "task": assistant_schedule.describe(j),
+                 "result": j.last_result} for j in assistant_schedule.jobs(ctx)]
+
+    def _cancel_preview(self, ctx, id):
+        job = assistant_schedule.cancellable(ctx, id)
+        return f"Отменить расписание №{id}?\n{assistant_schedule.describe(job)}"
+
+    @tool(confirm=_cancel_preview)
+    async def cancel_scheduled_task(self, ctx, id: int):
+        """Отменить расписание текущей темы. Доступно автору и администратору."""
+        ctx.repository.db.delayed_actions.remove(assistant_schedule.cancellable(ctx, id))
+        await ctx.repository.save()
+        return f"Расписание №{id} отменено."
+
+    def _poll_preview(self, ctx, question, options, anonymous, multiple):
+        choices = assistant_schedule.poll_items(question, options)
+        mode = "анонимный" if anonymous else "с открытыми голосами"
+        count = "несколько вариантов" if multiple else "один вариант"
+        return f"Создать опрос ({mode}, {count})?\n{question}\n• " + "\n• ".join(choices)
+
+    @tool(confirm=_poll_preview)
+    async def create_poll(self, ctx, question: str, options: str, anonymous: bool = True, multiple: bool = False):
+        """Создать опрос в текущей теме. Варианты раздели символом |. Открытые голоса только по просьбе."""
+        await ctx.bot.send_poll(chat_id=ctx.chat_id, message_thread_id=memory.topic_of(get_message(ctx.update)),
+                                question=question.strip(), options=assistant_schedule.poll_items(question, options),
+                                is_anonymous=anonymous, allows_multiple_answers=multiple)
+        return "Опрос создан."
+
+    def _reply_preview(self, ctx, action, emoji):
+        target = ctx.request_cache.get("reply_target")
+        if not target:
+            raise ValueError("Ответь на нужное сообщение в этой теме.")
+        if action == "pin":
+            if ctx.chat_id >= 0 or not ctx.request_cache.get("chat_manager"):
+                raise ValueError("Закреплять сообщения в группе может администратор.")
+            return f"Закрепить сообщение №{target} без уведомления?"
+        if not emoji.strip() or len(emoji) > 12:
+            raise ValueError("Укажи одну реакцию.")
+        return f"Поставить реакцию {emoji} на сообщение №{target}?"
+
+    @tool(confirm=_reply_preview)
+    async def reply_action(self, ctx, action: Literal["react", "pin"], emoji: str = ""):
+        """Реакция бота или закрепление только сообщения, на которое ответил автор. Для react нужен эмодзи."""
+        target = ctx.request_cache["reply_target"]
+        if action == "pin":
+            member = await ctx.bot.get_chat_member(ctx.chat_id, ctx.user_id)
+            if member.status != "creator" and (member.status != "administrator" or not member.can_pin_messages):
+                raise ValueError("Нет разрешения закреплять сообщения.")
+            await ctx.bot.pin_chat_message(ctx.chat_id, target, disable_notification=True)
+            return "Сообщение закреплено."
+        await ctx.bot.set_message_reaction(ctx.chat_id, target, reaction=[emoji.strip()])
+        return "Реакция поставлена."
+
+    @tool(status="Собираю фотографии…")
+    async def combine_images(self, ctx, prompt: str, first: int, second: int, third: int = None):
+        """Изменить два или три фото вместе. Возьми разные номера только из меток «Фото из сообщения N»."""
+        ids = (first, second) if third is None else (first, second, third)
+        if not prompt.strip() or len(set(ids)) != len(ids):
+            raise ValueError("Нужны описание и разные фотографии.")
+        return ImageRequest("edit", prompt.strip(), first, ids[1:])
 
     @tool(status="Готовлю изображение…")
     async def render_image(self, ctx, action: ImageAction, prompt: str, source_id: int = None):

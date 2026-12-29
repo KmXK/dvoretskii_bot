@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from secrets import token_hex
 from time import monotonic
 
+from steward.data.chat_access import can_manage
 from steward.features.admin_stats import agent_question, deliver_stats
 from steward.features.ai import AIFeature, ask_streaming, search_web
 from steward.features.remind import RemindFeature
@@ -27,6 +28,7 @@ from steward.features.gif import GifResult
 from steward.helpers.analytics_chart import ChartReport
 from steward.helpers.chat_history import message_link, request_time
 from steward.helpers.limiter import Duration, check_limit
+from steward.helpers.memory import topic_of
 from steward.helpers.media import picture, video_attachment
 from steward.helpers.openai_provider import FunctionSession, function_schema
 from steward.helpers.tg_streaming import reply_progress
@@ -34,7 +36,7 @@ from steward.helpers.tg_update_helpers import get_from_user, local_reply, matche
 
 logger = logging.getLogger(__name__)
 ROUTER_PROMPT = get_prompt("router")
-MAX_STEPS = 6
+MAX_STEPS = 8
 MAX_PENDING = 100
 CONFIRM_TTL = 300
 ACCESS_CHANGED = "Доступ к данным изменился. Повтори запрос."
@@ -47,6 +49,16 @@ WEB_REQUEST = re.compile(
     r"(?:(?:за|по)гугли(?:те)?|(?:поищи|найди|проверь|посмотри)(?:те)?(?:\s+это)?"
     r"(?:,?\s+пожалуйста,?)?\s+(?:в\s+(?:интернете|инете|сети|гугле)|по\s+сети|онлайн))\b", re.I,
 )
+FIND_HISTORY = re.compile(
+    r"\b(?:найди|поищи|отыщи|вспомни|ищи)\b.{0,80}\b(?:в (?:чате|переписке|истории)|сообщени\w*|где я|когда мы)\b",
+    re.I | re.S,
+)
+HISTORY_ACTIONS = {
+    "reminder_create": r"напомни(?:те)?|(?:создай|поставь|добавь) напоминани\w*",
+    "todo_add": r"добавь (?:в )?(?:задач\w*|туду|todo)",
+    "memory_save": r"запомни|зафиксируй|сохрани в памяти",
+    "create_poll": r"(?:создай|сделай|запусти) (?:опрос|голосование)",
+}
 HISTORY_REQUEST = re.compile(
     r"\b(?:контекст\w* (?:диалог|переписк|чат)\w*|(?:последн\w* )?\d+ сообщени\w*"
     r"|(?:проч[ит]\w*|почита\w*|перечит\w*|посмотр\w*|изуч\w*|учти|по)\b.{0,50}?"
@@ -68,6 +80,13 @@ CONTROLS = {
 }
 
 
+async def _check_manager(ctx, name, args):
+    if name in ("history_index_set", "cancel_scheduled_task") or (
+        name == "reply_action" and args["action"] == "pin"
+    ):
+        ctx.request_cache["chat_manager"] = await can_manage(ctx.repository, ctx.bot, ctx.user_id, ctx.chat_id)
+
+
 def check_ai_limit(user_id):
     check_limit("ai_router", 15, Duration.MINUTE)
     check_limit("ai_router_user", 5, 30 * Duration.SECOND, name=str(user_id))
@@ -79,7 +98,7 @@ def _web_mode(ctx, question):
     if not is_original_request(ctx):
         return "auto"
     reply = local_reply(ctx.message)
-    if HISTORY_REQUEST.search(question):
+    if HISTORY_REQUEST.search(question) or FIND_HISTORY.search(question):
         if WEB_INTENT.search(question):
             return "history"
         if reply and same_topic(ctx.message, reply):
@@ -130,6 +149,11 @@ class Proposal:
     user_id: int
     chat_id: int
     expires: float
+    reads: tuple[str, ...] = ()
+    topic: int | None = None
+    source: int | None = None
+    reply_target: int | None = None
+    targets: tuple = ()
 
 
 class AiRouterHandler(Feature):
@@ -189,7 +213,12 @@ class AiRouterHandler(Feature):
 
         # The existing reminder dialogue owns poster parsing, drafts and confirmations.
         summary = SUMMARY_REQUEST.fullmatch(question)
-        if summary or re.match(r"напомни(?:те)?\b", question, re.I):
+        if summary and not local_reply(ctx.message) and not ctx.message.forward_origin:
+            reminder = next((h for h in self._handlers if isinstance(h, RemindFeature)), None)
+            if not reminder or not reminder._forward_batch(ctx):
+                summary = None
+        if summary or (re.match(r"напомни(?:те)?\b", question, re.I)
+                       and not (FIND_HISTORY.search(question) or HISTORY_REQUEST.search(question))):
             if ctx.message.forward_origin:
                 return False
             feature = next((h for h in self._handlers if isinstance(h, RemindFeature)), None)
@@ -254,6 +283,9 @@ class AiRouterHandler(Feature):
     async def _run(self, ctx, question, progress, source) -> ImageRequest | None:
         if await self._repeat_source(ctx, question, progress):
             return
+        reply = local_reply(ctx.message)
+        if reply and same_topic(ctx.message, reply) and is_original_request(ctx):
+            ctx.request_cache["reply_target"] = reply.id
         web_mode = _web_mode(ctx, question)
         if web_mode == "explicit":
             sent = await search_web(ctx, question, progress)
@@ -284,6 +316,7 @@ class AiRouterHandler(Feature):
         decision = await self.plan(
             ctx, history, progress, session, candidates, web_mode,
             available=lambda: self._available(ctx), allow_image=is_original_request(ctx),
+            original=question if is_original_request(ctx) else "",
         )
         if isinstance(decision, ImageRequest):
             return decision
@@ -338,9 +371,14 @@ class AiRouterHandler(Feature):
 
     @staticmethod
     async def plan(ctx, history, progress, session, candidates, web_mode, *, available, allow_image,
-                   instructions_prompt=ROUTER_PROMPT, query_model=None):
+                   instructions_prompt=ROUTER_PROMPT, query_model=None, original=""):
         used = set()
         history_note = None
+        authorized = {name for name, pattern in HISTORY_ACTIONS.items()
+                      if re.search(rf"\b(?:{pattern})\b", original, re.I)}
+        if re.search(r"\bне (?:надо |нужно )?(?:напом|запом|созда|сохран|постав|добав|дела|став|запуска)", original, re.I):
+            authorized.clear()
+        history_tool = "search_messages" if FIND_HISTORY.search(original) else "read_messages"
         source_row = None
         clock = f"Время запроса в Минске: {request_time(ctx.message):%Y-%m-%d %H:%M %a}."
 
@@ -353,20 +391,22 @@ class AiRouterHandler(Feature):
             offered = available()
             need_history = web_mode == "history" and history_note is None
             if history_note is not None or web_mode == "dialogue":
-                # The transcript cannot enable any feature or opt into web search.
-                offered = {}
+                # Only the original request can allow a specific confirmed proposal after history.
+                offered = {k: v for k, v in offered.items() if history_note is not None
+                           and k in authorized and v[1].confirm is not None and web_mode != "history"}
             elif need_history:
-                if "read_messages" not in offered:
+                if history_tool not in offered:
                     return {"text": "Чтение переписки в этом чате недоступно. Проверь /settings."}
-                offered = {"read_messages": offered["read_messages"]}
+                offered = {history_tool: offered[history_tool]}
             if not allow_image:
                 offered.pop("render_image", None)
+                offered.pop("combine_images", None)
             allow_search = web_mode in ("auto", "dialogue") and not used
             allow_chat = web_mode in ("auto", "disabled") and not used
             required = need_history or web_mode == "dialogue"
             instructions = clock
             if need_history:
-                instructions += " Сначала вызови read_messages с запрошенной выборкой, чтобы уточнить тему поиска."
+                instructions += f" Сначала вызови {history_tool} с запрошенной выборкой, чтобы уточнить тему поиска."
             elif web_mode == "history":
                 allow_search = True
                 instructions += (
@@ -415,10 +455,18 @@ class AiRouterHandler(Feature):
                 feature, tool = current[name]
                 args = tool.arguments(args)
                 if tool.confirm is not None:
+                    ctx.request_cache.pop("proposal_targets", None)
+                    await _check_manager(ctx, name, args)
+                    if source_row:
+                        ctx.request_cache["agent_source"] = source_row["id"]
                     preview = tool.preview(feature, ctx, args)
                     if not preview or len(preview) > 3500:
                         raise ValueError("Не удалось показать действие. Уточни запрос.")
-                    return Proposal(name, args, preview, ctx.user_id, ctx.chat_id, monotonic() + CONFIRM_TTL)
+                    return Proposal(name, args, preview, ctx.user_id, ctx.chat_id, monotonic() + CONFIRM_TTL,
+                                    tuple(used), topic_of(ctx.message),
+                                    ctx.request_cache.get("agent_source", ctx.message.id),
+                                    ctx.request_cache.get("reply_target"),
+                                    ctx.request_cache.get("proposal_targets", ()))
                 used.add(name)
                 progress.status = tool.status
                 try:
@@ -432,15 +480,20 @@ class AiRouterHandler(Feature):
                     return data
                 observation = json.dumps(data, ensure_ascii=False, allow_nan=False)
                 # read_messages budgets the whole transcript before encoding, preserving valid JSON.
-                if name == "read_messages":
+                if name in ("read_messages", "search_messages"):
                     history_note = ""
                     if data["partial"]:
                         history_note = f"Прочитано сообщений: {data['returned']}. " + " ".join(data["limitations"]) + "\n\n"
                     if not data["returned"]:
+                        authorized.clear()
                         web_mode = "disabled"
-                    if (data["requested"] == 1 and data["returned"] == 1
+                    if ((name == "search_messages" or data["requested"] == 1) and data["returned"] == 1
                             and not data["partial"] and data["messages"][0].get("link")):
                         source_row = data["messages"][0]
+                elif name == "transcribe_reply":
+                    history_note = ""
+                    web_mode = "disabled"
+                    authorized.clear()
                 elif len(observation) > 6000:
                     observation = observation[:6000] + "… (результат сокращён)"
             except ValueError as exc:
@@ -486,13 +539,22 @@ class AiRouterHandler(Feature):
         if action != "ok":
             await ctx.edit("Отменено", markdown=False)
             return
-        target = self._available(ctx).get(pending.name)
-        if target is None:
+        allowed = self._available(ctx)
+        target = allowed.get(pending.name)
+        msg = ctx.callback_query.message
+        topic = topic_of(msg)
+        ctx.request_cache["agent_source"] = pending.source
+        ctx.request_cache["reply_target"] = pending.reply_target
+        if target is None or topic != pending.topic or not set(pending.reads).issubset(allowed):
             await ctx.edit("Действие больше недоступно.", markdown=False)
             return
         feature, tool = target
         try:
-            if tool.preview(feature, ctx, pending.args) != pending.preview:
+            await _check_manager(ctx, pending.name, pending.args)
+            if not {pending.name, *pending.reads}.issubset(self._available(ctx)):
+                raise ValueError(ACCESS_CHANGED)
+            if (tool.preview(feature, ctx, pending.args) != pending.preview
+                    or ctx.request_cache.get("proposal_targets", ()) != pending.targets):
                 raise ValueError("Данные изменились. Повтори запрос.")
             result = await tool.func(feature, ctx, **pending.args)
         except ValueError as exc:

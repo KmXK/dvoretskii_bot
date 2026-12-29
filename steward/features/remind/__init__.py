@@ -1,7 +1,9 @@
+from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Literal
 
-from steward.delayed_action.reminder import ReminderDelayedAction
+from steward.delayed_action.reminder import ReminderDelayedAction, ReminderGenerator
+from steward.helpers.memory import future
 from steward.features.reminder_dialogue import ReminderDialogue
 from steward.framework import (
     Feature,
@@ -13,7 +15,7 @@ from steward.framework import (
     tool,
 )
 from steward.helpers.reminder_request import format_completed, format_reminder, preview_text, parse_reminder_request
-from steward.helpers.reminder_time import MissingReminderClock, parse_reminder_time
+from steward.helpers.reminder_time import MINSK, MissingReminderClock, parse_reminder_time
 
 
 class RemindFeature(ReminderDialogue):
@@ -119,6 +121,63 @@ class RemindFeature(ReminderDialogue):
             (a for a in self.delayed_actions if isinstance(a, ReminderDelayedAction) and a.chat_id == chat_id),
             key=lambda r: r.generator.next_fire,
         )
+
+    def _mine(self, ctx, id):
+        for item in self._active_reminders(ctx.chat_id):
+            if item.id == id and item.user_id == ctx.user_id:
+                return item
+        raise ValueError("Активное напоминание с таким номером у тебя не найдено.")
+
+    def _create_preview(self, ctx, when, text):
+        if not text.strip():
+            raise ValueError("Укажи текст напоминания.")
+        return f"Напомнить {future(when):%d.%m.%Y в %H:%M} по Минску?\n{text.strip()}"
+
+    @tool(confirm=_create_preview)
+    async def reminder_create(self, ctx, when: str, text: str):
+        """Создать напоминание в этой беседе. when — точная дата YYYY-MM-DD HH:MM по Минску."""
+        at = future(when).astimezone(timezone.utc)
+        reminder = await self.store_reminder(ctx, ReminderGenerator(at), text.strip(),
+                                             ctx.request_cache.get("agent_source"), receipt=False)
+        return f"Напоминание №{reminder.id} · {when} по Минску\n{reminder.text}"
+
+    def _change(self, ctx, id, when, text):
+        old = self._mine(ctx, id)
+        new = deepcopy(old)
+        if when:
+            new.generator.next_fire = future(when).astimezone(timezone.utc)
+            new.generator.skip_to_allowed_day()
+        if text.strip():
+            new.text = text.strip()
+        if new == old:
+            raise ValueError("Укажи новый текст или время.")
+        return old, new
+
+    @staticmethod
+    def _full_label(item):
+        return f"№{item.id} · {item.generator.next_fire.astimezone(MINSK):%d.%m.%Y %H:%M} Минск · {item.text}"
+
+    def _update_preview(self, ctx, **args):
+        old, new = self._change(ctx, **args)
+        return f"Изменить напоминание №{old.id}?\n{self._full_label(old)}\n→ {self._full_label(new)}"
+
+    @tool(confirm=_update_preview)
+    async def reminder_update(self, ctx, id: int, when: str = "", text: str = ""):
+        """Изменить своё напоминание. when — YYYY-MM-DD HH:MM по Минску. Пустое поле оставь без изменений."""
+        old, new = self._change(ctx, id, when, text)
+        old.generator, old.text = new.generator, new.text
+        await ctx.repository.save()
+        return f"Изменено · {format_reminder(old)}"
+
+    def _remove_preview(self, ctx, id):
+        return f"Удалить напоминание?\n{self._full_label(self._mine(ctx, id))}"
+
+    @tool(confirm=_remove_preview)
+    async def reminder_delete(self, ctx, id: int):
+        """Удалить своё активное напоминание по номеру."""
+        self.delayed_actions.remove(self._mine(ctx, id))
+        await self.delayed_actions.save()
+        return f"Напоминание №{id} удалено."
 
     @tool(status="Смотрю напоминания…")
     async def chat_reminders(self, ctx: FeatureContext, status: Literal["active", "completed"] = "active",

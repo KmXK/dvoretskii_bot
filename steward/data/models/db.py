@@ -18,6 +18,7 @@ import steward.delayed_action.bill_incomplete_nudge  # noqa: F401
 import steward.delayed_action.curse_punishment_digest  # noqa: F401
 from steward.helpers.class_mark import try_get_class_by_mark
 import steward.delayed_action.holiday_fetch  # noqa: F401
+import steward.delayed_action.assistant  # noqa: F401
 import steward.delayed_action.recap  # noqa: F401
 
 from .army import Army
@@ -63,6 +64,7 @@ from .tennis import TennisMatch, TennisSession
 from .todo_item import TodoItem
 from .user import User
 from .user_fact import UserFact
+from .memory import Memory
 
 
 @dataclass
@@ -109,6 +111,10 @@ class Database:
     avatar_watches: list[AvatarWatch] = field(default_factory=list)
     banned_users: list[BannedUser] = field(default_factory=list)
     birthdays: list[Birthday] = field(default_factory=list)
+    memories: list[Memory] = field(default_factory=list)
+    next_memory_id: int = 1
+    next_schedule_id: int = 1
+    history_indexes: dict[str, str] = field(default_factory=dict)
     user_facts: list[UserFact] = field(default_factory=list)
     fuck_assets: list[FuckAsset] = field(default_factory=list)
     pet_homes: dict[str, PetHome] = field(default_factory=dict)

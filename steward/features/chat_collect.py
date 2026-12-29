@@ -4,7 +4,9 @@ from datetime import datetime, timezone
 
 from steward.data.models.chat import Chat
 from steward.data.models.user import User
+from steward.delayed_action.assistant import AssistantTask
 from steward.framework import Feature, FeatureContext, collection, on_init, on_message
+from steward.helpers import history_index
 from steward.helpers.avatars import has_cached_avatar, try_fetch_from_bot
 
 logger = logging.getLogger(__name__)
@@ -53,6 +55,10 @@ class ChatCollectFeature(Feature):
 
         asyncio.create_task(_do())
 
+    async def message_edited(self, context):
+        await history_index.observe(context.repository, context.message)
+        return False
+
     @on_message
     async def collect(self, ctx: FeatureContext) -> bool:
         if ctx.message is None:
@@ -60,6 +66,10 @@ class ChatCollectFeature(Feature):
         message = ctx.message
         chat_id = message.chat.id
         changed = False
+        await history_index.observe(ctx.repository, message)
+        for job in ctx.repository.db.delayed_actions:
+            if isinstance(job, AssistantTask) and job.kind == "summary" and job.chat_id == chat_id:
+                job.latest_id = max(job.latest_id, message.id)
 
         if chat_id not in self._chat_ids:
             existing_chat = next((c for c in self.chats if c.id == chat_id), None)

@@ -16,7 +16,9 @@ from datetime import datetime
 from typing import Any
 
 from steward.data.models.bill_v2 import (
+    BillItemAssignment,
     BillItemSuggestion,
+    BillTransaction,
     BillPaymentV2,
     BillPerson,
     BillV2,
@@ -39,7 +41,8 @@ from steward.framework import (
     wizard,
 )
 from steward.framework import text as tg
-from steward.helpers.bills_money import minor_from_float, minor_to_display
+from steward.helpers.tg_update_helpers import get_from_user
+from steward.helpers.bills_money import CURRENCY_SYMBOLS, minor_from_float, minor_to_display
 from steward.helpers.bills_notifications import send_bill_notification
 from steward.helpers.bills_person_match import match_name, update_chat_last_seen
 
@@ -537,6 +540,79 @@ class BillsFeature(Feature):
             bills = []
         bills.sort(key=lambda b: (b.closed, -b.id))
         return person, is_admin, bills
+
+    def _agent_people(self, ctx, names):
+        people = self._visible_persons(ctx.chat_id, ctx.user_id)
+        users = self._users()
+        resolved = {}
+        for name in names.split(","):
+            person, _ = match_name(name.strip().lstrip("@"), people, users, ctx.user_id, ctx.chat_id,
+                                   **self._match_kwargs(ctx.user_id, ctx.chat_id))
+            if not name.strip() or not person or person.telegram_id == ctx.user_id:
+                raise ValueError(f"Уточни участника «{name.strip()}» по @username. Не включай себя.")
+            resolved[person.id] = person
+        ctx.request_cache["proposal_targets"] = tuple((p.id, p.telegram_id) for p in resolved.values())
+        return list(resolved.values())
+
+    @staticmethod
+    def _amount(amount, currency):
+        if currency not in CURRENCY_SYMBOLS or not 0.01 <= amount <= 100000000:
+            raise ValueError("Проверь сумму и валюту (BYN, RUB, USD, EUR, UAH).")
+        minor = minor_from_float(amount)
+        if minor / 100 != amount:
+            raise ValueError("Укажи не более двух знаков после запятой.")
+        return minor
+
+    def _expense_preview(self, ctx, title, amount, participants, currency, include_me):
+        if not title.strip() or len(title) > 100 or len(participants) > 400:
+            raise ValueError("Нужны короткое название расхода и список участников.")
+        minor = self._amount(amount, currency)
+        others = self._agent_people(ctx, participants)
+        names = (["я"] if include_me else []) + [p.display_name for p in others]
+        return (f"Создать черновик счёта «{title}»? Вы заплатили {minor_to_display(minor, currency)}.\n"
+                f"Разделить поровну между {len(names)} участниками · " + ", ".join(names))
+
+    @tool(confirm=_expense_preview)
+    async def expense_create(self, ctx, title: str, amount: float, participants: str, currency: str = "BYN",
+                             include_me: bool = True):
+        """Свой расход, разделённый поровну. participants — конкретные имена других участников
+        счетов через запятую. Уточни неизвестных, не угадывай состав. Создаёт черновик для распределения."""
+        others = self._agent_people(ctx, participants)
+        minor = self._amount(amount, currency)
+        user = get_from_user(ctx.update)
+        me, _ = self.repository.get_or_create_bill_person(ctx.user_id, user.full_name, user.username)
+        debtors = ([me.id] if include_me else []) + [p.id for p in others]
+        tx = BillTransaction(str(uuid.uuid4()), title.strip(), me.id, minor,
+                             assignments=[BillItemAssignment(1, debtors)], added_by_person_id=me.id, source="ai")
+        state = _SessionState("confirm", title.strip(), ctx.chat_id, ctx.user_id,
+                              currency=currency, parsed_transactions=[tx])
+
+        async def send(text, *, keyboard=None):
+            await ctx.send_to(ctx.chat_id, text, keyboard=keyboard,
+                              reply_to_message_id=ctx.request_cache.get("agent_source"))
+
+        await self._save_bill(ctx.bot, state, user, send_callback=send)
+        return f"Создан черновик «{title}». Проверь распределение перед публикацией."
+
+    def _payment_preview(self, ctx, amount, recipient, currency):
+        minor = self._amount(amount, currency)
+        if "," in recipient:
+            raise ValueError("Укажи одного получателя.")
+        person, = self._agent_people(ctx, recipient)
+        if not person.telegram_id:
+            raise ValueError("Для подтверждения нужен получатель с Telegram.")
+        return (f"Записать уже сделанный перевод {minor_to_display(minor, currency)} "
+                f"для {person.display_name} и запросить подтверждение получателя? Деньги не переводятся.")
+
+    @tool(confirm=_payment_preview, private=True)
+    async def payment_record(self, ctx, amount: float, recipient: str, currency: str = "BYN"):
+        """Отметить уже сделанный пользователем перевод одному участнику счетов. Только в личке."""
+        self._payment_preview(ctx, amount, recipient, currency)
+        person, = self._agent_people(ctx, recipient)
+        user = get_from_user(ctx.update)
+        me, _ = self.repository.get_or_create_bill_person(ctx.user_id, user.full_name, user.username)
+        result = await self._register_payment(ctx.bot, me, person, self._amount(amount, currency), currency, ctx.chat_id)
+        return "Платёж учтён." if result["auto_confirmed"] else "Платёж записан. Ожидаю подтверждения получателя."
 
     @tool(private=True, status="Сверяю расчёты…")
     async def my_debts(self, ctx: FeatureContext):

@@ -79,7 +79,7 @@ class ReminderDialogue(Feature):
             reminder.confirmation_message_id = sent.message_id
             await ctx.repository.save()
 
-    async def store_reminder(self, ctx, generator, text, source_id):
+    async def store_reminder(self, ctx, generator, text, source_id, *, receipt=True):
         db = ctx.repository.db
         reminder = ReminderDelayedAction(
             id=next_reminder_id(db.delayed_actions, db.completed_reminders), chat_id=ctx.chat_id,
@@ -88,7 +88,9 @@ class ReminderDialogue(Feature):
         )
         db.delayed_actions.append(reminder)
         await ctx.repository.save()
-        await self._receipt(ctx, reminder)
+        if receipt:
+            await self._receipt(ctx, reminder)
+        return reminder
 
     @on_callback("remind:snooze", schema="<delay:literal[10|day]>|<rid:int>")
     async def snooze(self, ctx: FeatureContext, delay: str, rid: int):

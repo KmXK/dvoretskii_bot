@@ -81,6 +81,7 @@ class ImageRequest:
     action: ImageAction
     prompt: str
     source_id: int | None = None
+    additional: tuple[int, ...] = ()
 
 
 def jpeg_part(data: bytes):
@@ -164,6 +165,11 @@ async def draw(progress, request: ImageRequest, sources: EditSources):
         if mid not in sources.images:
             return await progress.finish("Не вижу подходящего исходного фото. Уточни, какую картинку изменить.")
         reference = sources.images[mid]
+        if request.additional:
+            references = [reference, *(sources.images.get(i) for i in request.additional)]
+            if not all(references):
+                return await progress.finish("Не вижу все исходные фото. Пришли их ещё раз в этой теме.")
+            reference = references
         if not reference:
             return await progress.finish("Не удалось открыть фото. Пришли его ещё раз в JPEG, PNG или WebP до 8 МБ.")
     if error := progress.publish_error():

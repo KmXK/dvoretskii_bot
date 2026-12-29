@@ -260,7 +260,7 @@ class FunctionSession:
         self.items.append({"type": "function_call_output", "call_id": self.call_id, "output": observation})
 
 
-async def generate_image(prompt: str, reference: bytes | None = None) -> bytes | None:
+async def generate_image(prompt: str, reference: bytes | list[bytes] | None = None) -> bytes | None:
     """One image per explicit request. Only retry a rejected key, never a timed-out job."""
     keys = configured_keys()
     if not keys:
@@ -276,7 +276,9 @@ async def generate_image(prompt: str, reference: bytes | None = None) -> bytes |
                 if reference is None:
                     result = await client.images.generate(**options)
                 else:
-                    result = await client.images.edit(image=("source.jpg", reference, "image/jpeg"), **options)
+                    files = ([(f"source{i}.jpg", data, "image/jpeg") for i, data in enumerate(reference)]
+                             if isinstance(reference, list) else ("source.jpg", reference, "image/jpeg"))
+                    result = await client.images.edit(image=files, **options)
                 return base64.b64decode(result.data[0].b64_json, validate=True)
         except Exception as exc:
             status = getattr(exc, "status_code", None)
