@@ -215,7 +215,7 @@ class AiRouterHandler(Feature):
             except TimeoutError:
                 logger.warning("Agent timeout stage=%s limit=%ss", stage, limit, exc_info=True)
                 if not progress.finished:
-                    await progress.finish("Не успел обработать запрос. Попробуй ещё раз чуть позже.")
+                    await progress.finish("Не успел обработать запрос. Попробуй чуть позже.")
             except Exception:
                 logger.exception("Agent request failed")
                 if not progress.finished:
