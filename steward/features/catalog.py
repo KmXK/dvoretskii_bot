@@ -213,6 +213,7 @@ WEB_GAMES = {
     "spy": WebGame("steward.spy.http", "spy/SpyPage.jsx", "Шпион — комнаты по коду, тайные роли и голосование", introduced="2026-12-14"),
     "poker": WebGame("steward.poker.http", "pages/PokerPage.jsx", "Покерные столы, приглашения и статистика игроков"),
     "boardgames": WebGame("steward.boardgames.http", "pages/BoardGamesPage.jsx", "Комнаты шахмат и шашек и приглашения в чат"),
+    "durak": WebGame("steward.durak.http", "pages/DurakPage.jsx", "Подкидной и переводной дурак на обезьянки"),
     "blackjack": WebGame("steward.blackjack.http", "pages/BlackjackPage.jsx", "Блэкджек в реальном времени через WebSocket"),
     "mafia": WebGame("steward.mafia.http", "mafia/MafiaPage.jsx", "Мафия — комнаты, тайная раздача ролей и заметки ведущего", introduced="2026-12-14"),
     "casino": WebGame("steward.casino.http", "pages/CasinoPage.jsx", "Игры на манки, бонусы, баланс и достижения"),

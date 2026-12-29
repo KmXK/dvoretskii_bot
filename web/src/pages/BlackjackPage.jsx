@@ -1,45 +1,11 @@
+import { CardRoomTitle, PlayingCard } from './CardRoom'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
+import { AnimatePresence, motion as Motion, MotionConfig } from 'framer-motion'
 import {
   Bot, Coins, Crown, Play, RefreshCw, Spade, Users, Volume2, VolumeX,
 } from 'lucide-react'
 import { useAuth } from '../context/useAuth'
 import useCasinoSounds from '../hooks/useCasinoSounds'
-
-const SUIT_SYMBOL = { h: '♥', d: '♦', c: '♣', s: '♠', '?': '•' }
-
-function Card({ card }) {
-  const hidden = card?.rank === '?' || card?.suit === '?'
-  if (hidden) {
-    return (
-      <div className="w-12 h-16 rounded-lg bg-gradient-to-br from-blue-700 to-blue-900 border border-blue-500/40 flex items-center justify-center text-blue-200 text-xs font-bold">
-        BJ
-      </div>
-    )
-  }
-  const isRed = card.suit === 'h' || card.suit === 'd'
-  return (
-    <div className={`w-12 h-16 rounded-lg bg-white border border-zinc-300 flex flex-col items-center justify-center ${isRed ? 'text-red-500' : 'text-zinc-900'}`}>
-      <span className="text-sm font-bold leading-none">{card.rank}</span>
-      <span className="text-xs leading-none">{SUIT_SYMBOL[card.suit]}</span>
-    </div>
-  )
-}
-
-function AnimatedTableCard({ card, revealSeed }) {
-  const hidden = card?.rank === '?' || card?.suit === '?'
-  return (
-    <motion.div
-      key={`${revealSeed}-${card?.rank}-${card?.suit}`}
-      initial={{ opacity: 0, y: -10, rotateY: hidden ? 0 : 110 }}
-      animate={{ opacity: 1, y: 0, rotateY: 0 }}
-      transition={{ duration: 0.35, ease: 'easeOut' }}
-      style={{ transformStyle: 'preserve-3d' }}
-    >
-      <Card card={card} />
-    </motion.div>
-  )
-}
 
 function Lobby({ rooms, send, monkeyBalance }) {
   const [name, setName] = useState('')
@@ -64,20 +30,7 @@ function Lobby({ rooms, send, monkeyBalance }) {
 
   return (
     <div className="max-w-md mx-auto">
-      <div className="flex items-start justify-between gap-3 mb-5">
-        <div>
-          <h1 className="font-display text-2xl font-extrabold tracking-tight text-white flex items-center gap-2">
-            <Spade size={22} className="text-gold" strokeWidth={2} fill="currentColor" />
-            Блэкджек
-          </h1>
-          <p className="text-spotify-text text-sm mt-0.5">Играй против ботов и реальных игроков</p>
-        </div>
-        {Number.isFinite(monkeyBalance) && (
-          <span className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-spotify-green/15 px-3 py-1.5 text-sm font-semibold text-spotify-green tabular-nums">
-            {monkeyBalance} 🐵
-          </span>
-        )}
-      </div>
+      <CardRoomTitle title="Блэкджек" balance={monkeyBalance} />
 
       <div className="rounded-2xl border border-white/5 bg-spotify-gray p-4 mb-4">
         <p className="text-xs font-bold uppercase tracking-[0.08em] text-spotify-text mb-3">Создать комнату</p>
@@ -126,14 +79,14 @@ function Lobby({ rooms, send, monkeyBalance }) {
             Обезьянки → фишки
           </label>
         </div>
-        <motion.button
+        <Motion.button
           whileTap={{ scale: 0.98 }}
           onClick={create}
           className="w-full flex items-center justify-center gap-2 rounded-xl bg-gold py-2.5 text-sm font-semibold text-spotify-black transition-colors hover:bg-gold-2"
         >
           <Play size={16} strokeWidth={2.5} />
           Создать
-        </motion.button>
+        </Motion.button>
       </div>
 
       <div className="rounded-2xl border border-white/5 bg-spotify-gray p-4">
@@ -142,14 +95,14 @@ function Lobby({ rooms, send, monkeyBalance }) {
             <Users size={14} strokeWidth={2} />
             Комнаты
           </p>
-          <motion.button
+          <Motion.button
             whileTap={{ scale: 0.9, rotate: -90 }}
             onClick={() => send({ type: 'list_rooms' })}
             className="text-spotify-text hover:text-white transition-colors"
             aria-label="Обновить"
           >
             <RefreshCw size={16} strokeWidth={2} />
-          </motion.button>
+          </Motion.button>
         </div>
         <div className="flex flex-col gap-2">
           {rooms.length === 0 && (
@@ -160,7 +113,7 @@ function Lobby({ rooms, send, monkeyBalance }) {
           )}
           <AnimatePresence initial={false}>
             {rooms.map((r, i) => (
-              <motion.div
+              <Motion.div
                 key={r.id}
                 layout
                 initial={{ opacity: 0, y: 12 }}
@@ -181,7 +134,7 @@ function Lobby({ rooms, send, monkeyBalance }) {
                     {r.started && <span className="text-gold">В игре</span>}
                   </p>
                 </div>
-                <motion.button
+                <Motion.button
                   whileTap={{ scale: 0.94 }}
                   onClick={() => send({ type: 'join_room', roomId: r.id })}
                   className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
@@ -189,8 +142,8 @@ function Lobby({ rooms, send, monkeyBalance }) {
                   }`}
                 >
                   {r.started ? 'Наблюдать' : 'Войти'}
-                </motion.button>
-              </motion.div>
+                </Motion.button>
+              </Motion.div>
             ))}
           </AnimatePresence>
         </div>
@@ -200,7 +153,6 @@ function Lobby({ rooms, send, monkeyBalance }) {
 }
 
 function WaitingRoom({ room, send, userId, monkeyBalance }) {
-  if (!room) return null
   const isCreator = room.creator_id === userId
   const [showLeave, setShowLeave] = useState(false)
 
@@ -208,21 +160,21 @@ function WaitingRoom({ room, send, userId, monkeyBalance }) {
     <div className="max-w-md mx-auto">
       <AnimatePresence>
         {showLeave && (
-          <motion.div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+          <Motion.div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
             initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
             onClick={() => setShowLeave(false)}>
-            <motion.div
+            <Motion.div
               initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }}
               className="bg-spotify-gray border border-white/10 rounded-2xl p-5 w-full max-w-xs"
               onClick={e => e.stopPropagation()}
             >
               <h3 className="font-display text-white font-extrabold text-base mb-3">Покинуть комнату?</h3>
               <div className="flex gap-2">
-                <motion.button whileTap={{ scale: 0.96 }} onClick={() => setShowLeave(false)} className="flex-1 bg-white/5 hover:bg-white/10 text-white text-sm font-semibold py-2.5 rounded-xl transition-colors">Остаться</motion.button>
-                <motion.button whileTap={{ scale: 0.96 }} onClick={() => send({ type: 'leave_room' })} className="flex-1 bg-red-500/90 hover:bg-red-500 text-white text-sm font-semibold py-2.5 rounded-xl transition-colors">Выйти</motion.button>
+                <Motion.button whileTap={{ scale: 0.96 }} onClick={() => setShowLeave(false)} className="flex-1 bg-white/5 hover:bg-white/10 text-white text-sm font-semibold py-2.5 rounded-xl transition-colors">Остаться</Motion.button>
+                <Motion.button whileTap={{ scale: 0.96 }} onClick={() => send({ type: 'leave_room' })} className="flex-1 bg-red-500/90 hover:bg-red-500 text-white text-sm font-semibold py-2.5 rounded-xl transition-colors">Выйти</Motion.button>
               </div>
-            </motion.div>
-          </motion.div>
+            </Motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
 
@@ -273,14 +225,14 @@ function WaitingRoom({ room, send, userId, monkeyBalance }) {
       </div>
 
       {isCreator ? (
-        <motion.button
+        <Motion.button
           whileTap={{ scale: 0.98 }}
           onClick={() => send({ type: 'start_game' })}
           className="w-full flex items-center justify-center gap-2 rounded-xl bg-gold py-3 text-sm font-semibold text-spotify-black transition-colors hover:bg-gold-2"
         >
           <Play size={16} strokeWidth={2.5} />
           Начать игру
-        </motion.button>
+        </Motion.button>
       ) : (
         <p className="text-spotify-text text-sm text-center py-3">Ждём старта от создателя…</p>
       )}
@@ -306,8 +258,6 @@ function outcomeLabel(outcome) {
 
 function Table({ state, send, userId, onLeave, sound }) {
   const [showLeave, setShowLeave] = useState(false)
-  const [celebration, setCelebration] = useState(null)
-  const [tableFlash, setTableFlash] = useState(null)
   const dealerHiddenRef = useRef(true)
   const safeState = state || {
     myIndex: -1,
@@ -321,24 +271,16 @@ function Table({ state, send, userId, onLeave, sound }) {
   const dealer = safeState.dealer || { cards: [], total: 0 }
   const isShowdown = safeState.phase === 'showdown'
   const myReady = (safeState.readyPlayers || []).includes(userId)
-  const roundSeed = `${safeState.roundNum}-${safeState.phase}`
+  const outcome = me?.result?.outcome
 
+  const revealDelay = .65 + Math.max(0, dealer.cards.length - 2) * .22
   useEffect(() => {
-    if (!isShowdown || !me?.result) return
-    const outcome = me.result.outcome
-    const isPositive = outcome === 'win' || outcome === 'blackjack'
-    if (isPositive) {
-      setCelebration({ outcome, id: `${safeState.roundNum}-${outcome}` })
-    }
-    setTableFlash({ outcome, id: `${safeState.roundNum}-${outcome}-flash` })
-    if (outcome === 'blackjack') sound('blackjack')
-    else if (outcome === 'win') sound('bigWin')
-    else if (outcome === 'push') sound('tick')
-    else sound('lose')
-    const t1 = setTimeout(() => setCelebration(null), 1400)
-    const t2 = setTimeout(() => setTableFlash(null), 900)
-    return () => { clearTimeout(t1); clearTimeout(t2) }
-  }, [isShowdown, me?.result, safeState.roundNum, sound])
+    if (!isShowdown || !outcome) return
+    const timer = setTimeout(() => {
+      sound(({ blackjack: 'blackjack', win: 'bigWin', push: 'tick' })[outcome] || 'lose')
+    }, revealDelay * 1000)
+    return () => clearTimeout(timer)
+  }, [isShowdown, outcome, safeState.roundNum, sound, revealDelay])
 
   useEffect(() => {
     if (!state) return
@@ -355,32 +297,32 @@ function Table({ state, send, userId, onLeave, sound }) {
   return (
     <div className="max-w-md mx-auto">
       <AnimatePresence>
-        {tableFlash && (
-          <motion.div
-            key={tableFlash.id}
+        {isShowdown && outcome && (
+          <Motion.div
+            key={state.roundNum}
             className="fixed inset-0 z-30 pointer-events-none"
             initial={{ opacity: 0 }}
             animate={{ opacity: [0, 0.35, 0] }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.8 }}
+            transition={{ duration: 0.8, delay: revealDelay }}
             style={{
               background:
-                tableFlash.outcome === 'loss'
+                outcome === 'loss'
                   ? 'radial-gradient(circle at center, rgba(239,68,68,0.35), transparent 65%)'
-                  : tableFlash.outcome === 'push'
+                  : outcome === 'push'
                     ? 'radial-gradient(circle at center, rgba(161,161,170,0.28), transparent 65%)'
-                    : tableFlash.outcome === 'blackjack'
+                    : outcome === 'blackjack'
                       ? 'radial-gradient(circle at center, rgba(250,204,21,0.38), transparent 65%)'
-                      : 'radial-gradient(circle at center, rgba(34,197,94,0.35), transparent 65%)',
+                      : 'radial-gradient(circle at center, rgba(247,181,64,0.35), transparent 65%)',
             }}
           />
         )}
       </AnimatePresence>
 
       <AnimatePresence>
-        {celebration && (
-          <motion.div
-            key={celebration.id}
+        {isShowdown && (outcome === 'blackjack' || outcome === 'win') && (
+          <Motion.div
+            key={state.roundNum}
             className="fixed inset-0 z-40 pointer-events-none"
             initial={{ opacity: 1 }}
             animate={{ opacity: 1 }}
@@ -389,27 +331,27 @@ function Table({ state, send, userId, onLeave, sound }) {
             {Array.from({ length: 18 }, (_, i) => {
               const left = 8 + ((i * 5.3) % 84)
               const drift = ((i % 2 === 0 ? 1 : -1) * (14 + (i % 5) * 4))
-              const symbol = celebration.outcome === 'blackjack' ? '🃏' : '✨'
+              const symbol = i % 2 ? '♦' : '✦'
               return (
-                <motion.span
+                <Motion.span
                   key={i}
-                  className="absolute text-lg"
+                  className="absolute text-gold text-lg"
                   style={{ left: `${left}%`, top: '18%' }}
                   initial={{ opacity: 0, y: -10, scale: 0.7 }}
                   animate={{ opacity: [0, 1, 1, 0], y: [0, 190], x: [0, drift], rotate: [0, 240], scale: [0.7, 1, 0.9] }}
-                  transition={{ duration: 1.2, delay: i * 0.025, ease: 'easeOut' }}
+                  transition={{ duration: 1.2, delay: revealDelay + i * 0.025, ease: 'easeOut' }}
                 >
                   {symbol}
-                </motion.span>
+                </Motion.span>
               )
             })}
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
 
       <AnimatePresence>
         {showLeave && (
-          <motion.div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+          <Motion.div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
             initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-4 w-full max-w-xs">
               <p className="text-white text-sm mb-3">Покинуть стол?</p>
@@ -418,7 +360,7 @@ function Table({ state, send, userId, onLeave, sound }) {
                 <button onClick={onLeave} className="flex-1 bg-red-600 text-white text-xs py-2 rounded">Выйти</button>
               </div>
             </div>
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
 
@@ -427,77 +369,55 @@ function Table({ state, send, userId, onLeave, sound }) {
         <button onClick={() => setShowLeave(true)} className="text-red-400 text-xs hover:text-red-300">Выйти</button>
       </div>
 
-      <motion.div
-        className="bg-zinc-900 rounded-xl p-4 mb-3 relative overflow-hidden"
-        animate={{ boxShadow: ['0 0 0px rgba(59,130,246,0)', '0 0 18px rgba(59,130,246,0.2)', '0 0 0px rgba(59,130,246,0)'] }}
-        transition={{ duration: 2.6, repeat: Infinity }}
-      >
-        <motion.div
-          className="absolute inset-0 pointer-events-none"
-          style={{ background: 'radial-gradient(circle at 20% 20%, rgba(34,197,94,0.12), transparent 55%)' }}
-          animate={{ opacity: [0.5, 1, 0.5] }}
-          transition={{ duration: 2.2, repeat: Infinity }}
-        />
-        <p className="text-zinc-400 text-xs mb-2">Дилер: {dealer.total}</p>
-        <div className="flex gap-1.5">
+      <Motion.div className="mc-felt p-4 mb-3">
+        <p className="text-gold text-sm text-center mb-2">Дилер · {dealer.total}</p>
+        <div className="mc-row justify-center">
           {(dealer.cards || []).map((c, i) => (
-            <AnimatedTableCard
-              key={i}
-              card={c}
-              revealSeed={`${roundSeed}-dealer-${i}`}
-            />
+            <PlayingCard key={state.roundNum + ':' + i} {...c}
+                delay={i < 2 ? i * .2 : isShowdown ? .45 + (i - 2) * .22 : 0} />
           ))}
         </div>
-      </motion.div>
+      </Motion.div>
 
-      <div className="bg-zinc-900 rounded-xl p-4 mb-3">
-        <h3 className="text-white text-sm font-semibold mb-2">Игроки</h3>
-        <div className="flex flex-col gap-2">
-          {state.players.map((p, i) => (
-            <div key={p.id} className={`rounded-lg px-3 py-2 ${i === state.currentIndex ? 'bg-yellow-500/15 border border-yellow-400/40' : 'bg-zinc-800'}`}>
-              <div className="flex items-center justify-between">
-                <span className={`text-sm ${i === state.myIndex ? 'text-green-400 font-semibold' : 'text-white'}`}>
-                  {p.name} {p.isBot ? '🤖' : ''}
-                </span>
-                <span className="text-xs text-zinc-400">{p.chips} фишек</span>
-              </div>
-              <div className="flex items-center justify-between mt-1">
-                <span className="text-[11px] text-zinc-500">ставка {p.bet} фишек</span>
-                <span className="text-[11px] text-zinc-500">
-                  {p.busted ? 'перебор' : p.blackjack ? 'блэкджек' : p.done ? 'готов' : 'ходит'}
-                </span>
-              </div>
-              {isShowdown && p.result && (
-                <p className={`text-[11px] mt-1 ${p.result.outcome === 'loss' ? 'text-red-400' : 'text-green-400'}`}>
-                  {outcomeLabel(p.result.outcome)} · выплата {p.result.payout} фишек
-                </p>
-              )}
+      <div className="mc-seats">
+        {state.players.map((p, i) => i !== state.myIndex && (
+          <div key={p.id} className="mc-seat" data-turn={i === state.currentIndex}>
+            <strong className="block truncate text-sm">{p.name}{p.isBot && ' · бот'}</strong>
+            <span className="text-xs text-zinc-400">{p.chips} фишек · {p.bet} в игре</span>
+            <div className="mc-row justify-center my-1">
+              {p.cards?.map((c, j) => (
+                <PlayingCard small key={state.roundNum + ':' + j} {...c}
+                  delay={j < 2 ? j * .2 + .05 : 0} />
+              ))}
             </div>
-          ))}
-        </div>
+            <span className="text-xs text-gold">
+              {isShowdown && p.result
+                ? outcomeLabel(p.result.outcome) + ' · ' + p.result.payout
+                : p.busted ? 'Перебор' : p.blackjack ? 'Блэкджек' : p.done ? 'Готов' :
+                  i === state.currentIndex ? 'Ход' : 'Ждёт'}
+            </span>
+          </div>
+        ))}
       </div>
 
       {me && (
-        <motion.div className="bg-zinc-900 rounded-xl p-4 mb-3"
-          animate={state.currentIndex === state.myIndex ? { boxShadow: ['0 0 0px rgba(250,204,21,0)', '0 0 20px rgba(250,204,21,0.25)', '0 0 0px rgba(250,204,21,0)'] } : {}}
-          transition={{ duration: 1.4, repeat: state.currentIndex === state.myIndex ? Infinity : 0 }}>
+        <Motion.div className="bg-zinc-900 rounded-xl p-4 mb-3"
+          data-turn={state.currentIndex === state.myIndex}
+        >
           <div className="flex items-center justify-between mb-2">
             <h3 className="text-white text-sm font-semibold">Ваши карты</h3>
-            <span className="text-zinc-400 text-xs">ставка {me.bet} фишек</span>
+            <span className="text-zinc-400 text-xs">{me.chips} фишек · {me.bet} в игре</span>
           </div>
-          <div className="flex gap-1.5 mb-2">
+          <div className="mc-row mb-2 justify-center">
             {(me.cards || []).map((c, i) => (
-              <AnimatedTableCard
-                key={i}
-                card={c}
-                revealSeed={`${roundSeed}-me-${i}`}
-              />
+              <PlayingCard key={state.roundNum + ':' + i} {...c}
+                delay={i < 2 ? i * .2 + .1 : 0} />
             ))}
           </div>
           {typeof me.total === 'number' && (
-            <p className="text-zinc-400 text-xs">Сумма: {me.total}</p>
+            <p className="text-gold text-sm text-center">Сумма · {me.total}</p>
           )}
-        </motion.div>
+        </Motion.div>
       )}
 
       {state.lastAction && (
@@ -508,22 +428,22 @@ function Table({ state, send, userId, onLeave, sound }) {
 
       {state.phase === 'playing' && (
         <div className="grid grid-cols-3 gap-2 mb-2">
-          <motion.button whileTap={{ scale: 0.94 }} whileHover={state.actions.includes('hit') ? { scale: 1.02 } : {}}
+          <Motion.button whileTap={{ scale: 0.94 }} whileHover={state.actions.includes('hit') ? { scale: 1.02 } : {}}
             disabled={!state.actions.includes('hit')} onClick={() => send({ type: 'action', action: 'hit' })}
-            className="bg-blue-600 disabled:bg-zinc-700 text-white text-sm font-semibold py-2 rounded-lg">Ещё карту</motion.button>
-          <motion.button whileTap={{ scale: 0.94 }} whileHover={state.actions.includes('stand') ? { scale: 1.02 } : {}}
+            className="bg-blue-600 disabled:bg-zinc-700 text-white text-sm font-semibold py-2 rounded-lg">Ещё карту</Motion.button>
+          <Motion.button whileTap={{ scale: 0.94 }} whileHover={state.actions.includes('stand') ? { scale: 1.02 } : {}}
             disabled={!state.actions.includes('stand')} onClick={() => send({ type: 'action', action: 'stand' })}
-            className="bg-zinc-700 disabled:bg-zinc-800 text-white text-sm font-semibold py-2 rounded-lg">Хватит</motion.button>
-          <motion.button whileTap={{ scale: 0.94 }} whileHover={state.actions.includes('double') ? { scale: 1.02 } : {}}
+            className="bg-zinc-700 disabled:bg-zinc-800 text-white text-sm font-semibold py-2 rounded-lg">Хватит</Motion.button>
+          <Motion.button whileTap={{ scale: 0.94 }} whileHover={state.actions.includes('double') ? { scale: 1.02 } : {}}
             disabled={!state.actions.includes('double')} onClick={() => send({ type: 'action', action: 'double' })}
-            className="bg-yellow-600 disabled:bg-zinc-700 text-black disabled:text-zinc-400 text-sm font-semibold py-2 rounded-lg">Удвоить</motion.button>
+            className="bg-yellow-600 disabled:bg-zinc-700 text-black disabled:text-zinc-400 text-sm font-semibold py-2 rounded-lg">Удвоить</Motion.button>
         </div>
       )}
 
       {state.phase === 'showdown' && (
         <div className="bg-zinc-900 rounded-xl p-4">
           {me?.result && (
-            <motion.div
+            <Motion.div
               initial={{ opacity: 0, y: 10, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               className={`rounded-lg px-3 py-2 mb-3 text-center ${
@@ -544,7 +464,7 @@ function Table({ state, send, userId, onLeave, sound }) {
               <p className="text-zinc-300 text-xs">
                 Ставка: {me.result.bet} · Выплата: {me.result.payout} фишек
               </p>
-            </motion.div>
+            </Motion.div>
           )}
           {!myReady ? (
             <button onClick={() => send({ type: 'ready' })} className="w-full bg-green-600 hover:bg-green-500 text-white font-semibold text-sm py-2.5 rounded-lg">
@@ -581,7 +501,7 @@ export default function BlackjackPage() {
     }
   }, [])
 
-  const connect = useCallback(() => {
+  const connect = useCallback(function reconnect() {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
     const ws = new WebSocket(`${protocol}//${window.location.host}/ws/blackjack`)
     wsRef.current = ws
@@ -635,8 +555,9 @@ export default function BlackjackPage() {
       }
     }
     ws.onclose = () => {
+      if (wsRef.current !== ws) return
       setConnected(false)
-      reconnectRef.current = setTimeout(connect, 2000)
+      reconnectRef.current = setTimeout(reconnect, 2000)
     }
     ws.onerror = () => ws.close()
   }, [initData, send])
@@ -645,37 +566,42 @@ export default function BlackjackPage() {
     connect()
     return () => {
       clearTimeout(reconnectRef.current)
-      wsRef.current?.close()
+      const ws = wsRef.current
+      wsRef.current = null
+      ws?.close()
     }
   }, [connect])
 
   const leave = () => send({ type: 'leave_room' })
 
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="px-4 pt-6 pb-4 max-w-3xl mx-auto">
+    <MotionConfig reducedMotion="user">
+    <Motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="card-room relative">
+      {connected && view !== 'lobby' && <CardRoomTitle title="Блэкджек" lobby={false} />}
       {!connected && <p className="text-spotify-text text-sm text-center py-6">Подключение…</p>}
       <button
         onClick={toggleMute}
-        className="fixed top-4 right-4 z-50 bg-spotify-gray/90 border border-white/10 text-spotify-text hover:text-white rounded-full w-9 h-9 flex items-center justify-center transition-colors"
+        className="absolute top-3 right-3 z-10 bg-spotify-gray/90 border border-white/10 text-spotify-text hover:text-white rounded-full w-9 h-9 flex items-center justify-center transition-colors"
         title={muted ? 'Включить звук' : 'Выключить звук'}
       >
         {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
       </button>
       <AnimatePresence>
         {error && (
-          <motion.div
+          <Motion.div
             initial={{ opacity: 0, y: -10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0 }}
             className="fixed top-4 left-4 right-4 z-50 bg-red-600/90 text-white text-sm rounded-lg px-4 py-2 text-center"
           >
             {error}
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
       {connected && view === 'lobby' && <Lobby rooms={rooms} send={send} monkeyBalance={monkeyBalance} />}
-      {connected && view === 'waiting' && <WaitingRoom room={room} send={send} userId={userId} monkeyBalance={monkeyBalance} />}
+      {connected && view === 'waiting' && room && <WaitingRoom room={room} send={send} userId={userId} monkeyBalance={monkeyBalance} />}
       {connected && view === 'game' && <Table state={state} send={send} userId={userId} onLeave={leave} sound={sound} />}
-    </motion.div>
+    </Motion.div>
+    </MotionConfig>
   )
 }

@@ -27,6 +27,7 @@ const MafiaPage = lazy(() => import('./mafia/MafiaPage'))
 const CasinoPage = lazy(() => import('./pages/CasinoPage'))
 const PokerPage = lazy(() => import('./pages/PokerPage'))
 const BlackjackPage = lazy(() => import('./pages/BlackjackPage'))
+const DurakPage = lazy(() => import('./pages/DurakPage'))
 const BoardGamesPage = lazy(() => import('./pages/BoardGamesPage'))
 const TennisPage = lazy(() => import('./pages/TennisPage'))
 const FeaturesPage = lazy(() => import('./pages/FeaturesPage'))
@@ -69,6 +70,7 @@ export default function App() {
                     <Route path="/" element={<HomePage />} />
                     <Route path="/poker" element={<PokerPage />} />
                     <Route path="/blackjack" element={<BlackjackPage />} />
+                    <Route path="/durak" element={<DurakPage />} />
                     <Route path="/pets" element={<PetsPage />} />
                     <Route path="/belarus" element={<BelarusPage />} />
                     <Route path="/alias" element={<AliasPage />} />

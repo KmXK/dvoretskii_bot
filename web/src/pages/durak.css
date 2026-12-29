@@ -1,0 +1,301 @@
+.dk {
+  --w: clamp(42px, 12vw, 66px);
+  overflow: hidden;
+  font-weight: 700;
+  font-size: 15px;
+}
+.dk-info,
+.dk-options,
+.dk-row,
+.dk-field,
+.dk-art,
+.dk-pairs,
+.dk-hand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.dk h3 {
+  margin: 18px 0 8px;
+}
+.dk p {
+  margin: 12px 0;
+  color: #bdd1c2;
+  font-size: 14px;
+  font-weight: 500;
+}
+.dk button {
+  padding: 11px 8px;
+  border-radius: 14px;
+  background: #102f24;
+  cursor: pointer;
+  border: 1px solid #ffffff36;
+  color: inherit;
+  font-weight: 800;
+  transition: background 0.2s;
+}
+.dk button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.dk button:active:enabled {
+  background: #1b684b;
+}
+.dk-options button {
+  flex: 1;
+}
+.dk-row {
+  width: 100%;
+  margin-bottom: 6px;
+}
+.dk-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  text-align: left;
+}
+.dk-art {
+  height: 156px;
+  justify-content: center;
+  --w: clamp(54px, 18vw, 74px);
+  padding-right: 23px;
+}
+.dk-art .dk-card {
+  margin-right: -23px;
+}
+.dk-card {
+  display: inline-block;
+  position: relative;
+  width: var(--w);
+  height: calc(var(--w) * 1.48);
+
+  border-radius: calc(var(--w) * 0.12);
+  color: #162537;
+  box-shadow:
+    0 3px 9px #001c2180,
+    0 0 0 1px #0001;
+  flex-shrink: 0;
+  text-align: left;
+  vertical-align: middle;
+}
+.dk-enemy,
+.dk-result {
+  text-align: center;
+  margin: 10px auto;
+  overflow-wrap: anywhere;
+}
+.dk-enemy div {
+  --w: 34px;
+  padding: 7px 18px 0 0;
+}
+.dk-enemy .dk-card {
+  margin-right: -16px;
+}
+.dk-info {
+  min-height: 50px;
+}
+.dk-info button {
+  padding: 7px 13px;
+}
+.dk-field {
+  min-height: calc(var(--w) * 4.6);
+  position: relative;
+}
+.dk-stock {
+  text-align: center;
+  font-size: 26px;
+  color: #ffe3a2;
+}
+.dk-stock small {
+  display: block;
+  font: 12px/2 sans-serif;
+  white-space: nowrap;
+}
+.dk-pairs {
+  justify-content: center;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: #edc597;
+}
+.dk-pairs div {
+  position: relative;
+  width: calc(var(--w) * 1.32);
+  height: calc(var(--w) * 2);
+}
+.dk-pairs .dk-card + span {
+  position: absolute;
+  top: 23%;
+  left: 28%;
+}
+.dk-hand {
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0;
+  padding: 24px 0 8px;
+  --w: clamp(52px, 15vw, 80px);
+}
+.dk-hand button {
+  position: relative;
+  background: none;
+  padding: 0;
+  border: none;
+  margin: 0 0 8px;
+  width: calc(var(--w) * 0.67);
+}
+.dk-hand button:last-child {
+  width: var(--w);
+}
+.dk-hand button:enabled .dk-card {
+  box-shadow:
+    0 0 0 2px #ffd17a,
+    0 0 14px #fbc5609c;
+}
+.dk-hand button:enabled:hover,
+.dk-hand button:focus-visible {
+  transform: translateY(-8px);
+}
+@media (max-width: 400px) {
+  .dk {
+    padding: 12px;
+    font-size: 14px;
+  }
+  .dk-pairs {
+    gap: 5px;
+  }
+  .dk-art {
+    height: 152px;
+  }
+}
+.dk-hand button:disabled {
+  opacity: 1;
+}
+.dk-hand button:disabled .dk-card {
+  filter: brightness(0.8);
+}
+
+.dk h2 {
+  margin: 0;
+}
+.dk-seats {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  margin: 6px auto;
+}
+.dk-enemy {
+  flex: 1;
+  min-width: 0;
+  max-width: 145px;
+  margin: 0;
+  padding: 5px 1px;
+  border-radius: 12px;
+  background: #113428;
+  font-size: 12px;
+  transition:
+    background 0.3s,
+    box-shadow 0.3s;
+}
+.dk-enemy[data-active='true'] {
+  background: #624d1d99;
+  box-shadow:
+    inset 0 0 0 1px #ffd577,
+    0 0 13px #ffca5244;
+}
+.dk-enemy strong,
+.dk-info span {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dk-enemy div {
+  --w: 21px;
+  padding: 4px 16px 4px 0;
+  height: 44px;
+  white-space: nowrap;
+}
+.dk-enemy small {
+  font-size: 10px;
+  display: block;
+  line-height: 1.15;
+}
+.dk-deal {
+  display: inline-block;
+  vertical-align: middle;
+}
+.dk-hand button:enabled {
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  cursor: grab;
+}
+.dk-hand button.dk-moving {
+  pointer-events: none;
+  z-index: 30;
+  cursor: grabbing;
+  filter: drop-shadow(0 10px 8px #0006);
+}
+.dk-hand button.dk-moving * {
+  pointer-events: none;
+}
+.dk-field {
+  border-radius: 20px;
+  transition: box-shadow 0.2s;
+}
+.dk-field[data-drop='true'] {
+  box-shadow:
+    inset 0 0 0 2px #f7de8a88,
+    inset 0 0 35px #ffc6562b;
+}
+.dk-pairs [data-cover='true'] .dk-card {
+  outline: 3px solid #ffdc72;
+  box-shadow: 0 0 20px #ffdc72;
+}
+.dk-send {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #ffe19a;
+  color: #452900;
+}
+.dk-info strong {
+  white-space: nowrap;
+}
+.dk-info button {
+  flex-shrink: 0;
+}
+.dk-stock {
+  position: relative;
+}
+.dk-stack {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  pointer-events: none;
+}
+.dk-stack .dk-card {
+  box-shadow:
+    2px 2px #eee,
+    3px 3px #142237,
+    5px 5px #ddd,
+    6px 6px #142237,
+    8px 8px #fff;
+}
+.dk-enemy .dk-card {
+  transform-origin: 50% 95%;
+}
+.dk-enemy small {
+  font-size: 11px;
+}
+.dk-enemy div {
+  margin: 3px 0;
+}
+.dk-enemy[data-active='true'] strong {
+  color: #ffe49e;
+}
