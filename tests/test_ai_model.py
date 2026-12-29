@@ -566,9 +566,9 @@ async def test_history_search_reports_short_read_and_rechecks_access_before_send
 async def test_local_or_negated_requests_do_not_force_web_search(monkeypatch, question):
     monkeypatch.setattr("steward.features._special.ai_router.check_limit", lambda *a, **kw: None)
     agent = AiRouterHandler([])
-    agent._plan = AsyncMock(return_value={"text": "Ответ"})
+    agent.plan = AsyncMock(return_value={"text": "Ответ"})
     assert await agent.respond(agent_context(question), question)
-    agent._plan.assert_awaited_once()
+    agent.plan.assert_awaited_once()
 
 
 @pytest.mark.parametrize("response", [completion("Не могу искать"), web_completion("Не могу искать", "failed")])

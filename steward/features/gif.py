@@ -291,6 +291,8 @@ class GifFeature(Feature):
         return Keyboard.grid([choices[:3], choices[3:], [button("Готово", "done")]])
 
     def _remember(self, ctx, draft):
+        if ctx.chat_id is None:
+            return None
         # Bound retained media independently of the number of active chats.
         size = sum(map(len, draft.pictures))
         if size > 24_000_000:
@@ -354,6 +356,12 @@ class GifFeature(Feature):
         Для явного запроса без эффекта выбери «нет», для iMessage — «появление»."""
         try:
             msg = ctx.message
+            if msg is None:
+                if not text.strip():
+                    raise ValueError("Укажи текст GIF или упомяни бота в ответе на сообщение.")
+                async with _slots:
+                    draft = Draft([], escape(text), len(text))
+                    return GifResult(await asyncio.to_thread(draft.render, effect or "появление"), 0, False)
             source = msg if msg.photo or msg.document or clip_attachment(msg) else msg.reply_to_message
             if source and source.has_media_spoiler:
                 raise ValueError("Не могу сделать GIF из скрытого вложения.")

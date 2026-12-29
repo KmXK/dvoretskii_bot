@@ -1,4 +1,4 @@
-"""Answer a Telegram inline question only after the sender publishes it."""
+"""Deliver answers to a selected inline question or a guest mention."""
 
 import asyncio
 import logging
@@ -10,25 +10,24 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InlineQueryResu
 from telegram.constants import MessageLimit
 from telegram.error import BadRequest, TelegramError
 
-from steward.bot.inline_download import _safe_answer
+from steward.bot import inline_agent
+from steward.bot.inline_download import _safe_answer, guest_download
 from steward.features._special.ai_router import check_ai_limit
+from steward.features.gif import GifResult
 from steward.framework import text
 from steward.framework.markdown import rich_markdown
-from steward.helpers.ai import Model, make_text_query
+from steward.helpers.ai import make_text_query
+from steward.helpers.analytics_chart import ChartReport
 from steward.helpers.tg_update_helpers import split_long_message
 from steward.metrics import ContextMetrics
 
 logger = logging.getLogger(__name__)
 _PREFIX = "inline:ai|"
-_PROMPT = (
-    "Ты Дворецкий. Ответь на вопрос для отправки в Telegram. Видишь только сам вопрос. "
-    "Не повторяй его, он уже будет над ответом. Для таблиц используй Markdown без пустых строк между рядами."
-)
 
 
 @dataclass
 class _Question:
-    owner: int
+    owner: int | str
     question: str
     metrics: ContextMetrics
     busy: bool = False
@@ -38,6 +37,13 @@ class _Question:
 
 
 _pending: dict[str, _Question] = {}
+
+
+def _remember(key, item):
+    if len(_pending) >= 500:
+        _pending.pop(next(iter(_pending)))
+    _pending[key] = item
+    asyncio.get_running_loop().call_later(300, _pending.pop, key, None)
 
 
 async def offer_question(query, metrics):
@@ -50,35 +56,45 @@ async def offer_question(query, metrics):
     result = InlineQueryResultArticle(
         id=key,
         title="Спросить GPT",
-        description=f"В чат отправятся вопрос и ответ · {question[:100]}",
+        description="Текст, поиск, рисунки и GIF. Для разбора вложения отправь упоминание обычным сообщением.",
         input_message_content=InputTextMessageContent(f"💬 {question}\n\nГотовлю ответ…", disable_web_page_preview=True),
         reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Получить ответ", callback_data=key)]]),
     )
-    if len(_pending) >= 500:
-        _pending.pop(next(iter(_pending)))
-    _pending[key] = _Question(query.from_user.id, question, metrics)
+    _remember(key, _Question(query.from_user.id, question, metrics))
     answered = False
     try:
         answered = await _safe_answer(query, [result], cache_time=0)
     finally:
-        if answered:
-            asyncio.get_running_loop().call_later(300, _pending.pop, key, None)
-        else:
+        if not answered:
             _pending.pop(key, None)
 
 
-async def _ask(item):
+async def _ask(item, bot, client, *, message=None):
     try:
-        check_ai_limit(item.owner)
-        async with asyncio.timeout(90):
-            answer = await make_text_query(
-                item.owner, Model.SMART, [("user", item.question)], _PROMPT, prefer_gpt=True,
-            )
+        if message is None:
+            check_ai_limit(item.owner)
+        ctx = inline_agent.PublicRequest(bot, item.owner, message, item.metrics)
+        async with asyncio.timeout(300):
+            answer = await inline_agent.answer(ctx, item.question, make_text_query)
+        if isinstance(answer, (bytes, GifResult, ChartReport)):
+            from steward.bot.inline_media import edit_inline_media
+
+            caption = "" if message else item.question
+            if isinstance(answer, ChartReport):
+                caption, answer = answer.text, answer.png
+            try:
+                await edit_inline_media(client, item.inline_id, answer, caption)
+                return "", "media"
+            except Exception as error:
+                logger.warning("Cannot deliver generated media (%s)", type(error).__name__)
+                return "Не удалось отправить медиа. Попробуй ещё раз или напиши мне в личку.", "media_error"
         if not answer or not answer.strip():
             raise ValueError("Empty inline answer")
         return answer.strip(), "sent"
     except BucketFullException:
         return "Слишком много запросов. Попробуй через минуту.", "limited"
+    except TimeoutError:
+        return "Не успел обработать запрос. Попробуй чуть позже.", "timeout"
     except Exception as error:
         logger.warning("Inline AI request failed (%s)", type(error).__name__)
         return "Не удалось получить ответ. Попробуй задать вопрос ещё раз.", "error"
@@ -86,13 +102,14 @@ async def _ask(item):
 
 async def _edit_answer(bot, key, item, page=0):
     question, answer = item.question, item.answer
-    limit = MessageLimit.MAX_TEXT_LENGTH - len(question) - 2
+    prefix = f"{question}\n\n" if question else ""
+    limit = MessageLimit.MAX_TEXT_LENGTH - len(prefix)
     rich = None if item.pages else rich_markdown(answer, force=len(answer) > limit)
     if rich:
         try:
             await bot.do_api_request("editMessageText", api_kwargs={
                 "inline_message_id": item.inline_id,
-                "rich_message": {"markdown": f"<p>{text.bold(question)}</p>\n\n{rich}"},
+                "rich_message": {"markdown": f"<p>{text.bold(question)}</p>\n\n{rich}" if question else rich},
             })
             return
         except BadRequest:
@@ -112,7 +129,7 @@ async def _edit_answer(bot, key, item, page=0):
     try:
         await bot.edit_message_text(
             inline_message_id=item.inline_id, reply_markup=markup,
-            text=text.join(text.bold(question), text.markdown(answer), sep="\n\n"),
+            text=text.join(text.bold(question), text.markdown(answer), sep="\n\n") if question else text.markdown(answer),
             parse_mode="HTML", disable_web_page_preview=True,
         )
     except BadRequest as exc:
@@ -120,11 +137,28 @@ async def _edit_answer(bot, key, item, page=0):
             return
         await bot.edit_message_text(
             inline_message_id=item.inline_id, reply_markup=markup,
-            text=f"{question}\n\n{answer}", disable_web_page_preview=True,
+            text=prefix + answer, disable_web_page_preview=True,
         )
 
 
-async def _deliver(key, inline_id, bot):
+async def answer_guest(bot, message, question, inline_id, metrics, *, client=None):
+    from steward.bot.guest import guest_owner
+
+    if await guest_download(bot, inline_id, question, message, metrics):
+        return
+    item = _Question(guest_owner(message), question, metrics, inline_id=inline_id)
+    item.answer, outcome = await _ask(item, bot, client, message=message)
+    metrics.inc("bot_ai_guest_answer_total", {"outcome": outcome})
+    logger.info("Guest AI outcome=%s", outcome)
+    if item.answer:
+        item.question = ""
+        key = _PREFIX + uuid4().hex
+        await _edit_answer(bot, key, item)
+        if item.pages:
+            _remember(key, item)
+
+
+async def _deliver(key, inline_id, bot, client):
     item = _pending.get(key)
     if not item or item.busy or not inline_id or item.pages:
         return
@@ -133,8 +167,9 @@ async def _deliver(key, inline_id, bot):
     outcome = "retry"
     try:
         if not item.answer:
-            item.answer, outcome = await _ask(item)
-        await _edit_answer(bot, key, item)
+            item.answer, outcome = await _ask(item, bot, client)
+        if item.answer:
+            await _edit_answer(bot, key, item)
         if not item.pages:
             _pending.pop(key, None)
     except TelegramError as error:
@@ -147,16 +182,16 @@ async def _deliver(key, inline_id, bot):
         logger.info("Inline AI outcome=%s", outcome)
 
 
-async def handle_chosen_question(chosen, bot):
+async def handle_chosen_question(chosen, bot, *, client=None):
     item = _pending.get(chosen.result_id)
     if not item:
         return False
     if chosen.from_user.id == item.owner:
-        await _deliver(chosen.result_id, chosen.inline_message_id, bot)
+        await _deliver(chosen.result_id, chosen.inline_message_id, bot, client)
     return True
 
 
-async def handle_question_button(callback, bot):
+async def handle_question_button(callback, bot, *, client=None):
     key = callback.data
     if not isinstance(key, str) or not key.startswith(_PREFIX):
         return False
@@ -180,5 +215,5 @@ async def handle_question_button(callback, bot):
             await callback.answer("Готовлю ответ…")
         except TelegramError:
             logger.info("Inline AI button acknowledgement failed")
-        await _deliver(key, callback.inline_message_id, bot)
+        await _deliver(key, callback.inline_message_id, bot, client)
     return True

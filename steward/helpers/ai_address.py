@@ -4,6 +4,12 @@ import re
 BUTLER_ADDRESS = re.compile(r"^\s*(?:уважаемый\s+)?дворецкий(?:[\s,.:;!?…—–-]+|$)", re.I)
 
 
+def strip_mention(text, username):
+    if not username:
+        return text.strip()
+    return re.sub(rf"(?<!\w)@{re.escape(username)}\b", "", text, flags=re.I).strip(" \t\r\n,:—")
+
+
 def is_direct_request(message) -> bool:
     """Only original messages from a human in their own DM can omit the address."""
     author = message.from_user

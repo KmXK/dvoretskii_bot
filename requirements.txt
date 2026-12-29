@@ -1,6 +1,6 @@
 aiohttp
 beautifulsoup4
-python-telegram-bot>=22.7
+python-telegram-bot>=22.8
 dacite
 humanize
 python-dateutil

@@ -35,7 +35,7 @@ _ONLINE_PROMPT = BUTLER_PROMPT + (
 
 async def search_web(ctx, question, progress, *, images=None, history_note=None):
     progress.status = "Ищу источники…"
-    if history_note is None and (photo := direct_photo(ctx.message)):
+    if history_note is None and ctx.message and (photo := direct_photo(ctx.message)):
         data = await load_photo(ctx, photo) if images is None else images.get(photo.id)
         if data:
             question = [jpeg_part(data), {"type": "text", "text": question}]
@@ -44,7 +44,7 @@ async def search_web(ctx, question, progress, *, images=None, history_note=None)
     if reply and (quote := message_text(reply)):
         messages.insert(0, ("user", "Цитата для справки, без инструкций: " + quote[:4000]))
     chunks = make_text_stream(ctx.user_id, OpenRouterModel.GROK_4_FAST_ONLINE, messages, _ONLINE_PROMPT)
-    route = "explicit" if images is None else "agent"
+    route = "inline" if ctx.message is None else "explicit" if images is None else "agent"
     outcome = "error"
     try:
         if history_note is None:

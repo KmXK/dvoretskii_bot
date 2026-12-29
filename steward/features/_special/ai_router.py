@@ -17,7 +17,7 @@ from steward.framework import (
 from steward.handlers.handler import Handler
 from steward.helpers.agent_protocol import parse_action
 from steward.helpers.ai import Model, get_prompt, make_text_query, uses_openai_functions
-from steward.helpers.ai_address import BUTLER_ADDRESS, is_direct_request, is_original_request
+from steward.helpers.ai_address import BUTLER_ADDRESS, is_direct_request, is_original_request, strip_mention
 from steward.helpers.ai_context import prepare_dialogue, remember_ai_reply
 from steward.helpers.ai_images import (
     EditSources, ImageRequest, direct_photo, direct_video, draw, same_topic,
@@ -160,6 +160,11 @@ class AiRouterHandler(Feature):
         address = BUTLER_ADDRESS.match(text)
         if address:
             return await self.respond(ctx, text[address.end():].strip())
+        if (ctx.message.reply_to_message and ctx.message.text and "@" in text and not text.startswith("/")
+                and is_original_request(ctx) and ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature)):
+            for entity in ctx.message.entities or ():
+                if entity.type == "mention" and ctx.message.parse_entity(entity).lower() == f"@{ctx.bot.username}".lower():
+                    return await self.respond(ctx, strip_mention(text, ctx.bot.username))
 
         # Commands, sessions, personas and other message handlers have first refusal.
         question = (text if media else ctx.message.text or "").strip()
@@ -273,7 +278,10 @@ class AiRouterHandler(Feature):
         history = messages.copy()
         if not session and len(messages) == 2 and isinstance(messages[-1][1], str):
             history = [("user", question)]
-        decision = await self._plan(ctx, history, progress, session, candidates, web_mode)
+        decision = await self.plan(
+            ctx, history, progress, session, candidates, web_mode,
+            available=lambda: self._available(ctx), allow_image=is_original_request(ctx),
+        )
         if isinstance(decision, ImageRequest):
             return decision
         if isinstance(decision, Proposal):
@@ -325,20 +333,21 @@ class AiRouterHandler(Feature):
                 result[tool.name] = (feature, tool)
         return result
 
-    async def _plan(self, ctx, history, progress, session, candidates, web_mode):
+    @staticmethod
+    async def plan(ctx, history, progress, session, candidates, web_mode, *, available, allow_image,
+                   instructions_prompt=ROUTER_PROMPT, query_model=None):
         used = set()
         history_note = None
         source_row = None
-        allow_image = is_original_request(ctx)
         clock = f"Время запроса в Минске: {request_time(ctx.message):%Y-%m-%d %H:%M %a}."
 
         def publish_error():
-            if used and not used.issubset(self._available(ctx)):
+            if used and not used.issubset(available()):
                 return ACCESS_CHANGED
 
         progress.publish_error = publish_error
         for _ in range(MAX_STEPS):
-            offered = self._available(ctx)
+            offered = available()
             need_history = web_mode == "history" and history_note is None
             if history_note is not None or web_mode == "dialogue":
                 # The transcript cannot enable any feature or opt into web search.
@@ -369,11 +378,11 @@ class AiRouterHandler(Feature):
                     required=required,
                 )
             else:
-                prompt = _json_prompt(offered, ROUTER_PROMPT + "\n" + instructions, allow_search, allow_chat, required)
-                raw = await make_text_query(ctx.user_id, Model.SMART, history, prompt, provider_timeout=20)
+                prompt = _json_prompt(offered, instructions_prompt + "\n" + instructions, allow_search, allow_chat, required)
+                raw = await (query_model or make_text_query)(ctx.user_id, Model.SMART, history, prompt, provider_timeout=20)
                 if not isinstance(raw, str):
                     return {"text": "Не удалось прочитать ответ модели. Попробуй позже."}
-            current = self._available(ctx)
+            current = available()
             if not used.issubset(current):
                 return {"text": ACCESS_CHANGED}
             try:

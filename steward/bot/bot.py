@@ -214,6 +214,7 @@ class Bot:
         # A departure can be sent by the departing member. Do not collect it as presence.
         application.add_handler(MessageHandler(filters.StatusUpdate.LEFT_CHAT_MEMBER, self._member_left))
         application.add_handler(ChatMemberHandler(self._member_left, ChatMemberHandler.CHAT_MEMBER))
+        application.add_handler(MessageHandler(filters.UpdateType.GUEST_MESSAGE, self._guest_message, block=False))
         application.add_handler(MessageHandler(filters.ALL, self._chat, block=False))
         application.add_handler(MessageReactionHandler(self._chat, block=False))
         application.add_handler(CallbackQueryHandler(self._callback, block=False))
@@ -367,11 +368,34 @@ class Bot:
         from steward.bot.inline_download import handle_chosen_inline_result
 
         try:
-            if await handle_chosen_question(chosen, self.bot):
+            if await handle_chosen_question(chosen, self.bot, client=getattr(self, "client", None)):
                 return
             await handle_chosen_inline_result(chosen, self.bot, self.repository)
         except BaseException as e:
             logger.exception(e)
+
+    async def _guest_message(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        message = update.guest_message
+        if message is None:
+            return
+
+        from steward.bot.guest import handle_guest_message
+
+        sender = message.from_user or message.sender_chat
+        user_id = str(sender.id) if sender is not None else "unknown"
+        user_name = (
+            sender.username or sender.first_name or user_id
+            if message.from_user is not None else "guest"
+        )
+        metrics = ContextMetrics(self.metrics, {
+            "chat_id": "guest",
+            "chat_name": "guest",
+            "user_id": user_id,
+            "user_name": user_name,
+        })
+        await handle_guest_message(
+            self.bot, message, metrics, client=getattr(self, "client", None),
+        )
 
     async def _chat(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         from steward.features.rule_media import capture_reply
@@ -436,7 +460,9 @@ class Bot:
         try:
             if await handle_pending_inline_callback(update.callback_query, self.bot):
                 return
-            if await handle_question_button(update.callback_query, self.bot):
+            if await handle_question_button(
+                update.callback_query, self.bot, client=getattr(self, "client", None),
+            ):
                 return
         except BaseException as e:
             logger.exception(e)

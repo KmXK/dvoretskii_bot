@@ -12,6 +12,21 @@ from steward.helpers.screenshot import ScreenshotContent, render_screenshot
 logger = logging.getLogger(__name__)
 
 
+async def screenshot_pages(bot, source):
+    content = ScreenshotContent()
+    body = content.message(source)
+    if not body:
+        return []
+
+    previews = {}
+    for index, file_id in enumerate(content.preview_ids):
+        try:
+            previews[f"preview:{index}"] = await fetch_tg_file_bytes(bot, file_id)
+        except (TelegramError, OSError):
+            logger.warning("Не удалось скачать превью для скриншота", exc_info=True)
+    return await asyncio.to_thread(render_screenshot, body, previews)
+
+
 class ScreenshotFeature(Feature):
     command = "screenshot"
     description = "Показать сообщение или опрос картинкой, а фото из карусели — альбомом"
@@ -37,19 +52,11 @@ class ScreenshotFeature(Feature):
                     await ctx.message.reply_media_group(album, **reply_options)
             return
 
-        content = ScreenshotContent()
-        body = content.message(source)
-        if not body:
+        pictures = await screenshot_pages(ctx.bot, source)
+        if not pictures:
             await ctx.reply("Этот тип сообщения пока не поддерживается.")
             return
 
-        previews = {}
-        for index, file_id in enumerate(content.preview_ids):
-            try:
-                previews[f"preview:{index}"] = await fetch_tg_file_bytes(ctx.bot, file_id)
-            except (TelegramError, OSError):
-                logger.warning("Не удалось скачать превью для скриншота", exc_info=True)
-        pictures = await asyncio.to_thread(render_screenshot, body, previews)
         if len(pictures) == 1:
             await ctx.message.reply_photo(photo=pictures[0], **reply_options)
             return

@@ -671,3 +671,26 @@ async def test_oversized_video_is_marked_unavailable_before_download(monkeypatch
     assert "Кадры видео из сообщения 40 недоступны" in messages[-2][1]
     assert messages[-1][1].endswith("что в конце?")
     fetch.assert_not_awaited()
+
+
+async def test_real_mention_in_reply_to_animation_in_a_member_chat(agent, monkeypatch):
+    ctx = context("что изображено? @testbot")
+    ctx.client = None
+    ctx.message.entities = [SimpleNamespace(type="mention")]
+    ctx.message.parse_entity.return_value = "@testbot"
+    reply = ctx.message.reply_to_message = context("").message
+    reply.id = 41
+    reply.animation = SimpleNamespace(file_id="animation")
+    load = AsyncMock(return_value=(b"jpeg", 2))
+    monkeypatch.setattr(ai_context, "load_video_frames", load)
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        return streamed(completion("Жук"))
+
+    mock_responses(monkeypatch, respond)
+    assert await agent.chat(ctx)
+    assert get_reply_text(ctx.message.reply_text) == "Жук"
+    assert load.await_args.args[1] is reply
+    assert requests[0]["input"][-1]["content"][-1]["text"].endswith("что изображено?")

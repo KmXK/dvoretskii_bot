@@ -1,0 +1,147 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from telegram import Message, Update
+from telegram.ext import filters
+
+from steward.bot import guest
+
+
+def _message(query_id="guest-1", chat_id=-100123, text="@dvor, что на картинке?", **fields):
+    raw = {
+        "message_id": 12,
+        "date": 1,
+        "chat": {"id": chat_id, "type": "supergroup", "title": "Test"},
+        "from": {"id": 77, "is_bot": False, "first_name": "Test", "username": "tester"},
+        "text": text,
+        "guest_query_id": query_id,
+        **fields,
+    }
+    if "sender_chat" in fields:
+        raw.pop("from", None)
+    return Message.de_json(raw, None)
+
+
+def _metrics():
+    return MagicMock()
+
+
+@pytest.fixture(autouse=True)
+def reset_guest_dedup(monkeypatch):
+    guest._requests.clear()
+    monkeypatch.setattr(guest, "check_ai_limit", MagicMock())
+
+
+async def test_guest_update_filter_matches_guest_message_only():
+    guest_update = Update.de_json({"update_id": 1, "guest_message": {
+        "message_id": 12,
+        "date": 1,
+        "chat": {"id": -100123, "type": "supergroup"},
+        "from": {"id": 77, "is_bot": False, "first_name": "Test"},
+        "text": "@dvor привет",
+        "guest_query_id": "guest-1",
+    }}, None)
+    regular_update = Update.de_json({"update_id": 2, "message": {
+        "message_id": 13,
+        "date": 1,
+        "chat": {"id": -100123, "type": "supergroup"},
+        "from": {"id": 77, "is_bot": False, "first_name": "Test"},
+        "text": "обычное сообщение",
+    }}, None)
+    assert filters.UpdateType.GUEST_MESSAGE.check_update(guest_update)
+    assert not filters.UpdateType.GUEST_MESSAGE.check_update(regular_update)
+    assert "guest_message" in Update.ALL_TYPES
+
+
+async def test_guest_answer_uses_single_inline_reply_with_the_full_message(monkeypatch):
+    import steward.bot.inline_ai as inline_ai
+
+    answer_guest = AsyncMock()
+    monkeypatch.setattr(inline_ai, "answer_guest", answer_guest, raising=False)
+    bot = MagicMock(username="dvor")
+    bot.answer_guest_query = AsyncMock(return_value=SimpleNamespace(inline_message_id="guest-inline"))
+    metrics = _metrics()
+    message = _message()
+    client = object()
+
+    await guest.handle_guest_message(bot, message, metrics, client=client)
+
+    bot.answer_guest_query.assert_awaited_once()
+    assert bot.answer_guest_query.await_args.args[0] == "guest-1"
+    result = bot.answer_guest_query.await_args.args[1]
+    assert result.input_message_content.message_text == "Готовлю ответ…"
+    answer_guest.assert_awaited_once_with(bot, message, "что на картинке?", "guest-inline", metrics, client=client)
+    metrics.inc.assert_called_once_with("bot_ai_guest_total", {"outcome": "sent"})
+
+
+async def test_guest_dedup_is_scoped_to_chat_and_stops_same_query_replays(monkeypatch):
+    import steward.bot.inline_ai as inline_ai
+
+    answer_guest = AsyncMock()
+    monkeypatch.setattr(inline_ai, "answer_guest", answer_guest, raising=False)
+    bot = MagicMock(username="dvor")
+    bot.answer_guest_query = AsyncMock(return_value=SimpleNamespace(inline_message_id="guest-inline"))
+    metrics = _metrics()
+
+    await guest.handle_guest_message(bot, _message(query_id="shared"), metrics)
+    await guest.handle_guest_message(bot, _message(query_id="shared"), metrics)
+    await guest.handle_guest_message(bot, _message(query_id="shared", chat_id=-100456), metrics)
+
+    assert bot.answer_guest_query.await_count == 2
+    assert answer_guest.await_count == 2
+
+
+async def test_guest_sender_chat_uses_scoped_rate_limit_key(monkeypatch):
+    import steward.bot.inline_ai as inline_ai
+
+    answer_guest = AsyncMock()
+    monkeypatch.setattr(inline_ai, "answer_guest", answer_guest, raising=False)
+    check_limit = MagicMock()
+    monkeypatch.setattr(guest, "check_ai_limit", check_limit)
+    bot = MagicMock(username="dvor")
+    bot.answer_guest_query = AsyncMock(return_value=SimpleNamespace(inline_message_id="guest-inline"))
+    message = _message(text="@dvor привет", sender_chat={
+        "id": -100456,
+        "type": "channel",
+        "title": "Test channel",
+    })
+
+    await guest.handle_guest_message(bot, message, _metrics())
+
+    check_limit.assert_called_once_with("chat:-100456")
+    answer_guest.assert_awaited_once()
+
+
+async def test_blank_guest_update_without_media_gets_a_short_hint():
+    bot = MagicMock(username="dvor")
+    bot.answer_guest_query = AsyncMock(return_value=SimpleNamespace(inline_message_id="guest-inline"))
+    metrics = _metrics()
+
+    await guest.handle_guest_message(bot, _message(text="@dvor"), metrics)
+
+    bot.answer_guest_query.assert_awaited_once()
+    result = bot.answer_guest_query.await_args.args[1]
+    assert "Напиши вопрос" in result.input_message_content.message_text
+    metrics.inc.assert_called_once_with("bot_ai_guest_total", {"outcome": "hint"})
+
+
+async def test_guest_rate_limit_returns_one_message_without_calling_model(monkeypatch):
+    import steward.bot.inline_ai as inline_ai
+    from pyrate_limiter import BucketFullException, Rate
+    from pyrate_limiter.abstracts.rate import RateItem
+
+    answer_guest = AsyncMock()
+    monkeypatch.setattr(inline_ai, "answer_guest", answer_guest, raising=False)
+    error = BucketFullException(RateItem("guest", 1), Rate(5, 30000))
+    monkeypatch.setattr(guest, "check_ai_limit", MagicMock(side_effect=error))
+    bot = MagicMock(username="dvor")
+    bot.answer_guest_query = AsyncMock(return_value=SimpleNamespace(inline_message_id="guest-inline"))
+    metrics = _metrics()
+
+    await guest.handle_guest_message(bot, _message(), metrics)
+
+    bot.answer_guest_query.assert_awaited_once()
+    result = bot.answer_guest_query.await_args.args[1]
+    assert "Слишком много запросов" in result.input_message_content.message_text
+    answer_guest.assert_not_awaited()

@@ -126,8 +126,18 @@ def direct_photo(message):
     return _direct_media(message, picture)
 
 
+def _animation_id(message):
+    fid = getattr(getattr(message, "animation", None), "file_id", None)
+    return fid if isinstance(fid, str) else None
+
+
 def direct_video(message):
-    return _direct_media(message, video_attachment)
+    if source := _direct_media(message, video_attachment):
+        return source
+    reply = local_reply(message)
+    if reply and same_topic(message, reply) and _animation_id(reply):
+        return reply
+    return None
 
 
 async def load_video_frames(ctx, message) -> tuple[bytes, int] | None:
@@ -135,7 +145,10 @@ async def load_video_frames(ctx, message) -> tuple[bytes, int] | None:
         async with asyncio.timeout(22), _VIDEO_SLOTS:
             with TemporaryDirectory(prefix="dialogue_video_") as directory:
                 path = Path(directory) / "clip"
-                await fetch_video_to(ctx.bot, ctx.client, message, path)
+                if animation := _animation_id(message):
+                    await fetch_tg_file_to(ctx.bot, animation, path, max_bytes=20_000_000)
+                else:
+                    await fetch_video_to(ctx.bot, ctx.client, message, path)
                 return await video_collage(path, timestamps=True)
     except Exception as exc:
         logger.warning("Cannot read dialogue video (%s)", type(exc).__name__)

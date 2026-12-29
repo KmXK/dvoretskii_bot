@@ -740,10 +740,35 @@ def _download_error_text(error: Exception) -> str:
     return f"{type(error).__name__}: {error}".replace("\n", " ")
 
 
+async def guest_download(bot, inline_id, question, message, metrics):
+    """Use only the link supplied by the caller or explicitly requested from the direct reply."""
+    from steward.helpers.tg_update_helpers import local_reply, message_text
+
+    requested = question.partition(" ")[0].lower() in ("/download", "скачай", "скачать", "download")
+    found = find_supported_url(question)
+    if not found and requested and (source := local_reply(message)) and not source.has_protected_content:
+        found = find_supported_url(message_text(source))
+    if not found or found[1] == "music.yandex" or (not requested and question.strip() != found[0]):
+        return False
+    url, key = found
+    pending = _PendingCtx(url, asyncio.create_task(_get_medias(url, key, bot)), message.chat.type)
+    try:
+        async with asyncio.timeout(180):
+            await _finish_pending_result(pending, inline_id, bot, guest=True)
+    finally:
+        if not pending.task.done():
+            pending.task.cancel()
+            await asyncio.gather(pending.task, return_exceptions=True)
+    metrics.inc("bot_downloads_total", {"download_type": f"{key}_guest"})
+    return True
+
+
 async def _finish_pending_result(
     pending: _PendingCtx,
     inline_message_id: str,
     bot: ExtBot,
+    *,
+    guest=False,
 ) -> None:
     try:
         medias = await asyncio.shield(pending.task)
@@ -756,6 +781,8 @@ async def _finish_pending_result(
         )
         return
     except Exception as error:
+        if guest:
+            raise
         error_text = _download_error_text(error)
         await bot.edit_message_text(
             inline_message_id=inline_message_id,

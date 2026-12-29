@@ -97,21 +97,25 @@ class CryptoFeature(Feature):
                     settings.crypto = previous
                     raise
 
-    @tool(status="Проверяю котировки…")
-    async def crypto_quote(self, ctx, symbol: str, period: Literal["1d", "7d", "30d", "1y"] = "1d",
-                           quote: str = "USDT"):
-        """Цена криптовалюты на Binance, начало, минимум и максимум периода. Пример symbol=BTC, quote=USDT."""
+    @staticmethod
+    async def quote_snapshot(symbol, period, quote):
         symbol, quote = symbol.upper(), quote.upper()
         if symbol == "TON":
             symbol = "GRAM"
         if not all(s.isascii() and s.isalnum() and len(s) <= 24 for s in (symbol, quote)):
             raise ValueError("Укажи тикеры валют отдельно")
         try:
-            snapshot = await _snapshot(CryptoPreferences(symbol=symbol, quote=quote, period=period))
+            return await _snapshot(CryptoPreferences(symbol=symbol, quote=quote, period=period))
         except MarketUnavailable as exc:
             raise ValueError("Котировки временно недоступны") from exc
+
+    @tool(status="Проверяю котировки…")
+    async def crypto_quote(self, ctx, symbol: str, period: Literal["1d", "7d", "30d", "1y"] = "1d",
+                           quote: str = "USDT"):
+        """Цена криптовалюты на Binance, начало, минимум и максимум периода. Пример symbol=BTC, quote=USDT."""
+        snapshot = await self.quote_snapshot(symbol, period, quote)
         series = snapshot.series[period]
-        return {"symbol": symbol, "quote": quote, "period": period, "at_unix": snapshot.at,
+        return {"symbol": snapshot.symbol, "quote": snapshot.quote, "period": period, "at_unix": snapshot.at,
                 "price": series.prices[-1], "open": series.prices[0], "low": series.low, "high": series.high}
 
     @subcommand("", description="Последний график чата")
