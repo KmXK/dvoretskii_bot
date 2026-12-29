@@ -1806,6 +1806,9 @@ const GAMES = [
     gradient: 'from-emerald-600 via-green-500 to-teal-400', glow: 'shadow-green-500/40', desc: "Техасский холдем", route: '/poker'
   },
   {
+    id: 'durak', name: 'Дурак', emoji: '♦️', available: true, gradient: 'from-emerald-800 via-teal-700 to-green-600', glow: 'shadow-green-500/40', desc: 'С ботом или игроком', route: '/durak'
+  },
+  {
     id: 'blackjack', name: 'Блэкджек', emoji: '🃏', available: true,
     gradient: 'from-sky-700 via-blue-600 to-indigo-500', glow: 'shadow-blue-500/40', desc: 'Дилер, боты и люди', route: '/blackjack'
   },

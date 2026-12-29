@@ -199,3 +199,17 @@ async def test_shared_options_require_extra_permission_and_enabled_feature(web_c
     settings.disabled_features.add("curse")
     assert await patch("words", "remove", "тест") == 403
     assert repo.db.curse_words == {"тест"}
+
+
+async def test_durak_reconnect(web_client):
+    async with web_client.ws_connect("/ws/durak") as ws:
+        assert (await ws.receive_json())["room"] is None
+        await ws.send_json(dict(action="create", transfer=True, stake=10, bot=True))
+        state = await ws.receive_json()
+        assert state["balance"] == 90
+        assert len(state["room"]["hand"]) == 6
+    async with web_client.ws_connect("/ws/durak") as ws:
+        room = (await ws.receive_json())["room"]
+        assert room["id"] == state["room"]["id"]
+        await ws.send_json(dict(action="leave", id=room["id"], version=room["version"]))
+        assert (await ws.receive_json())["room"]["result"] == "loss"

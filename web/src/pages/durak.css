@@ -1,0 +1,236 @@
+.dk {
+  --w: clamp(42px, 12vw, 66px);
+  max-width: 620px;
+  margin: 12px auto;
+  padding: 16px;
+  overflow: hidden;
+  background:
+    repeating-linear-gradient(45deg, #fff1 0, transparent 1px, transparent 5px),
+    radial-gradient(ellipse at 50% 40%, #146c58, #083e38 60%, #072e2c);
+  color: #fffbee;
+  border: 1px solid #ac9259;
+  border-radius: 26px;
+  box-shadow:
+    inset 0 0 0 5px #062824,
+    inset 0 0 0 6px #b397545e;
+  font-weight: 700;
+  font-size: 15px;
+}
+.dk header,
+.dk-info,
+.dk-options,
+.dk-row,
+.dk-field,
+.dk-art,
+.dk-pairs,
+.dk-hand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.dk header strong {
+  background: #03231fa6;
+  color: #ffdf91;
+  padding: 6px 12px;
+  border-radius: 22px;
+}
+.dk h2 {
+  font:
+    bold 30px Georgia,
+    serif;
+  color: #ffe4a2;
+}
+.dk h3 {
+  margin: 18px 0 8px;
+}
+.dk p {
+  margin: 12px 0;
+  color: #d0ede4;
+  font-size: 14px;
+  font-weight: 500;
+}
+.dk button {
+  padding: 11px 8px;
+  border-radius: 14px;
+  background: #082a27bd;
+  cursor: pointer;
+  border: 1px solid #ffffff36;
+  color: inherit;
+  font-weight: 800;
+  transition: background 0.2s;
+}
+.dk button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.dk button:active:enabled {
+  background: #207763;
+}
+.dk button[aria-pressed="true"],
+.dk button.dk-main {
+  background: linear-gradient(#ffe69e, #ebbb65);
+  color: #322211;
+  border-color: #ffeab3;
+  box-shadow: 0 3px #ab7435;
+}
+.dk-options button {
+  flex: 1;
+}
+.dk-row {
+  width: 100%;
+  margin-bottom: 6px;
+}
+.dk-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  text-align: left;
+}
+.dk-art {
+  height: 165px;
+  justify-content: center;
+  --w: 76px;
+  padding-right: 23px;
+}
+.dk-art .dk-card {
+  margin-right: -23px;
+}
+.dk-card {
+  display: inline-block;
+  position: relative;
+  width: var(--w);
+  height: calc(var(--w) * 1.48);
+  background: linear-gradient(130deg, #fff, #fff5de);
+  border-radius: calc(var(--w) * 0.12);
+  color: #162537;
+  box-shadow:
+    0 3px 9px #001c2180,
+    0 0 0 1px #0001;
+  flex-shrink: 0;
+  text-align: left;
+  vertical-align: middle;
+}
+.dk-red {
+  color: #c62543;
+}
+.dk-card b {
+  display: block;
+  padding: 6%;
+  font: bold calc(var(--w) * 0.32)/0.93 Georgia;
+  text-align: center;
+  width: 45%;
+}
+.dk-card i {
+  position: absolute;
+  bottom: 5%;
+  right: 10%;
+  font: normal calc(var(--w) * 0.77)/1 Georgia;
+}
+.dk-back {
+  background: repeating-conic-gradient(#2f567b 0 25%, #163457 0 50%) 0 0/8px 8px;
+  border: 2px solid ivory;
+}
+.dk-enemy,
+.dk-result {
+  text-align: center;
+  margin: 10px auto;
+  overflow-wrap: anywhere;
+}
+.dk-enemy div {
+  --w: 34px;
+  padding: 7px 18px 0 0;
+}
+.dk-enemy .dk-card {
+  margin-right: -18px;
+}
+.dk-info {
+  min-height: 50px;
+}
+.dk-info button {
+  padding: 7px 13px;
+}
+.dk-field {
+  min-height: calc(var(--w) * 4.6);
+  position: relative;
+}
+.dk-stock {
+  text-align: center;
+  font-size: 26px;
+  color: #ffe3a2;
+}
+.dk-stock small {
+  display: block;
+  font: 12px/2 sans-serif;
+  white-space: nowrap;
+}
+.dk-pairs {
+  justify-content: center;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: #b1d5c6;
+}
+.dk-pairs div {
+  position: relative;
+  width: calc(var(--w) * 1.32);
+  height: calc(var(--w) * 2);
+}
+.dk-pairs .dk-card + span {
+  position: absolute;
+  top: 23%;
+  left: 28%;
+}
+.dk-hand {
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0;
+  padding: 24px 0 8px;
+  --w: clamp(52px, 15vw, 80px);
+}
+.dk-hand button {
+  position: relative;
+  background: none;
+  padding: 0;
+  border: none;
+  margin: 0 0 8px;
+  width: calc(var(--w) * 0.67);
+}
+.dk-hand button:last-child {
+  width: var(--w);
+}
+.dk-hand button:enabled .dk-card {
+  box-shadow:
+    0 0 0 2px #ffd17a,
+    0 0 14px #fbc5609c;
+}
+.dk-hand button:enabled:hover,
+.dk-hand button:focus-visible {
+  z-index: 2;
+  transform: translateY(-8px);
+}
+@media (max-width: 400px) {
+  .dk {
+    padding: 12px;
+    font-size: 14px;
+  }
+  .dk-pairs {
+    gap: 5px;
+  }
+  .dk-art {
+    height: 145px;
+  }
+}
+.dk-hand button:disabled {
+  opacity: 1;
+}
+.dk-hand button:disabled .dk-card {
+  background: #d6e2d9;
+}
+.dk-hand button:disabled:hover {
+  z-index: 1;
+}
+.dk h2 {
+  margin: 0;
+}
