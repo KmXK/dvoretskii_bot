@@ -13,6 +13,7 @@ from telegram.error import BadRequest
 
 from steward.features._special.ai_router import check_ai_limit
 from steward.helpers.ai_address import strip_mention
+from steward.helpers.tg_update_helpers import bot_usernames
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +87,7 @@ async def handle_guest_message(bot, message, metrics, *, client=None) -> None:
     if not _reserve(message):
         return
 
-    question = strip_mention(message.text or message.caption or "", bot.username)
+    question = strip_mention(message.text or message.caption or "", bot_usernames(bot))
     status, outcome = "Готовлю ответ…", None
     try:
         check_ai_limit(guest_owner(message))

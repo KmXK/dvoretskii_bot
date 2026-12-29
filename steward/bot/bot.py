@@ -49,7 +49,7 @@ from steward.features.news import NewsFeature
 from steward.handlers.handler import Handler
 from steward.helpers.command_validation import ValidationArgumentsError, validate_command_msg
 from steward.helpers.curse_debt import initialize_curse_debts, today_msk
-from steward.helpers.tg_update_helpers import UnsupportedUpdateType, get_from_user
+from steward.helpers.tg_update_helpers import UnsupportedUpdateType, bot_usernames, get_from_user
 from steward.metrics import ContextMetrics, MetricsEngine
 from steward.session.session_registry import cleanup_stale_sessions
 
@@ -169,6 +169,22 @@ class Bot:
                 logger.exception("Не удалось повторно подключить Telethon")
                 return
 
+    async def _watch_usernames(self) -> None:
+        previous = None
+        while True:
+            names = bot_usernames(self.bot)
+            if names != previous:
+                self.metrics.set("bot_telegram_active_usernames", {"bot": self.bot.username}, len(names))
+                logger.info("Telegram bot has %d active usernames", len(names))
+                previous = names
+
+            await asyncio.sleep(300)
+            try:
+                await self.bot.get_me(read_timeout=5)
+            except Exception as error:
+                self.metrics.inc("bot_telegram_profile_refresh_errors_total", {"error": type(error).__name__})
+                logger.warning("Cannot refresh Telegram bot profile (%s)", type(error).__name__)
+
     def start(
         self,
         token: str,
@@ -207,6 +223,7 @@ class Bot:
         avatar_watcher = AvatarWatcher(self.repository, self.bot)
         avatar_task = None
         hints_task = None
+        usernames_task = None
         for handler in self.handlers:
             handler.bot = self.bot
             if isinstance(handler, GroupStoryCommand):
@@ -241,9 +258,10 @@ class Bot:
         async def post_init(*_):
             from steward.bot.guest import initialize_guest_mode
 
-            nonlocal avatar_task, hints_task
+            nonlocal avatar_task, hints_task, usernames_task
             await self.repository.migrate()
             await initialize_guest_mode(application.bot, self.repository, self.metrics, self.client)
+            usernames_task = asyncio.create_task(self._watch_usernames())
 
             if await initialize_curse_debts(self.repository, self.metrics, today_msk()):
                 await self.repository.save()
@@ -273,9 +291,10 @@ class Bot:
                 logging.exception(e)
 
         async def post_stop(*_):
-            if hints_task:
-                hints_task.cancel()
-                await asyncio.gather(hints_task, return_exceptions=True)
+            for task in (hints_task, usernames_task):
+                if task:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
             for handler in self.handlers:
                 if isinstance(handler, NewsFeature):
                     await handler.stop()

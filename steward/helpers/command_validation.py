@@ -4,7 +4,7 @@ import re
 from telegram import MessageEntity, Update
 
 from steward.data.repository import Repository
-from steward.helpers.tg_update_helpers import get_from_user
+from steward.helpers.tg_update_helpers import get_from_user, matches_command
 
 logger = logging.getLogger(__name__)
 
@@ -70,19 +70,8 @@ def validate_command_msg(
             and message.text
             and message.get_bot()
         ):
-            # делит по делителю @ и потом смотрит, что второй элемент массива содержит
-            # корректное имя бота: работает как раз в двух форматах
-            # (если имя бота там было, то сравнивает его, иначе просто сравнивает две
-            #  одинаковые строки)
-            messageCommand = message.text[1 : message.entities[0].length]
-            command_parts = messageCommand.split("@")
-            command_parts.append(message.get_bot().username)
-
-            if not (
-                command_parts[0].lower() == command
-                and command_parts[1].lower() == message.get_bot().username.lower()
-            ):
-                # команда не подходит для данного хэндлера
+            token = message.text[:message.entities[0].length]
+            if not matches_command(token, f"/{command}", message.get_bot()):
                 return ValidationResult(False)
 
             if argument_regex is not None:

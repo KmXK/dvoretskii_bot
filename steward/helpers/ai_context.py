@@ -443,7 +443,7 @@ async def is_dialogue_reply(context, record: AiMessage) -> bool:
         source = await _get_message_by_id(context, chat_id, record.message_id)
         if not source or source.sender_id == context.bot.id:
             return False
-        if starts_ai_dialogue(source.message or "", context.bot.username):
+        if starts_ai_dialogue(source.message or "", context.bot):
             return True
         record = context.repository.db.ai_messages.get(f"{chat_id}_{source.reply_to_msg_id}")
         if record is None or record.handler != "ai":

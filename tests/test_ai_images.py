@@ -61,10 +61,12 @@ def attach(msg, caption=None):
 
 @pytest.mark.parametrize("caption, chat", [
     ("Дворецкий, что здесь?", CHAT_ID), ("/ai@testbot что здесь?", CHAT_ID),
+    ("/ai@second_ai что здесь?", CHAT_ID),
     ("что здесь?", DEFAULT_USER_ID), (None, CHAT_ID),
 ])
 async def test_real_router_sees_caption_or_forwarded_reply_without_history(agent, monkeypatch, caption, chat):
     ctx = context("Дворецкий, что здесь?", chat)
+    ctx.bot.bot.active_usernames = ("testbot", "second_ai")
     ctx.client = None
     if caption:
         attach(ctx.message, caption)
@@ -673,15 +675,17 @@ async def test_oversized_video_is_marked_unavailable_before_download(monkeypatch
     fetch.assert_not_awaited()
 
 
-async def test_real_mention_in_reply_to_animation_in_a_member_chat(agent, monkeypatch):
+@pytest.mark.parametrize("mention", ["@testbot", "@second_ai"])
+async def test_real_mention_in_reply_to_animation_in_a_member_chat(agent, monkeypatch, mention):
     from steward.bot import inline_agent
     from steward.helpers import guest_inputs
     from telegram import Message
 
-    ctx = context("что изображено? @testbot")
+    ctx = context(f"что изображено? {mention}")
+    ctx.bot.bot.active_usernames = ("testbot", "second_ai")
     ctx.client = None
     ctx.message.entities = [SimpleNamespace(type="mention")]
-    ctx.message.parse_entity.return_value = "@testbot"
+    ctx.message.parse_entity.return_value = mention
     ctx.message.has_protected_content = ctx.message.has_media_spoiler = False
     ctx.message.sticker = ctx.message.voice = ctx.message.audio = ctx.message.poll = None
     ctx.message.video_note = ctx.message.video = ctx.message.animation = None

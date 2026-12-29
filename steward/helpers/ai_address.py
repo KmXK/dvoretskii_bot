@@ -1,13 +1,15 @@
 import re
 
+from steward.helpers.tg_update_helpers import bot_usernames, matches_command
+
 
 BUTLER_ADDRESS = re.compile(r"^\s*(?:уважаемый\s+)?дворецкий(?:[\s,.:;!?…—–-]+|$)", re.I)
 
 
-def strip_mention(text, username):
-    if not username:
-        return text.strip()
-    return re.sub(rf"(?<!\w)@{re.escape(username)}\b", "", text, flags=re.I).strip(" \t\r\n,:—")
+def strip_mention(text, usernames):
+    return re.sub(
+        r"(?<!\w)@(\w+)", lambda match: "" if match[1].lower() in usernames else match[0], text,
+    ).strip(" \t\r\n,:—")
 
 
 def mention_question(ctx):
@@ -20,9 +22,10 @@ def mention_question(ctx):
         return None
     entities = msg.entities if msg.text else msg.caption_entities
     parse = msg.parse_entity if msg.text else msg.parse_caption_entity
+    usernames = bot_usernames(ctx.bot)
     for entity in entities or ():
-        if entity.type == "mention" and parse(entity).lower() == f"@{ctx.bot.username}".lower():
-            return strip_mention(text, ctx.bot.username)
+        if entity.type == "mention" and parse(entity)[1:].lower() in usernames:
+            return strip_mention(text, usernames)
     return None
 
 
@@ -45,8 +48,8 @@ def is_original_request(ctx) -> bool:
     return not any(e.type in ("blockquote", "expandable_blockquote", "code", "pre") for e in entities or ())
 
 
-def starts_ai_dialogue(text: str, bot_username: str) -> bool:
+def starts_ai_dialogue(text: str, bot) -> bool:
     if BUTLER_ADDRESS.match(text):
         return True
     parts = text.split(maxsplit=1)
-    return bool(parts and parts[0].lower() in ("/ai", f"/ai@{bot_username.lower()}"))
+    return bool(parts and matches_command(parts[0], "/ai", bot))

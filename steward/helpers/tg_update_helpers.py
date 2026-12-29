@@ -5,6 +5,20 @@ class UnsupportedUpdateType(Exception):
     pass
 
 
+def bot_usernames(bot) -> set[str]:
+    profile = getattr(bot, "bot", None)
+    active = getattr(profile, "active_usernames", None)
+    if active is None:
+        # PTB 22.8 keeps new Bot API fields in api_kwargs.
+        active = getattr(profile, "api_kwargs", {}).get("active_usernames", ())
+    return {name.lower() for name in (bot.username, *active) if isinstance(name, str) and name}
+
+
+def matches_command(token: str, command: str, bot) -> bool:
+    name, separator, target = token.lower().partition("@")
+    return name == command and (not separator or target in bot_usernames(bot))
+
+
 def get_message(update: Update):
     if update.message:
         return update.message

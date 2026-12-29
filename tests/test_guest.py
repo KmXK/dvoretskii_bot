@@ -54,15 +54,17 @@ async def test_guest_update_filter_matches_guest_message_only():
     assert "guest_message" in Update.ALL_TYPES
 
 
-async def test_guest_answer_uses_single_inline_reply_with_the_full_message(monkeypatch):
+@pytest.mark.parametrize("mention", ["@dvor", "@Dvor_AI", "@dvor @dvor_ai"])
+async def test_guest_answer_uses_single_inline_reply_with_the_full_message(monkeypatch, mention):
     import steward.bot.inline_ai as inline_ai
 
     answer_guest = AsyncMock()
     monkeypatch.setattr(inline_ai, "answer_guest", answer_guest, raising=False)
     bot = MagicMock(username="dvor")
+    bot.bot.active_usernames = ("dvor", "dvor_ai")
     bot.answer_guest_query = AsyncMock(return_value=SimpleNamespace(inline_message_id="guest-inline"))
     metrics = _metrics()
-    message = _message()
+    message = _message(text=f"{mention}, что на картинке?")
     client = object()
 
     await guest.handle_guest_message(bot, message, metrics, client=client)

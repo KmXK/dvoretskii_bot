@@ -14,12 +14,15 @@ from steward.helpers import ai_context
 from tests.conftest import make_context, make_text_context
 
 
-@pytest.mark.parametrize("kind", ["text", "caption", "other", "disabled", "forward", "inline"])
+@pytest.mark.parametrize("kind", ["text", "second", "caption", "other", "disabled", "forward", "inline"])
 async def test_member_chat_mention_without_reply(monkeypatch, kind):
     username = "dvoretskiy_artillerii_bot"
-    mention = "@other_bot" if kind == "other" else f"@{username}"
+    mention = f"@{username}" if kind == "text" else "@DvOr_AI"
+    if kind == "other":
+        mention = "@dvor_ai_extra"
     ctx = make_text_context(f"{mention} 123")
     ctx.bot.username = username
+    ctx.bot.bot = SimpleNamespace(api_kwargs={"active_usernames": [username, "dvor_ai"]})
     settings = ctx.repository.chat_settings_for(ctx.message.chat.id)
     if kind != "disabled":
         settings.enabled_capabilities.add("ai")
@@ -49,7 +52,7 @@ async def test_member_chat_mention_without_reply(monkeypatch, kind):
     monkeypatch.setattr("steward.bot.guest.answer_mention", mention_handler)
     handled = await agent.chat(ctx)
     agent.respond.assert_not_awaited()
-    if kind in ("text", "caption"):
+    if kind in ("text", "second", "caption"):
         assert handled and mention_handler.await_args.args[1] == "123"
     else:
         mention_handler.assert_not_awaited()
@@ -388,12 +391,13 @@ async def test_self_mention_uses_only_one_localized_address():
 
 
 @pytest.mark.parametrize(("root", "allowed"), [
-    ("Дворецкий, подскажи", True), ("/ai@testbot привет", True),
+    ("Дворецкий, подскажи", True), ("/ai@testbot привет", True), ("/ai@second_ai привет", True),
     ("/ai@otherbot привет", False), ("/aimodel", False), ("", False), ("привет", False),
 ])
 async def test_legacy_replies_require_an_addressed_ancestor(monkeypatch, root, allowed):
     ctx = make_text_context("ещё")
     ctx.bot.username = "testbot"
+    ctx.bot.bot.active_usernames = ("testbot", "second_ai")
     ctx.message.reply_to_message = SimpleNamespace(id=14)
     messages = ctx.repository.db.ai_messages
     messages[f"{ctx.message.chat.id}_14"] = AiMessage(0, 13, "ai")

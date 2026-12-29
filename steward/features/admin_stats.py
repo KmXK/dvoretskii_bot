@@ -15,7 +15,7 @@ from steward.helpers.analytics_chart import ChartReport
 from steward.helpers.analytics_tables import visible_report_text
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.stats_agent import TableReport, answer_stats_question
-from steward.helpers.tg_update_helpers import local_reply
+from steward.helpers.tg_update_helpers import local_reply, matches_command
 from steward.helpers.tg_streaming import send_thinking_placeholder, typing_status
 
 logger = logging.getLogger(__name__)
@@ -162,8 +162,7 @@ def agent_question(msg, bot) -> str | None:
     parts = msg.text.split(maxsplit=1)
     if not parts:
         return None
-    name = parts[0].lower()
-    if name == "/agent" or (name.startswith("/agent@") and name == f"/agent@{bot.username}".lower()):
+    if matches_command(parts[0], "/agent", bot):
         return parts[1] if len(parts) == 2 else ""
     address = BUTLER_ADDRESS.match(msg.text)
     if not address:

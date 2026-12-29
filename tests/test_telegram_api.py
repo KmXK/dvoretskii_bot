@@ -3,6 +3,10 @@ Integration tests using MockRequest — verify that handlers make correct
 Telegram API calls (right method, right parameters) without hitting the
 real API.
 """
+import asyncio
+import json
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 
 from tests.conftest import MockRequest, make_bot, make_context, make_repository
@@ -71,3 +75,31 @@ class TestTelegramApiCalls:
         """After initialize(), bot.username is available from getMe response."""
         bot, mock = bot_and_mock
         assert bot.username == "testbot"
+
+    async def test_commands_follow_profile_refresh(self, bot_and_mock, monkeypatch):
+        from steward.bot.bot import Bot
+        from steward.helpers.command_validation import validate_command_msg
+
+        bot, mock = bot_and_mock
+        handler = Bot([], make_repository(), MagicMock())
+        handler.bot = bot
+
+        def accepted(target):
+            ctx = make_context(f"help@{target}", bot=bot)
+            ctx.message.get_bot.return_value = bot
+            return bool(validate_command_msg(ctx.update, "help"))
+
+        assert accepted("testbot") and not accepted("second_ai")
+        profile = bot.bot.to_dict()
+        profile["active_usernames"] = ["testbot", "Second_AI"]
+        response = json.dumps({"ok": True, "result": profile}).encode()
+        with monkeypatch.context() as patch:
+            patch.setattr(mock, "do_request", AsyncMock(return_value=(200, response)))
+            patch.setattr(asyncio, "sleep", AsyncMock(side_effect=[None, asyncio.CancelledError]))
+            with pytest.raises(asyncio.CancelledError):
+                await handler._watch_usernames()
+        assert accepted("testbot") and accepted("SECOND_ai") and not accepted("second_ai_extra")
+        handler.metrics.set.assert_called_with("bot_telegram_active_usernames", {"bot": "testbot"}, 2)
+
+        await bot.get_me()
+        assert accepted("testbot") and not accepted("second_ai")

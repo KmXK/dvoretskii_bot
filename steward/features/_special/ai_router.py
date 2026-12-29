@@ -30,7 +30,7 @@ from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.media import picture, video_attachment
 from steward.helpers.openai_provider import FunctionSession, function_schema
 from steward.helpers.tg_streaming import reply_progress
-from steward.helpers.tg_update_helpers import get_from_user, local_reply
+from steward.helpers.tg_update_helpers import get_from_user, local_reply, matches_command
 
 logger = logging.getLogger(__name__)
 ROUTER_PROMPT = get_prompt("router")
@@ -162,7 +162,7 @@ class AiRouterHandler(Feature):
                 return False
             if text.startswith("/"):
                 command, *args = text.split(maxsplit=1)
-                if command.lower() not in ("/ai", f"/ai@{ctx.bot.username}".lower()):
+                if not matches_command(command, "/ai", ctx.bot):
                     return False
                 return await self.respond(ctx, args[0] if args else "")
         address = BUTLER_ADDRESS.match(text)
