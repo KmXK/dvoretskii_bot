@@ -1,3 +1,4 @@
+import { CardFace, MacaoTitle } from './Macao'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion as Motion, MotionConfig } from 'framer-motion'
 import confetti from 'canvas-confetti'
@@ -11,22 +12,11 @@ function Card({ c, back, ...props }) {
   return (
     <Motion.span
       layoutId={back ? undefined : c}
-      className={
-        'dk-card ' + (back ? 'dk-back' : '♥♦'.includes(c[1]) ? 'dk-red' : '')
-      }
+      className={back ? 'dk-card dk-back' : 'dk-card'}
       transition={{ type: 'spring', damping: 24, stiffness: 280 }}
       {...props}
     >
-      {!back && (
-        <>
-          <b>
-            {face(c)[0] === '1' ? '10' : c[0]}
-            <br />
-            {c[1]}
-          </b>
-          <i>{c[1]}</i>
-        </>
-      )}
+      {!back && <CardFace rank={c[0] === 'X' ? '10' : c[0]} suit={c[1]} />}
     </Motion.span>
   )
 }
@@ -343,7 +333,7 @@ function Match({ r, send }) {
         )}
       </div>
       <Opponents r={r} />
-      <div className="dk-field" data-drop={!!drag}>
+      <div className="dk-field mc-felt" data-drop={!!drag}>
         {drag && options(drag).includes(drag + ':send') && (
           <span className="dk-send" data-target="send">
             Перевести →
@@ -515,11 +505,8 @@ export default function DurakPage() {
   }
   return (
     <MotionConfig reducedMotion="user">
-      <section className="dk">
-        <header>
-          <h2>Дурак</h2>
-          {state && <strong>{state.balance} 🐵</strong>}
-        </header>
+      <section className="dk macao">
+        <MacaoTitle title="Дурак" lobby={!r} balance={state?.balance} />
         {error && <p role="alert">{error}</p>}
         {!state ? (
           'Подключение…'
