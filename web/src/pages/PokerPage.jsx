@@ -1,4 +1,4 @@
-import { MacaoTitle, MacaoCard } from './Macao'
+import { CardRoomTitle, PlayingCard } from './CardRoom'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { motion as Motion, AnimatePresence, MotionConfig } from 'framer-motion'
 import {
@@ -115,7 +115,7 @@ function PlayerSeat({ player, isDealer, isSmallBlind, isBigBlind, isCurrent, isM
       <div className={isMe ? "hidden" : "flex gap-0.5 mt-auto h-[56px] items-end"}>
         <AnimatePresence>
           {(showCards || showShowdownCards) && [0, 1].map(i => (
-            <MacaoCard key={i} small hidden={!showShowdownCards}
+            <PlayingCard key={i} small hidden={!showShowdownCards}
               rank={player.cards?.[i]?.rank} suit={player.cards?.[i]?.suit}
               delay={i * .17 + index * .035} />
           ))}
@@ -303,7 +303,7 @@ function Lobby({ rooms, send, pokerStats, monkeyBalance }) {
 
   return (
     <div className="max-w-md mx-auto">
-      <MacaoTitle title="Покер" balance={monkeyBalance} />
+      <CardRoomTitle title="Покер" balance={monkeyBalance} />
 
       {pokerStats && <PokerStatsBlock stats={pokerStats} />}
 
@@ -983,7 +983,7 @@ function GameTable({ state, send, userId, onLeave }) {
       <div className="mc-felt py-5 flex flex-col items-center gap-3">
         <div className="flex gap-1.5 justify-center items-center">
           {Array.from({ length: 5 }, (_, i) => community[i]
-            ? <MacaoCard key={handNum + ':' + i} {...community[i]} delay={i < 3 ? i * .12 : 0} />
+            ? <PlayingCard key={handNum + ':' + i} {...community[i]} delay={i < 3 ? i * .12 : 0} />
             : <span key={i} className="mc-slot" />)}
         </div>
         <div className="flex flex-col items-center gap-1">
@@ -1039,7 +1039,7 @@ function GameTable({ state, send, userId, onLeave }) {
             <div className="flex flex-col items-end gap-1.5">
               <div className="flex gap-1.5">
                 {myCards.map((c, i) => (
-                  <MacaoCard key={handNum + ':' + i} {...c} delay={i * .17} />
+                  <PlayingCard key={handNum + ':' + i} {...c} delay={i * .17} />
                 ))}
               </div>
               {myHand && !players[myIndex].folded && (
@@ -1282,7 +1282,7 @@ function ShowdownResults({ results, players, readyPlayers, imReady, onReady }) {
                     {entry.cards && entry.cards.length > 0 && (
                       <div className="flex gap-0.5">
                         {entry.cards.map((c, ci) => (
-                          <MacaoCard key={ci} rank={c.rank} suit={c.suit} small />
+                          <PlayingCard key={ci} rank={c.rank} suit={c.suit} small />
                         ))}
                       </div>
                     )}
@@ -1489,9 +1489,9 @@ export default function PokerPage() {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="macao"
+      className="card-room"
     >
-      {connected && view !== 'lobby' && <MacaoTitle title="Покер" lobby={false} />}
+      {connected && view !== 'lobby' && <CardRoomTitle title="Покер" lobby={false} />}
       {!connected && (
         <div className="text-center text-spotify-text text-sm py-8">Подключение…</div>
       )}

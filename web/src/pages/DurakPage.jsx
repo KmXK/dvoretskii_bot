@@ -1,4 +1,4 @@
-import { CardFace, MacaoTitle } from './Macao'
+import { CardFace, CardRoomTitle } from './CardRoom'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion as Motion, MotionConfig } from 'framer-motion'
 import confetti from 'canvas-confetti'
@@ -505,8 +505,8 @@ export default function DurakPage() {
   }
   return (
     <MotionConfig reducedMotion="user">
-      <section className="dk macao">
-        <MacaoTitle title="Дурак" lobby={!r} balance={state?.balance} />
+      <section className="dk card-room">
+        <CardRoomTitle title="Дурак" lobby={!r} balance={state?.balance} />
         {error && <p role="alert">{error}</p>}
         {!state ? (
           'Подключение…'

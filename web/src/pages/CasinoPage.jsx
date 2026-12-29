@@ -1803,14 +1803,14 @@ const GAMES = [
   },
   {
     id: 'poker', name: 'Покер', emoji: '♠', available: true,
-    gradient: 'from-[#71182a] via-[#3a101d] to-[#150c12]', glow: 'shadow-black/40 border border-[#bd9054] text-[#ffdb91]', desc: "Техасский холдем", route: '/poker'
+    gradient: 'from-[#196445] via-[#0c3929] to-[#051911]', glow: 'shadow-black/40 border border-[#bd9054] text-[#ffdb91]', desc: "Техасский холдем", route: '/poker'
   },
   {
-    id: 'durak', name: 'Дурак', emoji: '♦', available: true, gradient: 'from-[#71182a] via-[#3a101d] to-[#150c12]', glow: 'shadow-black/40 border border-[#bd9054] text-[#ffdb91]', desc: 'С ботом или игроком', route: '/durak'
+    id: 'durak', name: 'Дурак', emoji: '♦', available: true, gradient: 'from-[#196445] via-[#0c3929] to-[#051911]', glow: 'shadow-black/40 border border-[#bd9054] text-[#ffdb91]', desc: 'С ботом или игроком', route: '/durak'
   },
   {
     id: 'blackjack', name: 'Блэкджек', emoji: '♥', available: true,
-    gradient: 'from-[#71182a] via-[#3a101d] to-[#150c12]', glow: 'shadow-black/40 border border-[#bd9054] text-[#ffdb91]', desc: 'Дилер, боты и люди', route: '/blackjack'
+    gradient: 'from-[#196445] via-[#0c3929] to-[#051911]', glow: 'shadow-black/40 border border-[#bd9054] text-[#ffdb91]', desc: 'Дилер, боты и люди', route: '/blackjack'
   },
   {
     id: 'boardgames', name: 'Шахматы и шашки', emoji: '♟️', available: true,

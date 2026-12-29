@@ -1,32 +1,32 @@
-.macao {
-  --color-spotify-black: #140e12;
-  --color-spotify-dark: #1a1016;
-  --color-spotify-gray: #24151b;
-  --color-spotify-light-gray: #40262b;
-  --color-spotify-text: #c6aba1;
+.card-room {
+  --color-spotify-black: #061510;
+  --color-spotify-dark: #091d17;
+  --color-spotify-gray: #0e2920;
+  --color-spotify-light-gray: #1c4134;
+  --color-spotify-text: #b5c9b9;
   --color-white: #fff2df;
   --color-gold: #f3cc83;
   --color-gold-2: #ffe6ad;
   --color-gold-soft: #ecc06d23;
   --color-spotify-green: #e8c18a;
-  --color-indigo: #f5ae9e;
-  --color-indigo-soft: #a5344444;
-  --color-zinc-900: #211319;
-  --color-zinc-800: #331c24;
-  --color-zinc-700: #623940;
-  --color-zinc-600: #b69a98;
-  --color-zinc-500: #bca2a2;
-  --color-zinc-400: #d3b9ab;
+  --color-indigo: #9cdab9;
+  --color-indigo-soft: #34876444;
+  --color-zinc-900: #0b211a;
+  --color-zinc-800: #143629;
+  --color-zinc-700: #305948;
+  --color-zinc-600: #96b7a5;
+  --color-zinc-500: #a6c2b1;
+  --color-zinc-400: #c4d6c6;
   --color-green-400: #f4cd90;
-  --color-blue-300: #edb7ad;
+  --color-blue-300: #b6dec4;
   --color-yellow-400: #e6b461;
   --color-yellow-300: #ffe0a2;
-  --color-blue-500: #aa4350;
-  --color-blue-600: #902b36;
+  --color-blue-500: #237659;
+  --color-blue-600: #136049;
   --color-yellow-600: #e2af62;
-  --color-green-600: #90323d;
-  --color-green-500: #bb5661;
-  --color-indigo-600: #853447;
+  --color-green-600: #17644a;
+  --color-green-500: #2c8968;
+  --color-indigo-600: #245f48;
   --mc-gilt: linear-gradient(
     112deg,
     #bb8240,
@@ -34,7 +34,7 @@
     #eac078 70%,
     #bb7c38
   );
-  --mc-felt: radial-gradient(ellipse at 50% 20%, #641a2b, #380e1e 72%, #260d16);
+  --mc-felt: radial-gradient(ellipse at 50% 20%, #176148, #0b402e 72%, #06291e);
   color-scheme: dark;
   overflow-x: clip;
   color: #fff1da;
@@ -42,21 +42,21 @@
   margin: 12px auto;
   padding: 16px;
   background:
-    radial-gradient(ellipse 75% 230px at 50% 0, #66162788, transparent),
+    radial-gradient(ellipse 75% 230px at 50% 0, #1a664888, transparent),
     repeating-radial-gradient(
       circle at 50% 0,
       #e4ab6707 0 1px,
       transparent 1px 9px
     ),
-    #110c11;
+    #050f0c;
   border: 1px solid #92633e;
   border-radius: 20px;
   box-shadow:
-    inset 0 0 0 4px #130d11,
+    inset 0 0 0 4px #071610,
     inset 0 0 0 5px #6a402b,
     0 12px 35px #0005;
 }
-.macao .mc-title {
+.card-room .mc-title {
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -64,7 +64,7 @@
   gap: 3px;
   position: relative;
   text-align: center;
-  padding: 26px 0 44px;
+  padding: 34px 0 52px;
   margin: 0 auto 12px;
   max-width: 448px;
 }
@@ -76,33 +76,26 @@
   pointer-events: none;
 }
 .mc-title h1,
-.macao .dk-result h2 {
+.card-room .dk-result h2 {
   font:
     bold clamp(27px, 7vw, 37px)/1.15 Georgia,
     serif;
   color: #ffdfa1;
-  text-shadow: 0 2px 12px #dc463b66;
-}
-.mc-wordmark {
-  font:
-    600 10px/1.5 Georgia,
-    serif;
-  color: #d9a667;
-  letter-spacing: 0.32em;
+  text-shadow: 0 2px 12px #d9ac5344;
 }
 .mc-balance {
   position: absolute;
   right: 4px;
   bottom: 0;
-  background: #211216;
+  background: #10251c;
   border: 1px solid #79502f;
   border-radius: 20px;
   color: #ffd88b;
   font: 600 13px/1.6 system-ui;
   padding: 1px 8px;
 }
-.macao .mc-compact {
-  padding: 0 0 8px;
+.card-room .mc-compact {
+  padding: 6px 0 10px;
   margin-bottom: 6px;
   border-bottom: 1px solid #cc955442;
 }
@@ -113,7 +106,7 @@
   bottom: 12px;
 }
 .mc-lights {
-  filter: drop-shadow(0 3px 8px #fc3f27);
+  filter: drop-shadow(0 3px 8px #e89d39);
   animation: mc-light 3.8s ease-in-out infinite alternate;
 }
 @keyframes mc-light {
@@ -124,30 +117,30 @@
     opacity: 1;
   }
 }
-.macao .bg-spotify-gray,
-.macao .bg-zinc-900,
-.macao .mc-panel {
-  background: linear-gradient(145deg, #321c22, #1c1219 75%);
+.card-room .bg-spotify-gray,
+.card-room .bg-zinc-900,
+.card-room .mc-panel {
+  background: linear-gradient(145deg, #123428, #091e18 75%);
   border: 1px solid #a87b494d;
 }
-.macao input:not([type='checkbox']) {
+.card-room input:not([type='checkbox']) {
   min-width: 0;
   border: 1px solid #dcb87738;
-  background: #100b10b3;
+  background: #040f0bb3;
 }
-.macao input:focus-visible {
+.card-room input:focus-visible {
   outline: 1px solid #f3cc83;
 }
-.macao button {
+.card-room button {
   cursor: pointer;
 }
-.macao button:disabled {
+.card-room button:disabled {
   cursor: default;
 }
-.macao button.bg-gold,
-.macao button.bg-yellow-600:enabled,
-.macao button.dk-main,
-.macao button[aria-pressed='true'] {
+.card-room button.bg-gold,
+.card-room button.bg-yellow-600:enabled,
+.card-room button.dk-main,
+.card-room button[aria-pressed='true'] {
   background: var(--mc-gilt);
   border: 1px solid #f6d69e;
   color: #2e130e;
@@ -155,15 +148,15 @@
     0 2px 0 #754524,
     inset 0 1px #ffefbf;
 }
-.macao .mc-felt {
+.card-room .mc-felt {
   background:
     repeating-linear-gradient(45deg, #fbd7bd04 0 1px, transparent 1px 4px),
     var(--mc-felt);
   border: 1px solid #94633c;
   box-shadow:
-    inset 0 0 0 4px #2b0d17,
+    inset 0 0 0 4px #05271b,
     inset 0 0 0 5px #b2834f66,
-    inset 0 0 32px #170208;
+    inset 0 0 32px #02150d;
   border-radius: 22px;
 }
 .mc-card,
@@ -189,7 +182,7 @@
 }
 .mc-flip {
   transform-style: preserve-3d;
-  box-shadow: 1px 4px 7px #10030677;
+  box-shadow: 1px 4px 7px #00140d88;
 }
 .mc-face,
 .mc-back {
@@ -203,7 +196,7 @@
 .mc-face[data-red='true'] {
   color: #b11d33;
 }
-.macao .mc-face b {
+.card-room .mc-face b {
   display: block;
   position: absolute;
   top: 6%;
@@ -215,7 +208,7 @@
     bold calc(var(--w) * 0.34)/0.92 Georgia,
     serif;
 }
-.macao .mc-face i {
+.card-room .mc-face i {
   position: absolute;
   bottom: 3%;
   right: 8%;
@@ -224,11 +217,11 @@
     serif;
 }
 .mc-back,
-.macao .dk-back {
+.card-room .dk-back {
   background:
-    repeating-conic-gradient(from 45deg, #9b414344 0 25%, #3a0c1a66 0 50%) 0
+    repeating-conic-gradient(from 45deg, #45a37955 0 25%, #03291a88 0 50%) 0
       0/7px 7px,
-    #77142b;
+    #105541;
   border: 2px solid #f0cb8e;
   outline: 1px solid #d39553;
   outline-offset: -4px;
@@ -237,7 +230,7 @@
   transform: rotateY(180deg);
 }
 .mc-back::after,
-.macao .dk-back::after {
+.card-room .dk-back::after {
   content: '♠';
   display: grid;
   place-items: center;
@@ -248,7 +241,7 @@
   aspect-ratio: 1;
   border: 1px solid #c69354;
   border-radius: 50%;
-  background: #341021;
+  background: #08291e;
   color: #ffdb91;
   font: calc(var(--w) * 0.42) Georgia;
 }
@@ -280,8 +273,8 @@
     0 5px #d59850;
 }
 @media (max-width: 420px) {
-  .macao .mc-title:not(.mc-compact) {
-    padding: 17px 0 36px;
+  .card-room .mc-title:not(.mc-compact) {
+    padding: 25px 0 44px;
   }
   .mc-title svg {
     object-fit: cover;
@@ -297,9 +290,9 @@
 }
 .mc-slot {
   border: 1px solid #d5a36166;
-  background: #15091442;
+  background: #041a1042;
   border-radius: 6px;
-  box-shadow: inset 0 0 12px #14060944;
+  box-shadow: inset 0 0 12px #010f0844;
 }
 .mc-seats {
   display: grid;
@@ -310,9 +303,9 @@
   margin-bottom: 12px;
 }
 .mc-seat {
-  border: 1px solid #714448;
+  border: 1px solid #48604b;
   border-radius: 12px;
-  background: #2c161e;
+  background: #102e23;
   text-align: center;
   padding: 6px;
   min-width: 0;
@@ -320,15 +313,15 @@
 .mc-seat .mc-small {
   --w: 32px;
 }
-.macao [data-turn='true'] {
+.card-room [data-turn='true'] {
   border-color: #e4b565;
   box-shadow: 0 0 14px #e49f3c33;
 }
-.macao .mc-felt {
+.card-room .mc-felt {
   padding-inline: 10px;
 }
-.macao .mc-compact::before,
-.macao .mc-compact::after {
+.card-room .mc-compact::before,
+.card-room .mc-compact::after {
   content: '';
   position: absolute;
   top: 50%;
@@ -337,26 +330,26 @@
   border-block: 1px solid #b58447;
   mask-image: linear-gradient(to right, transparent, #000);
 }
-.macao .mc-compact::before {
+.card-room .mc-compact::before {
   left: 4%;
 }
-.macao .mc-compact::after {
+.card-room .mc-compact::after {
   right: 4%;
   transform: rotate(180deg);
 }
-.macao .mc-compact:has(.mc-balance)::after {
+.card-room .mc-compact:has(.mc-balance)::after {
   display: none;
 }
-.macao .mc-balance {
+.card-room .mc-balance {
   z-index: 1;
 }
-.macao .bg-indigo,
-.macao .bg-spotify-green {
+.card-room .bg-indigo,
+.card-room .bg-spotify-green {
   color: #361419;
 }
-.macao .text-blue-400 {
+.card-room .text-blue-400 {
   color: #ecb474;
 }
-.macao .mc-slot {
+.card-room .mc-slot {
   height: calc(var(--w) * 1.44);
 }

@@ -1,5 +1,5 @@
 import { motion as Motion } from 'framer-motion'
-import './macao.css'
+import './card-room.css'
 
 const suits = { h: '♥', d: '♦', s: '♠', c: '♣' }
 
@@ -7,15 +7,15 @@ function Lantern({ x, y }) {
   return (
     <g transform={`translate(${x} ${y})`} stroke="#e9b569" strokeWidth=".8">
       <path d="M0 -90V-21M0 20V37m-2 -10v10m4 -10v10" />
-      <ellipse rx="15" ry="19" fill="#961622" />
-      <ellipse rx="9" ry="19" fill="#cb312c" />
-      <ellipse rx="4" ry="19" fill="#f36439" />
+      <ellipse rx="15" ry="19" fill="#6b461b" />
+      <ellipse rx="9" ry="19" fill="#b97b2e" />
+      <ellipse rx="4" ry="19" fill="#ffc861" />
       <path d="M-7 -19h14M-7 19h14" strokeWidth="4" />
     </g>
   )
 }
 
-export function MacaoTitle({ title, balance, lobby = true }) {
+export function CardRoomTitle({ title, balance, lobby = true }) {
   return (
     <header className={`mc-title ${lobby ? '' : 'mc-compact'}`}>
       {lobby && (
@@ -38,7 +38,7 @@ export function MacaoTitle({ title, balance, lobby = true }) {
               </g>
             </g>
           ))}
-          <g transform="translate(220 124)" stroke="#ffda91" fill="#8d1d25">
+          <g transform="translate(220 124)" stroke="#ffda91" fill="#1e6347">
             {[-60, -30, 0, 30, 60].map((angle) => (
               <path
                 key={angle}
@@ -49,7 +49,6 @@ export function MacaoTitle({ title, balance, lobby = true }) {
           </g>
         </svg>
       )}
-      <div className="mc-wordmark">◆ MACAO ◆</div>
       <h1>{title}</h1>
       {Number.isFinite(balance) && (
         <span className="mc-balance">{balance} 🐵</span>
@@ -73,7 +72,7 @@ export function CardFace({ rank, suit }) {
 }
 
 // Keep the back mounted on reveal. Only a new hand or card slot should replay the deal.
-export function MacaoCard({ rank, suit, small, hidden, delay = 0 }) {
+export function PlayingCard({ rank, suit, small, hidden, delay = 0 }) {
   const down = hidden || suit === '?' || rank === '?'
   return (
     <Motion.span

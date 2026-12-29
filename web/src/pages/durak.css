@@ -21,14 +21,14 @@
 }
 .dk p {
   margin: 12px 0;
-  color: #d4bbb1;
+  color: #bdd1c2;
   font-size: 14px;
   font-weight: 500;
 }
 .dk button {
   padding: 11px 8px;
   border-radius: 14px;
-  background: #301a21;
+  background: #102f24;
   cursor: pointer;
   border: 1px solid #ffffff36;
   color: inherit;
@@ -40,7 +40,7 @@
   cursor: default;
 }
 .dk button:active:enabled {
-  background: #6b1a2c;
+  background: #1b684b;
 }
 .dk-options button {
   flex: 1;
@@ -192,7 +192,7 @@
   margin: 0;
   padding: 5px 1px;
   border-radius: 12px;
-  background: #311a21;
+  background: #113428;
   font-size: 12px;
   transition:
     background 0.3s,

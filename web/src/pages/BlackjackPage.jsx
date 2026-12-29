@@ -1,4 +1,4 @@
-import { MacaoTitle, MacaoCard } from './Macao'
+import { CardRoomTitle, PlayingCard } from './CardRoom'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion as Motion, MotionConfig } from 'framer-motion'
 import {
@@ -30,7 +30,7 @@ function Lobby({ rooms, send, monkeyBalance }) {
 
   return (
     <div className="max-w-md mx-auto">
-      <MacaoTitle title="Блэкджек" balance={monkeyBalance} />
+      <CardRoomTitle title="Блэкджек" balance={monkeyBalance} />
 
       <div className="rounded-2xl border border-white/5 bg-spotify-gray p-4 mb-4">
         <p className="text-xs font-bold uppercase tracking-[0.08em] text-spotify-text mb-3">Создать комнату</p>
@@ -373,7 +373,7 @@ function Table({ state, send, userId, onLeave, sound }) {
         <p className="text-gold text-sm text-center mb-2">Дилер · {dealer.total}</p>
         <div className="mc-row justify-center">
           {(dealer.cards || []).map((c, i) => (
-            <MacaoCard key={state.roundNum + ':' + i} {...c}
+            <PlayingCard key={state.roundNum + ':' + i} {...c}
                 delay={i < 2 ? i * .2 : isShowdown ? .45 + (i - 2) * .22 : 0} />
           ))}
         </div>
@@ -386,7 +386,7 @@ function Table({ state, send, userId, onLeave, sound }) {
             <span className="text-xs text-zinc-400">{p.chips} фишек · {p.bet} в игре</span>
             <div className="mc-row justify-center my-1">
               {p.cards?.map((c, j) => (
-                <MacaoCard small key={state.roundNum + ':' + j} {...c}
+                <PlayingCard small key={state.roundNum + ':' + j} {...c}
                   delay={j < 2 ? j * .2 + .05 : 0} />
               ))}
             </div>
@@ -410,7 +410,7 @@ function Table({ state, send, userId, onLeave, sound }) {
           </div>
           <div className="mc-row mb-2 justify-center">
             {(me.cards || []).map((c, i) => (
-              <MacaoCard key={state.roundNum + ':' + i} {...c}
+              <PlayingCard key={state.roundNum + ':' + i} {...c}
                 delay={i < 2 ? i * .2 + .1 : 0} />
             ))}
           </div>
@@ -576,8 +576,8 @@ export default function BlackjackPage() {
 
   return (
     <MotionConfig reducedMotion="user">
-    <Motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="macao relative">
-      {connected && view !== 'lobby' && <MacaoTitle title="Блэкджек" lobby={false} />}
+    <Motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="card-room relative">
+      {connected && view !== 'lobby' && <CardRoomTitle title="Блэкджек" lobby={false} />}
       {!connected && <p className="text-spotify-text text-sm text-center py-6">Подключение…</p>}
       <button
         onClick={toggleMute}
