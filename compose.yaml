@@ -47,6 +47,7 @@ services:
       PYTHONUNBUFFERED: "1"
       BOT_DATABASE_DIR: /app/data/database
       TELETHON_SESSION_PATH: /telethon-session/steward
+      INITIALIZE_GUEST_MODE_FOR: dvoretskiy_artillerii_bot
       TELEGRAM_API_HOST: http://telegram-api:8081
       WEB_APP_URL: https://${DOMAIN}
       METRICS_ENABLED: "true"
@@ -90,7 +91,7 @@ services:
         tag: bot
 
   telegram-api:
-    image: aiogram/telegram-bot-api:10.4@sha256:67fc1c033fab0ed8266cb76bbeadbafe1924c25b6515f7ca4e6d398ece8e9372
+    image: aiogram/telegram-bot-api:10.5@sha256:95f9e4b96f7a61f78d94c408c6602cc4a43596c77d3e09ed9cfe6dd52097bd17
     user: "1000:1000"
     init: true
     entrypoint: ["telegram-bot-api"]

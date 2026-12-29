@@ -145,3 +145,34 @@ async def test_guest_rate_limit_returns_one_message_without_calling_model(monkey
     result = bot.answer_guest_query.await_args.args[1]
     assert "Слишком много запросов" in result.input_message_content.message_text
     answer_guest.assert_not_awaited()
+
+
+@pytest.mark.parametrize("state", ["disabled", "enabled", "other_bot", "unconfirmed", "failed"])
+async def test_guest_setting_is_verified_once_and_only_for_the_selected_bot(monkeypatch, state):
+    monkeypatch.setenv("INITIALIZE_GUEST_MODE_FOR", "dvor")
+    profile = SimpleNamespace(id=42, username="other" if state == "other_bot" else "dvor",
+                              supports_guest_queries=state == "enabled")
+    bot = SimpleNamespace(bot=profile, do_api_request=AsyncMock(), get_me=AsyncMock(return_value=SimpleNamespace(
+        id=42, username="dvor", supports_guest_queries=state != "unconfirmed",
+    )))
+    if state == "failed":
+        bot.do_api_request.side_effect = TimeoutError()
+    repository = SimpleNamespace(db=SimpleNamespace(guest_mode_initialized_for=None), save=AsyncMock())
+    metrics = MagicMock()
+    await guest.initialize_guest_mode(bot, repository, metrics)
+    enabled = state in ("disabled", "enabled")
+    metrics.set.assert_any_call("bot_telegram_guest_enabled", {"bot": profile.username}, int(enabled))
+    if state in ("disabled", "unconfirmed", "failed"):
+        bot.do_api_request.assert_awaited_once_with("setMySettings", api_kwargs={"supports_guest_queries": True})
+    else:
+        bot.do_api_request.assert_not_awaited()
+    if enabled:
+        repository.save.assert_awaited_once()
+        assert repository.db.guest_mode_initialized_for == 42
+        bot.do_api_request.reset_mock()
+        profile.supports_guest_queries = False
+        await guest.initialize_guest_mode(bot, repository, metrics)
+        bot.do_api_request.assert_not_awaited()
+    else:
+        repository.save.assert_not_awaited()
+        assert repository.db.guest_mode_initialized_for is None

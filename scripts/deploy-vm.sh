@@ -14,6 +14,7 @@ guest_status() {
   "${compose[@]}" exec -T bot curl -fsS --max-time 3 http://127.0.0.1:9090/ 2>/dev/null |
     awk '
       /^bot_telegram_guest_enabled[{]bot="[a-zA-Z0-9_]+"[}] [01](\.0)?$/ {print}
+      /^bot_telegram_guest_setup[{]outcome="[a-zA-Z_]+"[}] 1(\.0)?$/ {print}
       /^bot_ai_guest_total[{]/ {requests += $NF; if (/outcome="ack_failed"/) failed += $NF}
       END {printf "Guest requests: %d, failed acknowledgements: %d\n", requests, failed}
     ' || true
@@ -26,4 +27,11 @@ guest_status() {
 guest_status
 "${compose[@]}" up -d --wait --wait-timeout 240
 "${compose[@]}" ps
-guest_status
+for attempt in {1..10}; do
+  status=$(guest_status)
+  if [[ "$status" == *bot_telegram_guest_enabled* ]]; then
+    break
+  fi
+  sleep 2
+done
+printf '%s\n' "$status"

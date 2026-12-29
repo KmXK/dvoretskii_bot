@@ -239,12 +239,11 @@ class Bot:
                 logger.warning("Command menu update failed (%s)", type(error).__name__)
 
         async def post_init(*_):
+            from steward.bot.guest import initialize_guest_mode
+
             nonlocal avatar_task, hints_task
-            profile = application.bot.bot
-            guest_enabled = profile.supports_guest_queries is True
-            self.metrics.set("bot_telegram_guest_enabled", {"bot": profile.username}, int(guest_enabled))
-            logger.info("Telegram bot @%s supports_guest_queries=%s", profile.username, guest_enabled)
             await self.repository.migrate()
+            await initialize_guest_mode(application.bot, self.repository, self.metrics)
 
             if await initialize_curse_debts(self.repository, self.metrics, today_msk()):
                 await self.repository.save()

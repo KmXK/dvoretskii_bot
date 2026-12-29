@@ -71,6 +71,7 @@ class Database:
     ai_provider: str = "gpt"
     ai_openrouter_models: list[str] = field(default_factory=list)
     ai_messages: dict[str, AiMessage] = field(default_factory=dict)
+    guest_mode_initialized_for: int | None = None
     army: list[Army] = field(default_factory=list)
     chats: list[Chat] = field(default_factory=list)
     curse_participants: list[CurseParticipant] = field(default_factory=list)

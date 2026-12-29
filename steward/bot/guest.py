@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from os import environ
 from time import monotonic
 from uuid import uuid4
 
@@ -14,6 +15,30 @@ from steward.helpers.ai_address import strip_mention
 logger = logging.getLogger(__name__)
 
 _requests: dict[tuple[int, str], float] = {}
+
+
+async def initialize_guest_mode(bot, repository, metrics):
+    profile = bot.bot
+    target = environ.get("INITIALIZE_GUEST_MODE_FOR", "")
+    outcome = "observed"
+    if target and target == profile.username and repository.db.guest_mode_initialized_for != profile.id:
+        try:
+            if not profile.supports_guest_queries:
+                async with asyncio.timeout(12):
+                    await bot.do_api_request("setMySettings", api_kwargs={"supports_guest_queries": True})
+                    profile = await bot.get_me()
+                outcome = "enabled" if profile.supports_guest_queries else "unconfirmed"
+            if profile.supports_guest_queries:
+                # Respect later changes made in BotFather.
+                repository.db.guest_mode_initialized_for = profile.id
+                await repository.save()
+        except Exception as error:
+            outcome = type(error).__name__
+            logger.warning("Guest Mode initialization failed (%s)", outcome)
+    enabled = profile.supports_guest_queries is True
+    metrics.set("bot_telegram_guest_enabled", {"bot": profile.username}, int(enabled))
+    metrics.set("bot_telegram_guest_setup", {"outcome": outcome}, 1)
+    logger.info("Telegram bot @%s supports_guest_queries=%s setup=%s", profile.username, enabled, outcome)
 
 
 def _reserve(message):
