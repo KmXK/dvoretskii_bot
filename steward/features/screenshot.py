@@ -1,7 +1,7 @@
 import asyncio
 import logging
 
-from telegram import ReplyParameters
+from telegram import InputMediaPhoto, ReplyParameters
 from telegram.error import TelegramError
 
 from steward.framework import Feature, FeatureContext, subcommand
@@ -50,5 +50,10 @@ class ScreenshotFeature(Feature):
             except (TelegramError, OSError):
                 logger.warning("Не удалось скачать превью для скриншота", exc_info=True)
         pictures = await asyncio.to_thread(render_screenshot, body, previews)
-        for picture in pictures:
-            await ctx.message.reply_photo(photo=picture, **reply_options)
+        if len(pictures) == 1:
+            await ctx.message.reply_photo(photo=pictures[0], **reply_options)
+            return
+
+        pages = [InputMediaPhoto(picture) for picture in pictures]
+        for album in media_group_chunks(pages):
+            await ctx.message.reply_media_group(album, **reply_options)

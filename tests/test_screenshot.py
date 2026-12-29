@@ -36,11 +36,15 @@ async def test_rich_reply_renders_table_across_photo_pages():
     assert "Обновите приложение" not in html
     ctx = make_context("screenshot")
     ctx.message.reply_to_message = source
+    ctx.message.reply_media_group = AsyncMock()
     assert await ScreenshotFeature().chat(ctx)
-    assert ctx.message.reply_photo.await_count > 1
-    for call in ctx.message.reply_photo.await_args_list:
-        assert call.kwargs["reply_parameters"].message_id == 42
-        with Image.open(BytesIO(call.kwargs["photo"])) as page:
+    ctx.message.reply_photo.assert_not_awaited()
+    ctx.message.reply_media_group.assert_awaited_once()
+    call = ctx.message.reply_media_group.await_args
+    assert call.kwargs["reply_parameters"].message_id == 42
+    assert len(call.args[0]) > 1
+    for photo in call.args[0]:
+        with Image.open(BytesIO(photo.media.input_file_content)) as page:
             assert page.format == "PNG"
             assert len(page.getcolors(page.width * page.height)) > 10
 
@@ -116,3 +120,20 @@ async def test_slideshow_replies_with_original_photos(count, group_sizes):
         assert call.kwargs["reply_parameters"].message_id == source.message_id
         assert call.kwargs["protect_content"] is True
     ctx.bot.get_file.assert_not_called()
+
+
+async def test_long_screenshot_keeps_page_order_across_albums(monkeypatch):
+    pages = [str(i).encode() for i in range(11)]
+    monkeypatch.setattr("steward.features.screenshot.render_screenshot", lambda *_: pages)
+    ctx = make_context("screenshot")
+    ctx.message.reply_to_message = message(text="Текст", has_protected_content=True)
+    ctx.message.reply_media_group = AsyncMock()
+
+    assert await ScreenshotFeature().chat(ctx)
+    ctx.message.reply_photo.assert_not_awaited()
+    calls = ctx.message.reply_media_group.await_args_list
+    assert [len(call.args[0]) for call in calls] == [9, 2]
+    assert [photo.media.input_file_content for call in calls for photo in call.args[0]] == pages
+    for call in calls:
+        assert call.kwargs["protect_content"] is True
+        assert call.kwargs["reply_parameters"].message_id == 42
