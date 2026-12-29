@@ -8,6 +8,7 @@ import re
 from contextlib import aclosing
 from itertools import count
 from os import environ
+from time import monotonic
 from typing import AsyncIterator
 
 from openai import AsyncOpenAI
@@ -16,6 +17,7 @@ from steward.helpers.limiter import Duration, check_limit
 
 logger = logging.getLogger(__name__)
 _requests = count()
+_rate_limited_until: dict[str, float] = {}
 REASONING_EFFORT = "high"
 
 
@@ -135,12 +137,15 @@ async def _request(user_id, items, instructions, timeout, stream=False, function
     if web_search:
         payload.update(tools=[{"type": "web_search"}], tool_choice="required")
     start = next(_requests) % len(keys)
-    for key in keys[start:] + keys[:start]:
+    rotated = keys[start:] + keys[:start]
+    now = monotonic()
+    # Prefer healthy keys, retaining the others as a last resort.
+    for key in sorted(rotated, key=lambda k: _rate_limited_until.get(k, 0) > now):
         emitted = False
         try:
             async with AsyncOpenAI(
                 api_key=key, base_url="https://api.openai.com/v1",
-                timeout=timeout if timeout is not None else 60.0, max_retries=0,
+                timeout=timeout if timeout is not None else (120.0 if web_search else 60.0), max_retries=0,
             ) as client:
                 if stream:
                     events = await client.responses.create(**payload, stream=True)
@@ -184,8 +189,11 @@ async def _request(user_id, items, instructions, timeout, stream=False, function
                     raise ValueError("Empty OpenAI response")
         except Exception as error:
             # API errors can echo the rejected credential. Log only their type/status.
-            logger.warning("OpenAI request failed (%s, status=%s, partial=%s)",
-                           type(error).__name__, getattr(error, "status_code", None), emitted)
+            status = getattr(error, "status_code", None)
+            if status == 429:
+                _rate_limited_until[key] = monotonic() + 60
+            logger.warning("OpenAI request failed (%s, status=%s, partial=%s, web_search=%s, functions=%s)",
+                           type(error).__name__, status, emitted, web_search, functions)
             if emitted:
                 return
             continue
@@ -217,7 +225,7 @@ class FunctionSession:
         response = None
         text = ""
         async with aclosing(_request(
-            self.user_id, self.items, instructions, timeout=45, functions=True, stream=preview is not None,
+            self.user_id, self.items, instructions, timeout=90, functions=True, stream=preview is not None,
             shared_prompt=self.shared_prompt, tools=self.previous_tools,
             tool_choice=("required" if required else "auto") if tools else "none", parallel_tool_calls=False,
             include=["reasoning.encrypted_content"],

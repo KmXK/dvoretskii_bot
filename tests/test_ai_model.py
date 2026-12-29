@@ -32,6 +32,7 @@ def isolated_settings(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(ai, "_ai_settings", Database())
     monkeypatch.setattr(openai_provider, "_requests", count())
+    monkeypatch.setattr(openai_provider, "_rate_limited_until", {})
     monkeypatch.setattr(openai_provider, "check_limit", lambda *args, **kwargs: True)
 
 
@@ -796,3 +797,22 @@ async def test_game_packs_prefer_gpt_even_with_custom_bot_model(monkeypatch, fai
     else:
         fallback.assert_not_awaited()
     assert ai._text_routes(ai.OpenRouterModel.FAST)[0][0] == "openrouter"
+
+
+async def test_rate_limited_key_is_deprioritized_until_cooldown_expires(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY1", "one")
+    monkeypatch.setenv("OPENAI_API_KEY2", "two")
+    now = 100
+    monkeypatch.setattr(openai_provider, "monotonic", lambda: now)
+    attempts = []
+
+    def respond(request):
+        attempts.append(request.headers["authorization"])
+        if len(attempts) == 1:
+            return httpx.Response(429, json={"error": {"message": "rate limit"}})
+        return completion("ответ")
+
+    mock_responses(monkeypatch, respond)
+    for now in (100, 101, 102, 161, 162):
+        assert await ai.make_text_query(1, ai.Model.SMART, [("user", "вопрос")]) == "ответ"
+    assert attempts == ["Bearer one"] + ["Bearer two"] * 4 + ["Bearer one"]

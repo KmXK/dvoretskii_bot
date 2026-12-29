@@ -398,3 +398,13 @@ async def test_cross_chat_memory_and_foreign_reply_are_not_injected_into_group(m
     assert ("Сохранённый факт" in messages) == (chat_id == 42)
     assert "Чужая память" not in messages and "Чужой профиль" not in messages
     assert "Секрет чужой группы" not in messages
+
+
+async def test_dialogue_timeout_reports_stage_and_notifies_user(monkeypatch, caplog):
+    ctx = make_text_context("Дворецкий, расскажи про Шерегеш")
+    router = ai_router.AiRouterHandler([])
+    monkeypatch.setattr(ai_router, "check_ai_limit", lambda *_: None)
+    monkeypatch.setattr(router, "_run", AsyncMock(side_effect=TimeoutError))
+    assert await router.chat(ctx)
+    assert "Agent timeout stage=dialogue limit=240s" in caplog.text
+    assert "Не успел обработать запрос" in str(ctx.message.reply_text.await_args)

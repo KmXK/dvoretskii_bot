@@ -203,13 +203,19 @@ class AiRouterHandler(Feature):
         async with reply_progress(ctx.message, metrics=ctx.metrics) as progress:
             try:
                 source = EditSources()
-                async with asyncio.timeout(120):
+                stage, limit = "dialogue", 240
+                async with asyncio.timeout(limit):
                     drawing = await self._run(ctx, question, progress, source)
                 if isinstance(drawing, ImageRequest):
                     # A terminal image response has its own deadline and never re-enters the planner.
-                    async with asyncio.timeout(180):
+                    stage, limit = "image", 180
+                    async with asyncio.timeout(limit):
                         sent = await draw(progress, drawing, source)
                         await remember_ai_reply(ctx, sent, "ai")
+            except TimeoutError:
+                logger.warning("Agent timeout stage=%s limit=%ss", stage, limit, exc_info=True)
+                if not progress.finished:
+                    await progress.finish("Не успел обработать запрос. Попробуй ещё раз чуть позже.")
             except Exception:
                 logger.exception("Agent request failed")
                 if not progress.finished:
