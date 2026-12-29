@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from telegram import Message
 
 from steward.data.models.ai_message import AiMessage
 from steward.data.models.user import User
@@ -11,6 +12,47 @@ from steward.features import ai, ai_related
 from steward.features._special import ai_router
 from steward.helpers import ai_context
 from tests.conftest import make_context, make_text_context
+
+
+@pytest.mark.parametrize("kind", ["text", "caption", "other", "disabled", "forward", "inline"])
+async def test_member_chat_mention_without_reply(kind):
+    username = "dvoretskiy_artillerii_bot"
+    mention = "@other_bot" if kind == "other" else f"@{username}"
+    ctx = make_text_context(f"{mention} 123")
+    ctx.bot.username = username
+    settings = ctx.repository.chat_settings_for(ctx.message.chat.id)
+    if kind != "disabled":
+        settings.enabled_capabilities.add("ai")
+    field = "caption" if kind == "caption" else "text"
+    parsed = Message.de_json({
+        "message_id": 25, "date": 1, "chat": {"type": "supergroup", "id": ctx.message.chat.id},
+        field: ctx.message.text,
+        "caption_entities" if field == "caption" else "entities": [
+            {"type": "mention", "offset": 0, "length": len(mention)},
+        ],
+    }, None)
+    if field == "caption":
+        ctx.message.text, ctx.message.caption = None, parsed.caption
+        ctx.message.photo = (SimpleNamespace(file_id="photo"),)
+        ctx.message.caption_entities = parsed.caption_entities
+        ctx.message.parse_caption_entity = parsed.parse_caption_entity
+    else:
+        ctx.message.entities = parsed.entities
+        ctx.message.parse_entity = parsed.parse_entity
+    if kind == "forward":
+        ctx.message.forward_origin = SimpleNamespace(type="user")
+    if kind == "inline":
+        ctx.message.via_bot = SimpleNamespace(is_bot=True)
+    agent = ai_router.AiRouterHandler([])
+    agent.respond = AsyncMock(return_value=True)
+    handled = await agent.chat(ctx)
+    if kind in ("text", "caption"):
+        assert handled and agent.respond.await_args.args[1] == "123"
+    else:
+        agent.respond.assert_not_awaited()
+        assert handled == (kind == "disabled")
+    if kind == "disabled":
+        assert "/settings" in ctx.message.reply_text.await_args.kwargs["text"]
 
 
 @pytest.mark.parametrize("text", [

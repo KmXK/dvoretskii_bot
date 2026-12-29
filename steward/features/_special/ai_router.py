@@ -160,11 +160,17 @@ class AiRouterHandler(Feature):
         address = BUTLER_ADDRESS.match(text)
         if address:
             return await self.respond(ctx, text[address.end():].strip())
-        if (ctx.message.reply_to_message and ctx.message.text and "@" in text and not text.startswith("/")
-                and is_original_request(ctx) and ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature)):
-            for entity in ctx.message.entities or ():
-                if entity.type == "mention" and ctx.message.parse_entity(entity).lower() == f"@{ctx.bot.username}".lower():
-                    return await self.respond(ctx, strip_mention(text, ctx.bot.username))
+        if ("@" in text and not text.startswith("/") and (ctx.message.text or media)
+                and is_original_request(ctx) and getattr(ctx.message.via_bot, "is_bot", None) is not True):
+            entities = ctx.message.entities if ctx.message.text else ctx.message.caption_entities
+            parse = ctx.message.parse_entity if ctx.message.text else ctx.message.parse_caption_entity
+            for entity in entities or ():
+                if entity.type != "mention" or parse(entity).lower() != f"@{ctx.bot.username}".lower():
+                    continue
+                if not ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature):
+                    await ctx.reply("Помощник выключен в этом чате. Включить его можно в /settings.", markdown=False)
+                    return True
+                return await self.respond(ctx, strip_mention(text, ctx.bot.username))
 
         # Commands, sessions, personas and other message handlers have first refusal.
         question = (text if media else ctx.message.text or "").strip()
