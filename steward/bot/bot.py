@@ -243,7 +243,7 @@ class Bot:
 
             nonlocal avatar_task, hints_task
             await self.repository.migrate()
-            await initialize_guest_mode(application.bot, self.repository, self.metrics)
+            await initialize_guest_mode(application.bot, self.repository, self.metrics, self.client)
 
             if await initialize_curse_debts(self.repository, self.metrics, today_msk()):
                 await self.repository.save()

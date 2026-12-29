@@ -176,3 +176,22 @@ async def test_guest_setting_is_verified_once_and_only_for_the_selected_bot(monk
     else:
         repository.save.assert_not_awaited()
         assert repository.db.guest_mode_initialized_for is None
+
+
+async def test_guest_setting_rejection_rechecks_both_connections(monkeypatch):
+    from telegram.error import BadRequest
+
+    monkeypatch.setenv("INITIALIZE_GUEST_MODE_FOR", "dvor")
+    profile = SimpleNamespace(id=42, username="dvor", supports_guest_queries=False)
+    bot = SimpleNamespace(bot=profile, do_api_request=AsyncMock(side_effect=BadRequest("Setting not allowed")),
+                          get_me=AsyncMock(return_value=profile))
+    repo = SimpleNamespace(db=SimpleNamespace(guest_mode_initialized_for=None), save=AsyncMock())
+    client = SimpleNamespace(is_connected=lambda: True, get_me=AsyncMock(return_value=SimpleNamespace(
+        id=42, bot_guestchat=False,
+    )))
+    metrics = MagicMock()
+    await guest.initialize_guest_mode(bot, repo, metrics, client)
+    bot.get_me.assert_awaited_once()
+    metrics.set.assert_any_call("bot_telegram_guest_mtproto", {"bot": "dvor"}, 0)
+    metrics.set.assert_any_call("bot_telegram_guest_setup", {"outcome": "BadRequest_Setting_not_allowed"}, 1)
+    repo.save.assert_not_awaited()

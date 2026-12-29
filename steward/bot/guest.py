@@ -2,12 +2,14 @@
 
 import asyncio
 import logging
+import re
 from os import environ
 from time import monotonic
 from uuid import uuid4
 
 from pyrate_limiter import BucketFullException
 from telegram import InlineQueryResultArticle, InputTextMessageContent
+from telegram.error import BadRequest
 
 from steward.features._special.ai_router import check_ai_limit
 from steward.helpers.ai_address import strip_mention
@@ -17,7 +19,7 @@ logger = logging.getLogger(__name__)
 _requests: dict[tuple[int, str], float] = {}
 
 
-async def initialize_guest_mode(bot, repository, metrics):
+async def initialize_guest_mode(bot, repository, metrics, client=None):
     profile = bot.bot
     target = environ.get("INITIALIZE_GUEST_MODE_FOR", "")
     outcome = "observed"
@@ -34,7 +36,24 @@ async def initialize_guest_mode(bot, repository, metrics):
                 await repository.save()
         except Exception as error:
             outcome = type(error).__name__
+            if isinstance(error, BadRequest):
+                # The settings request has no chat content. Keep only a plain Telegram error code.
+                reason = re.sub("[^A-Za-z]+", "_", error.message).strip("_")[:100]
+                outcome = f"BadRequest_{reason}"
+                try:
+                    profile = await bot.get_me(read_timeout=5)
+                except Exception as refresh_error:
+                    logger.warning("Guest Mode refresh failed (%s)", type(refresh_error).__name__)
             logger.warning("Guest Mode initialization failed (%s)", outcome)
+    if client and client.is_connected():
+        try:
+            async with asyncio.timeout(5):
+                account = await client.get_me()
+            if account and account.id == profile.id:
+                metrics.set("bot_telegram_guest_mtproto", {"bot": profile.username}, int(bool(account.bot_guestchat)))
+                logger.info("Guest Mode MTProto flag=%s", bool(account.bot_guestchat))
+        except Exception as error:
+            logger.warning("Cannot check MTProto guest flag (%s)", type(error).__name__)
     enabled = profile.supports_guest_queries is True
     metrics.set("bot_telegram_guest_enabled", {"bot": profile.username}, int(enabled))
     metrics.set("bot_telegram_guest_setup", {"outcome": outcome}, 1)

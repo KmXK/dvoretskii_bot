@@ -13,7 +13,7 @@ guest_status() {
   # Only report the public bot capability and aggregate counters, never user/chat labels.
   "${compose[@]}" exec -T bot curl -fsS --max-time 3 http://127.0.0.1:9090/ 2>/dev/null |
     awk '
-      /^bot_telegram_guest_enabled[{]bot="[a-zA-Z0-9_]+"[}] [01](\.0)?$/ {print}
+      /^bot_telegram_guest_(enabled|mtproto)[{]bot="[a-zA-Z0-9_]+"[}] [01](\.0)?$/ {print}
       /^bot_telegram_guest_setup[{]outcome="[a-zA-Z_]+"[}] 1(\.0)?$/ {print}
       /^bot_ai_guest_total[{]/ {requests += $NF; if (/outcome="ack_failed"/) failed += $NF}
       END {printf "Guest requests: %d, failed acknowledgements: %d\n", requests, failed}
