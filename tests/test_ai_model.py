@@ -816,3 +816,23 @@ async def test_rate_limited_key_is_deprioritized_until_cooldown_expires(monkeypa
     for now in (100, 101, 102, 161, 162):
         assert await ai.make_text_query(1, ai.Model.SMART, [("user", "вопрос")]) == "ответ"
     assert attempts == ["Bearer one"] + ["Bearer two"] * 4 + ["Bearer one"]
+
+
+async def test_alice_uses_main_model_with_own_prompt(monkeypatch):
+    from steward.features import alice
+    from steward.helpers import ai_context
+
+    for registry in ("_ai_handlers", "_ai_stream_handlers", "_ai_quick_handlers"):
+        monkeypatch.setattr(ai_context, registry, {})
+    query, stream = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(alice, "make_text_query", query)
+    monkeypatch.setattr(alice, "make_text_stream", stream)
+    persona = alice.AliceFeature()
+    await persona.init()
+    messages = [("user", "привет")]
+    await ai_context.get_ai_handler("alice")(42, messages)
+    await ai_context.get_ai_stream_handler("alice")(42, messages)
+    for call in (query, stream):
+        call.assert_awaited_once_with(42, ai.Model.SMART, messages, persona.system_prompt)
+    await ai_context.get_ai_quick_handler("alice")("факты")
+    query.assert_awaited_with(0, ai.Model.FAST, [("user", "факты")], "")

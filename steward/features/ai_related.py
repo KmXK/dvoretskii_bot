@@ -1,4 +1,5 @@
 from steward.features._persona import strip_trigger
+from steward.features.alice import AliceFeature
 from steward.features.diana import DianaFeature
 from steward.features.pasha import PashaFeature
 from steward.framework import Feature, FeatureContext, on_message
@@ -37,10 +38,12 @@ class AiRelatedFeature(Feature):
         if key not in ctx.repository.db.ai_messages:
             return False
         # An explicit address starts a new conversation, including a change of persona.
-        aliases = PashaFeature.aliases_in_chat + DianaFeature.aliases_in_chat
+        aliases = AliceFeature.aliases_in_chat + PashaFeature.aliases_in_chat + DianaFeature.aliases_in_chat
         if BUTLER_ADDRESS.match(text) or strip_trigger(text, aliases) is not None:
             return False
         ai_message = ctx.repository.db.ai_messages[key]
+        if ai_message.handler == "alice" and not ctx.repository.is_capability_enabled(ctx.chat_id, AliceFeature):
+            return False
         if ai_message.handler == "diana" and not ctx.repository.is_capability_enabled(ctx.chat_id, DianaFeature):
             return False
         if not ctx.message.text and ai_message.handler != "ai":

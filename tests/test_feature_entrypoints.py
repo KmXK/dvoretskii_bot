@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from steward.features import ai_related, chat_collect, highcast_cleanup, tarot, tts, user_memory
+from steward.features.alice import AliceFeature
 from steward.features.diana import DianaFeature
 from steward.features.holidays import HolidaysFeature
 from steward.features.id import IdFeature
@@ -141,6 +142,8 @@ async def test_common_names_do_not_trigger_pasha(address):
 
 
 @pytest.mark.parametrize(("feature_cls", "address"), [
+    (AliceFeature, "Алиса, привет"),
+    (AliceFeature, "ЯНДЕКС, привет"),
     (PashaFeature, "Пашок, привет"),
     (PashaFeature, "ПП, привет"),
     (DianaFeature, "Диана, привет"),
