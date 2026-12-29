@@ -17,7 +17,7 @@ from steward.framework import (
 from steward.handlers.handler import Handler
 from steward.helpers.agent_protocol import parse_action
 from steward.helpers.ai import Model, get_prompt, make_text_query, uses_openai_functions
-from steward.helpers.ai_address import BUTLER_ADDRESS, is_direct_request, is_original_request, strip_mention
+from steward.helpers.ai_address import BUTLER_ADDRESS, is_direct_request, is_original_request, mention_question
 from steward.helpers.ai_context import prepare_dialogue, remember_ai_reply
 from steward.helpers.ai_images import (
     EditSources, ImageRequest, direct_photo, direct_video, draw, same_topic,
@@ -144,6 +144,14 @@ class AiRouterHandler(Feature):
     async def route(self, ctx: FeatureContext) -> bool:
         if ctx.message is None:
             return False
+        if (question := mention_question(ctx)) is not None:
+            if not ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature):
+                await ctx.reply("Помощник выключен в этом чате. Включить его можно в /settings.", markdown=False)
+                return True
+            from steward.bot.guest import answer_mention
+
+            await answer_mention(ctx, question)
+            return True
         question = agent_question(ctx.message, ctx.bot)
         if question is not None:
             return await deliver_stats(ctx, question)
@@ -160,17 +168,6 @@ class AiRouterHandler(Feature):
         address = BUTLER_ADDRESS.match(text)
         if address:
             return await self.respond(ctx, text[address.end():].strip())
-        if ("@" in text and not text.startswith("/") and (ctx.message.text or media)
-                and is_original_request(ctx) and getattr(ctx.message.via_bot, "is_bot", None) is not True):
-            entities = ctx.message.entities if ctx.message.text else ctx.message.caption_entities
-            parse = ctx.message.parse_entity if ctx.message.text else ctx.message.parse_caption_entity
-            for entity in entities or ():
-                if entity.type != "mention" or parse(entity).lower() != f"@{ctx.bot.username}".lower():
-                    continue
-                if not ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature):
-                    await ctx.reply("Помощник выключен в этом чате. Включить его можно в /settings.", markdown=False)
-                    return True
-                return await self.respond(ctx, strip_mention(text, ctx.bot.username))
 
         # Commands, sessions, personas and other message handlers have first refusal.
         question = (text if media else ctx.message.text or "").strip()

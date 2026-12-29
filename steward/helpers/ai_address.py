@@ -10,6 +10,22 @@ def strip_mention(text, username):
     return re.sub(rf"(?<!\w)@{re.escape(username)}\b", "", text, flags=re.I).strip(" \t\r\n,:—")
 
 
+def mention_question(ctx):
+    msg = ctx.message
+    if msg is None or msg is not ctx.update.message or msg.forward_origin or msg.sender_chat:
+        return None
+    text = msg.text or msg.caption or ""
+    if ("@" not in text or text.startswith("/") or not msg.from_user or msg.from_user.is_bot
+            or getattr(msg.via_bot, "is_bot", None) is True or getattr(ctx.tg_context, "alias_expanded", False) is True):
+        return None
+    entities = msg.entities if msg.text else msg.caption_entities
+    parse = msg.parse_entity if msg.text else msg.parse_caption_entity
+    for entity in entities or ():
+        if entity.type == "mention" and parse(entity).lower() == f"@{ctx.bot.username}".lower():
+            return strip_mention(text, ctx.bot.username)
+    return None
+
+
 def is_direct_request(message) -> bool:
     """Only original messages from a human in their own DM can omit the address."""
     author = message.from_user

@@ -15,7 +15,7 @@ from tests.conftest import make_context, make_text_context
 
 
 @pytest.mark.parametrize("kind", ["text", "caption", "other", "disabled", "forward", "inline"])
-async def test_member_chat_mention_without_reply(kind):
+async def test_member_chat_mention_without_reply(monkeypatch, kind):
     username = "dvoretskiy_artillerii_bot"
     mention = "@other_bot" if kind == "other" else f"@{username}"
     ctx = make_text_context(f"{mention} 123")
@@ -45,11 +45,14 @@ async def test_member_chat_mention_without_reply(kind):
         ctx.message.via_bot = SimpleNamespace(is_bot=True)
     agent = ai_router.AiRouterHandler([])
     agent.respond = AsyncMock(return_value=True)
+    mention_handler = AsyncMock()
+    monkeypatch.setattr("steward.bot.guest.answer_mention", mention_handler)
     handled = await agent.chat(ctx)
+    agent.respond.assert_not_awaited()
     if kind in ("text", "caption"):
-        assert handled and agent.respond.await_args.args[1] == "123"
+        assert handled and mention_handler.await_args.args[1] == "123"
     else:
-        agent.respond.assert_not_awaited()
+        mention_handler.assert_not_awaited()
         assert handled == (kind == "disabled")
     if kind == "disabled":
         assert "/settings" in ctx.message.reply_text.await_args.kwargs["text"]

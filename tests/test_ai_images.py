@@ -674,15 +674,25 @@ async def test_oversized_video_is_marked_unavailable_before_download(monkeypatch
 
 
 async def test_real_mention_in_reply_to_animation_in_a_member_chat(agent, monkeypatch):
+    from steward.bot import inline_agent
+    from steward.helpers import guest_inputs
+    from telegram import Message
+
     ctx = context("что изображено? @testbot")
     ctx.client = None
     ctx.message.entities = [SimpleNamespace(type="mention")]
     ctx.message.parse_entity.return_value = "@testbot"
-    reply = ctx.message.reply_to_message = context("").message
-    reply.id = 41
-    reply.animation = SimpleNamespace(file_id="animation")
-    load = AsyncMock(return_value=(b"jpeg", 2))
-    monkeypatch.setattr(ai_context, "load_video_frames", load)
+    ctx.message.has_protected_content = ctx.message.has_media_spoiler = False
+    ctx.message.sticker = ctx.message.voice = ctx.message.audio = ctx.message.poll = None
+    ctx.message.video_note = ctx.message.video = ctx.message.animation = None
+    ctx.message.reply_to_message = Message.de_json({
+        "message_id": 41, "date": 1, "chat": {"type": "supergroup", "id": CHAT_ID},
+        "animation": {"file_id": "animation", "file_unique_id": "uid", "width": 20, "height": 20, "duration": 1},
+    }, None)
+    monkeypatch.setattr(inline_agent, "configured_keys", lambda: ("test",))
+    load = AsyncMock(return_value=[ai_images.jpeg_part(b"jpeg")])
+    monkeypatch.setattr(guest_inputs, "_video_parts", load)
+    monkeypatch.setattr(guest_inputs, "fetch_tg_file_to", AsyncMock())
     requests = []
 
     def respond(request):
@@ -692,5 +702,6 @@ async def test_real_mention_in_reply_to_animation_in_a_member_chat(agent, monkey
     mock_responses(monkeypatch, respond)
     assert await agent.chat(ctx)
     assert get_reply_text(ctx.message.reply_text) == "Жук"
-    assert load.await_args.args[1] is reply
-    assert requests[0]["input"][-1]["content"][-1]["text"].endswith("что изображено?")
+    assert load.await_args.args[1] is ctx.message.reply_to_message
+    assert requests[0]["input"][-1]["content"] == "что изображено?"
+    assert "input_image" in str(requests[0]["input"])

@@ -1,5 +1,6 @@
 """Receive a guest mention without passing its chat ID to regular chat handlers."""
 
+import asyncio
 import logging
 from time import monotonic
 from uuid import uuid4
@@ -81,3 +82,54 @@ async def handle_guest_message(bot, message, metrics, *, client=None) -> None:
             )
         except Exception as edit_error:
             logger.warning("Guest error reply failed (%s)", type(edit_error).__name__)
+
+
+async def answer_mention(ctx, question):
+    """Telegram delivers mentions to member bots as regular messages, without a guest query ID."""
+    from steward.bot.inline_agent import PublicRequest, answer
+    from steward.features.ai import AIFeature
+    from steward.features.gif import GifResult
+    from steward.helpers.ai import make_text_query
+    from steward.helpers.analytics_chart import ChartReport
+    from steward.helpers.reply_ancestors import reply_ancestors
+    from steward.helpers.tg_streaming import reply_progress
+
+    check_ai_limit(ctx.user_id)
+    request = PublicRequest(ctx.bot, ctx.user_id, ctx.message, ctx.metrics)
+    outcome = "error"
+    async with reply_progress(ctx.message, metrics=ctx.metrics) as progress:
+        def access_error():
+            if not ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature):
+                return "Помощник выключен в этом чате. Проверь /settings."
+
+        progress.publish_error = access_error
+        progress.status = "Готовлю ответ…"
+        try:
+            async with asyncio.timeout(300):
+                ancestors = await reply_ancestors(ctx.client, ctx.message)
+                result = await answer(request, question, make_text_query, ancestors=ancestors)
+            if isinstance(result, GifResult):
+                try:
+                    if error := access_error():
+                        return await progress.finish(error)
+                    await result.send(ctx.message)
+                    await progress.discard()
+                finally:
+                    await result.resources.aclose()
+            elif isinstance(result, ChartReport):
+                await progress.finish_photo(result)
+            elif isinstance(result, bytes):
+                await progress.finish_image(result, fallback="Не удалось отправить изображение.")
+            else:
+                await progress.finish(result, markdown=True)
+            outcome = "blocked" if access_error() else "sent"
+        except BucketFullException:
+            outcome = "limited"
+            await progress.finish("Слишком много запросов. Попробуй через минуту.")
+        except Exception as error:
+            logger.warning("Member mention failed (%s)", type(error).__name__)
+            if not progress.finished:
+                await progress.finish("Не удалось подготовить ответ. Попробуй ещё раз.")
+        finally:
+            ctx.metrics.inc("bot_ai_mention_total", {"outcome": outcome})
+            logger.info("Member mention outcome=%s", outcome)

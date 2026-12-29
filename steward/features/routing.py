@@ -9,6 +9,7 @@ from steward.features.ban import BanEnforcerFeature
 from steward.features.silence import SilenceEnforcerFeature
 from steward.features.summarize import SummarizeFeature
 from steward.handlers.handler import Handler
+from steward.helpers.ai_address import mention_question
 from steward.helpers.command_validation import validate_command_msg
 from steward.session.session_registry import (
     deactivate_session,
@@ -48,8 +49,13 @@ class Route:
 def select_route(context, action: str, handlers: list[Handler]) -> Route:
     if action != "chat" or not isinstance(context, ChatBotContext):
         return Route(handlers, True)
-    if agent_question(context.message, context.bot) is None:
+    if mention_question(context) is not None:
+        from steward.features._special.ai_router import AiRouterHandler
+
+        target = AiRouterHandler
+    elif agent_question(context.message, context.bot) is None:
         return Route(handlers, True)
-    target = SummarizeFeature if validate_command_msg(context.update, SummarizeFeature.command) else AdminStatsFeature
+    else:
+        target = SummarizeFeature if validate_command_msg(context.update, SummarizeFeature.command) else AdminStatsFeature
     permitted = (SilenceEnforcerFeature, BanEnforcerFeature, target)
     return Route([handler for handler in handlers if isinstance(handler, permitted)], False)

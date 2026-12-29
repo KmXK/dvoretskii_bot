@@ -9,9 +9,21 @@ if [[ $(id -u) -ne 0 ]]; then
 fi
 compose=("${docker_command[@]}" compose --parallel 1 --file compose.yaml)
 
+guest_status() {
+  # Only report the public bot capability and aggregate counters, never user/chat labels.
+  "${compose[@]}" exec -T bot curl -fsS --max-time 3 http://127.0.0.1:9090/ 2>/dev/null |
+    awk '
+      /^bot_telegram_guest_enabled[{]bot="[a-zA-Z0-9_]+"[}] [01](\.0)?$/ {print}
+      /^bot_ai_guest_total[{]/ {requests += $NF; if (/outcome="ack_failed"/) failed += $NF}
+      END {printf "Guest requests: %d, failed acknowledgements: %d\n", requests, failed}
+    ' || true
+}
+
 "${compose[@]}" config --quiet
 # Build first so running containers stay available if the build fails.
 "${compose[@]}" build bot caddy
 "${compose[@]}" pull --ignore-buildable
+guest_status
 "${compose[@]}" up -d --wait --wait-timeout 240
 "${compose[@]}" ps
+guest_status

@@ -60,7 +60,7 @@ class InlineHintsUpdater:
 
         # for admins
         self.repository.subscribe_on_save(lambda: self._update_admin_hints(bot))
-        for admin_id in self.repository.db.admin_ids:
+        for admin_id in tuple(self.repository.db.admin_ids):
             try:
                 await self._set_commands(
                     bot,
@@ -106,7 +106,7 @@ class InlineHintsUpdater:
 
         # TODO: Clear commands for user on admin delete
         for chat_id in diff:
-            for admin_id in self.repository.db.admin_ids:
+            for admin_id in tuple(self.repository.db.admin_ids):
                 try:
                     await self._set_commands(
                         bot,

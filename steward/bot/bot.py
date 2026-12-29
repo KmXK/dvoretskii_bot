@@ -206,6 +206,7 @@ class Bot:
 
         avatar_watcher = AvatarWatcher(self.repository, self.bot)
         avatar_task = None
+        hints_task = None
         for handler in self.handlers:
             handler.bot = self.bot
             if isinstance(handler, GroupStoryCommand):
@@ -231,10 +232,19 @@ class Bot:
         if crypto:
             application.add_handler(TypeHandler(Update, crypto.widget_update, block=False))
 
+        async def update_commands():
+            try:
+                await self.hints_updater.start(application.bot)
+            except Exception as error:
+                logger.warning("Command menu update failed (%s)", type(error).__name__)
+
         async def post_init(*_):
-            nonlocal avatar_task
+            nonlocal avatar_task, hints_task
+            profile = application.bot.bot
+            guest_enabled = profile.supports_guest_queries is True
+            self.metrics.set("bot_telegram_guest_enabled", {"bot": profile.username}, int(guest_enabled))
+            logger.info("Telegram bot @%s supports_guest_queries=%s", profile.username, guest_enabled)
             await self.repository.migrate()
-            await self.hints_updater.start(application.bot)
 
             if await initialize_curse_debts(self.repository, self.metrics, today_msk()):
                 await self.repository.save()
@@ -251,6 +261,8 @@ class Bot:
                     await init_coro
 
             avatar_task = asyncio.create_task(avatar_watcher.run())
+            # Per-chat menu updates can take longer than the lifetime of a guest query.
+            hints_task = asyncio.create_task(update_commands())
 
             from steward.features.db import DbFeature
             try:
@@ -262,6 +274,9 @@ class Bot:
                 logging.exception(e)
 
         async def post_stop(*_):
+            if hints_task:
+                hints_task.cancel()
+                await asyncio.gather(hints_task, return_exceptions=True)
             for handler in self.handlers:
                 if isinstance(handler, NewsFeature):
                     await handler.stop()
