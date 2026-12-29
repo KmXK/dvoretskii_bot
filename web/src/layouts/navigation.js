@@ -53,7 +53,7 @@ export const NAV_GROUPS = [
     items: [
       { to: '/stats', label: 'Статистика', Icon: ChartColumn, home: { desc: 'Статистика чатов', tint: 'indigo' } },
       { to: '/tools', label: 'Инструменты', Icon: Wrench, home: { desc: 'Валюты, перевод, время', tint: 'gold' } },
-      { to: '/settings', label: 'Настройки', Icon: Settings, home: { desc: 'Функции и роли', tint: 'slate' } },
+      { to: '/settings', label: 'Настройки', Icon: Settings, home: { desc: 'Функции, справка и доступ', tint: 'slate' } },
     ],
   },
 ]

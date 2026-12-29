@@ -94,22 +94,29 @@ class HelpFeature(Feature):
         return handler.help() or f"У команды {command!r} нет описания"
 
     def _catalog(self, ctx, *, include_disabled=False):
+        repo = ctx.repository
+        return self.catalog(
+            service.cards(repo, ctx.chat_id, ctx.user_id), repo, ctx.user_id,
+            repo.is_chat_admin(ctx.user_id, ctx.chat_id), include_disabled=include_disabled,
+        )
+
+    def catalog(self, items, repo, user_id, chat_admin, *, include_disabled=False):
         from steward.features.registry import feature_group_primary, feature_slug
 
-        cards = {i["key"]: i for i in service.cards(ctx.repository, ctx.chat_id, ctx.user_id)}
+        cards = {i["key"]: i for i in items}
         result = {}
         for handler in self._handlers:
             if not isinstance(handler, Feature) or feature_group_primary(type(handler)) != type(handler):
                 continue
             key = feature_slug(type(handler))
             admin_only = handler.only_for_admin or bool(handler._subcommands and all(s.admin for s in handler._subcommands))
-            if admin_only and not ctx.repository.is_admin(ctx.user_id):
+            if admin_only and not repo.is_admin(user_id):
                 continue
-            if handler.only_for_chat_admin and not ctx.repository.is_chat_admin(ctx.user_id, ctx.chat_id):
+            if handler.only_for_chat_admin and not chat_admin:
                 continue
             item = cards.get(key)
             if handler._subcommands and all(
-                s.permission and not ctx.repository.has_permission(ctx.user_id, s.permission)
+                s.permission and not repo.has_permission(user_id, s.permission)
                 for s in handler._subcommands
             ):
                 continue

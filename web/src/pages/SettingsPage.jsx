@@ -1,18 +1,69 @@
-import { useEffect, useState, useCallback, useRef } from 'react'
+import { useEffect, useLayoutEffect, useState, useCallback, useRef } from 'react'
 import { motion as Motion, AnimatePresence } from 'framer-motion'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import {
-  ArrowLeft, Bell, ChartColumn, ChevronDown, ChevronRight, CircleCheck, CreditCard, Drama,
+  ArrowLeft, Bell, BookOpen, ChartColumn, Check, ChevronDown, ChevronRight, Copy, CreditCard, Drama,
   Gamepad2, ListChecks, Mic, Plus, Search, Settings, Shield, SlidersHorizontal, Sparkles,
   Trash2, Users, Wallet, Wrench, X, Zap,
 } from 'lucide-react'
 import Loader from '../components/Loader'
 import Dropdown from '../components/Dropdown'
 import { api } from '../api/client'
-import { matchesFeature } from './settings'
+import { guideLines, helpItems, matchesFeature } from './settings'
 
-const icons = { ai: Sparkles, media: Mic, tools: Wrench, plans: ListChecks, money: Wallet,
+const icons = { base: BookOpen, games: Gamepad2, ai: Sparkles, media: Mic, tools: Wrench, plans: ListChecks, money: Wallet,
   stats: ChartColumn, fun: Gamepad2, people: Users, manage: Shield, system: Settings }
+const colors = {
+  ai: 'text-violet-400', media: 'text-sky-400', tools: 'text-amber-400', plans: 'text-teal-400',
+  money: 'text-emerald-400', stats: 'text-blue-400', fun: 'text-pink-400', people: 'text-orange-400',
+  manage: 'text-rose-400', games: 'text-pink-400',
+}
+
+function CommandExample({ command }) {
+  const [status, setStatus] = useState('')
+  const code = useRef(null)
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(command)
+      setStatus('Скопировано')
+    } catch {
+      const selection = window.getSelection()
+      selection.selectAllChildren(code.current)
+      setStatus(document.execCommand('copy') ? 'Скопировано' : 'Скопируйте выделенный текст')
+    }
+  }
+  return <div>
+    <div className="flex items-center gap-2">
+      <code className="flex-1 min-w-0 text-gold select-all" ref={code}>{command}</code>
+      <button className="p-2 text-spotify-text" aria-label={`Скопировать ${command}`} onClick={copy}>
+        {status === 'Скопировано' ? <Check size={16} /> : <Copy size={16} />}
+      </button>
+    </div>
+    <span role="status" className="text-xs text-spotify-text">{status}</span>
+  </div>
+}
+
+function Guide({ pages }) {
+  const lines = guideLines(pages)
+  if (!lines.length) return null
+  return <section className="space-y-2 py-4 text-sm break-words">
+    <h3 className="font-bold flex items-center gap-2"><BookOpen size={16} className="text-gold" />Как пользоваться</h3>
+    {lines.map((line, i) => {
+      const [phrase, ...examples] = line.split(' → /')
+      if (examples.length) return <div key={i} className="rounded-xl bg-spotify-dark p-3">
+        <p className="text-spotify-text mb-1">{phrase}</p>
+        <CommandExample command={'/' + examples.join(' → /')} />
+      </div>
+      if (!line.startsWith('/')) return <p key={i}>{line}</p>
+      const [usage, ...notes] = line.split(' — ')
+      return <div key={i} className="pt-2">
+        <code className="text-gold">{usage}</code>
+        <p className="text-spotify-text">{notes.join(' — ')}</p>
+      </div>
+    })}
+  </section>
+}
+
 const panel = 'rounded-2xl bg-spotify-gray border border-white/5'
 const action = 'px-3 py-2 text-sm font-medium rounded-xl bg-white/5 hover:bg-white/10 transition-colors disabled:opacity-50'
 const field = 'rounded-xl bg-spotify-dark px-3 py-2 text-sm min-w-0 outline-none focus:ring-2 focus:ring-gold/60'
@@ -115,7 +166,8 @@ function Option({ name, info, disabled, change, open, personal }) {
       <p>{info.label} · <span className="text-gold">{info.summary}</span></p>
       {!disabled && <>
         <div className="flex flex-wrap gap-1.5 mt-3">
-          {[1, 3, 6, 12, 24, 48, 0].map(h => <button key={h} className={action}
+          {[1, 3, 6, 12, 24, 48, 0].map(h => <button key={h} aria-pressed={info.value === h * 3600}
+            className={`${action} aria-pressed:text-gold aria-pressed:ring-1 aria-pressed:ring-gold/60`}
             onClick={() => change(h * 3600)}>{h ? h + ' ч' : 'Выкл'}</button>)}
         </div>
         <form className="flex gap-2 mt-2" onSubmit={e => {
@@ -143,13 +195,29 @@ function FeaturesTab({ data, chatId, refresh, tab, personal }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [confirm, setConfirm] = useState(null)
+  const help = tab === 'help'
   const auto = tab === 'auto'
   const system = tab === 'system'
   const disabled = !data.is_chat_admin || busy
-  const items = data.features.filter(i => system === (i.section === 'system') && (!auto || i.automatic))
-  const visible = items.filter(i => matchesFeature(i, search, filter))
-  const detail = data.features.find(i => i.key === stack.at(-1))
-  const open = key => { setConfirm(null); setStack(s => [...s, key]) }
+  const items = help ? helpItems(data)
+    : data.features.filter(i => system === (i.section === 'system') && (!auto || i.automatic))
+  const sections = help ? { base: 'Основные команды', ...data.sections, games: 'Игры' } : data.sections
+  const recent = data.help?.recent || {}
+  const visible = items.filter(i => matchesFeature(i, search, filter === 'new' ? 'all' : filter, help)
+    && (filter !== 'new' || recent[i.key]))
+  if (filter === 'new') visible.sort((a, b) => recent[b.key].localeCompare(recent[a.key]))
+  const detail = items.find(i => i.key === stack.at(-1)) || data.features.find(i => i.key === stack.at(-1))
+  const configurable = detail && data.features.some(i => i.key === detail.key)
+  const detailKey = detail?.key
+  const listScroll = useRef(0)
+  useLayoutEffect(() => {
+    window.scrollTo(0, detailKey ? 0 : listScroll.current)
+  }, [detailKey])
+  const open = key => {
+    if (!detail) listScroll.current = window.scrollY
+    setConfirm(null)
+    setStack(s => [...s, key])
+  }
   const persist = async payload => {
     setBusy(true)
     setError('')
@@ -163,17 +231,22 @@ function FeaturesTab({ data, chatId, refresh, tab, personal }) {
   }
   const toggle = (item, enabled) => {
     if (item.confirm && enabled) {
+      if (item !== detail) open(item.key)
       setConfirm(item)
-      if (item !== detail) setStack([item.key])
     } else persist({ change: { feature: item.key, enabled } })
   }
-  const renderItem = item => (
+  const renderItem = item => item.path ? (
+    <Link key={item.key} to={item.path} className="flex items-center justify-between p-4 gap-3 text-sm">
+      {item.title}<ChevronRight size={16} className="text-spotify-text shrink-0" />
+    </Link>
+  ) : (
     <div key={item.key} className="flex items-center px-2">
       <button onClick={() => open(item.key)} className="flex items-center gap-2 flex-1 text-left p-2.5 min-w-0">
         <div className="flex-1">
           <div className="text-sm font-medium">{item.title}
             {Object.keys(item.options).length > 0 && <SlidersHorizontal size={13} className="inline ml-2 text-gold" />}
           </div>
+          {help && !item.active && <span className="text-xs text-spotify-text">Выключено в чате</span>}
           <div className="text-xs text-spotify-text mt-1">
             {auto ? [item.running ? 'Включено' : 'Неактивно', item.summary].filter(Boolean).join(' · ')
               : item.command ? '/' + item.command : item.description}
@@ -181,24 +254,24 @@ function FeaturesTab({ data, chatId, refresh, tab, personal }) {
         </div>
         <ChevronRight size={16} className="text-spotify-text shrink-0" />
       </button>
-      {!auto && <Switch label={item.title} checked={item.active} disabled={disabled} onChange={v => toggle(item, v)} />}
+      {!auto && !help && <Switch label={item.title} checked={item.active} disabled={disabled} onChange={v => toggle(item, v)} />}
     </div>
   )
   return <div className="space-y-3">
     {error && <p role="alert" className="text-red-400 text-sm">{error}</p>}
     {detail ? (
-      <Motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={`${panel} p-4`}>
+      <Motion.div key={detail.key} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={`${panel} p-4`}>
         <button className="text-sm flex items-center gap-2 text-gold mb-4" onClick={() => {
           setConfirm(null); setStack(s => s.slice(0, -1))
         }}><ArrowLeft size={16} /> Назад</button>
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-bold text-lg">{detail.title}</h2>
-          <Switch label={detail.title} checked={detail.active} disabled={disabled} onChange={v => toggle(detail, v)} />
+          {configurable && <Switch label={detail.title} checked={detail.active} disabled={disabled} onChange={v => toggle(detail, v)} />}
         </div>
         <p className="text-sm text-spotify-text my-2">{detail.description}</p>
         <div className="text-xs flex flex-wrap gap-2 mb-4 text-spotify-text">
           {detail.command && <code className="text-gold">/{detail.command}</code>}
-          <span>{detail.active ? 'Включено' : 'Выключено'} · {detail.access}</span>
+          {configurable && <span>{detail.active ? 'Включено' : 'Выключено'} · {detail.access}</span>}
         </div>
         {confirm && <div className="rounded-xl bg-gold-soft p-3 mb-3 text-sm" role="alert">
           {detail.confirm}
@@ -217,10 +290,7 @@ function FeaturesTab({ data, chatId, refresh, tab, personal }) {
           {Object.entries(detail.options).map(([key, info]) =>
             <Option key={key} name={key} info={info} disabled={disabled} open={open} personal={personal}
               change={value => persist({ option: { feature: detail.key, key, value } })} />)}
-          {detail.command && <details className="py-3">
-            <summary className="cursor-pointer">Как пользоваться</summary>
-            <p className="text-spotify-text mt-2 whitespace-pre-wrap break-words">{detail.guide.join('\n\n')}</p>
-          </details>}
+          <Guide pages={detail.guide} />
         </div>
       </Motion.div>
     ) : <>
@@ -228,33 +298,40 @@ function FeaturesTab({ data, chatId, refresh, tab, personal }) {
         <label className={`${panel} px-4 py-3 flex gap-2 items-center focus-within:ring-1 focus-within:ring-gold`}>
           <Search size={18} className="text-spotify-text" />
           <input type="search" value={search} onChange={e => setSearch(e.target.value)}
-            placeholder="Название, команда или описание" aria-label="Найти функцию" className="flex-1 text-sm min-w-0 outline-none" />
+            placeholder={help ? 'Команда или пример' : 'Функция или команда'} aria-label="Найти функцию" className="flex-1 text-sm min-w-0 outline-none" />
           {search && <button aria-label="Очистить" onClick={() => setSearch('')}><X size={15} /></button>}
         </label>
         <div className="flex flex-wrap gap-1">
-          {Object.entries({ all: 'Все', on: 'Вкл', off: 'Выкл', options: 'С настройками' })
+          {Object.entries(help
+            ? { all: 'Все', on: 'Включены', ...(Object.keys(recent).length ? { new: 'Новое за месяц' } : {}) }
+            : { all: 'Все', on: 'Вкл', off: 'Выкл', options: 'С настройками' })
             .map(([k, title]) => <TabButton key={k} active={k === filter} onClick={() => setFilter(k)}>{title}</TabButton>)}
         </div>
       </>}
       {!visible.length && <p className="text-sm text-spotify-text">Ничего не найдено</p>}
       {auto || system || search || filter !== 'all'
         ? <div className={`${panel} divide-y divide-white/5`}>{visible.map(renderItem)}</div>
-        : Object.entries(data.sections).map(([section, title]) => {
+        : <div className={`${panel} divide-y divide-white/5`}>{Object.entries(sections).map(([section, title]) => {
           const group = items.filter(i => i.section === section)
           if (!group.length) return null
           const Icon = icons[section] || Settings
           const isOpen = expanded === section
-          return <div key={section} className={panel}>
+          const count = group.filter(i => i.active).length
+          return <div key={section}>
             <button className="flex items-center gap-3 p-3 text-left w-full" aria-expanded={isOpen}
               onClick={() => setExpanded(isOpen ? '' : section)}>
-              <span className="grid place-items-center size-9 rounded-xl text-gold bg-gold-soft"><Icon size={18} /></span>
-              <span className="flex-1 text-sm font-semibold">{title}</span>
-              <span className="text-sm tabular-nums text-spotify-text">{group.filter(i => i.active).length}/{group.length}</span>
+              <span className={`grid place-items-center size-10 rounded-xl bg-current/10 ${colors[section] || 'text-gold'}`}><Icon size={20} /></span>
+              <span className="flex-1 text-sm font-semibold min-w-0">{title}
+                <span className="block truncate text-xs font-normal text-spotify-text mt-0.5">
+                  {group.filter(i => i.command).slice(0, 3).map(i => '/' + i.command).join('  ·  ')}
+                </span>
+              </span>
+              <span className="text-sm tabular-nums text-spotify-text">{help ? group.length : `${count}/${group.length}`}</span>
               <ChevronDown size={17} className={`transition-transform text-spotify-text ${isOpen ? 'rotate-180' : ''}`} />
             </button>
             {isOpen && <div className="border-t border-white/5 divide-y divide-white/5">
               {group.map(renderItem)}
-              {data.is_chat_admin && <div className="p-3">
+              {!help && data.is_chat_admin && <div className="p-3">
                 {group.some(i => i.confirm) && <p className="mb-2 text-xs text-spotify-text">Функции 18+ включаются отдельно.</p>}
                 <div className="flex gap-2">{[true, false].map(enabled => <button key={String(enabled)} disabled={busy}
                   className={`${action} flex-1`} onClick={() => persist({ change: { section, enabled } })}>
@@ -263,7 +340,7 @@ function FeaturesTab({ data, chatId, refresh, tab, personal }) {
               </div>}
             </div>}
           </div>
-        })}
+        })}</div>}
     </>}
     {system && !detail && <RolesTab />}
   </div>
@@ -509,10 +586,13 @@ export default function SettingsPage() {
   return (
     <Motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
       className="mx-auto max-w-3xl px-4 pt-6 pb-6 text-white space-y-4">
-      <h1 className="text-2xl font-bold tracking-tight">Настройки</h1>
+      <div className="flex items-center gap-3">
+        <h1 className="text-xl min-[360px]:text-2xl font-bold tracking-tight">Настройки</h1>
+        <Dropdown className="flex-1 min-w-0" ariaLabel="Чат" value={chatId}
+          onChange={id => navigate('/settings/' + id, { replace: true })}
+          options={chats.map(c => ({ value: c.id, label: c.name }))} placeholder="Выберите чат" />
+      </div>
       {error && <p role="alert" className="text-red-400">{error}</p>}
-      <Dropdown ariaLabel="Чат" value={chatId} onChange={id => navigate('/settings/' + id, { replace: true })}
-        options={chats.map(c => ({ value: c.id, label: c.name }))} placeholder="Выберите чат" />
       {chatId && <ChatSettings key={chatId} chatId={chatId} />}
     </Motion.div>
   )
@@ -535,19 +615,26 @@ function ChatSettings({ chatId }) {
   if (!data) return <Loader scale={0.7} />
   const items = data.features.filter(i => i.section !== 'system')
   const tabs = [
-    ['features', 'Функции', SlidersHorizontal], ['auto', 'Автоматизация', Zap], ['personal', 'Личные', Bell],
+    ['features', 'Функции', SlidersHorizontal], ['help', 'Справка', BookOpen], ['auto', 'Авто', Zap], ['personal', 'Личные', Bell],
   ]
   if (chatId < 0 && data.is_chat_admin) tabs.push(['admins', 'Доступ', Users])
-  if (data.is_global_admin) tabs.push(['system', 'Администрирование', Shield])
+  if (data.is_global_admin) tabs.push(['system', 'Система', Shield])
   return <>
-    <nav className="flex flex-wrap gap-1">
+    <nav aria-label="Разделы настроек" className={`rounded-2xl bg-spotify-dark p-1 ${tabs.length > 5
+      ? 'grid grid-cols-3 min-[400px]:flex' : 'flex'}`}>
       {tabs.map(([key, title, icon]) => {
         const Icon = icon
-        return <TabButton key={key} active={tab === key} onClick={() => setTab(key)}><Icon size={16} />{title}</TabButton>
+        return (
+          <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}
+            className={`flex-1 flex flex-col items-center gap-1 py-2 rounded-xl text-[10px] min-[370px]:text-[11px] sm:text-sm font-semibold transition-colors ${tab === key
+              ? 'bg-gold-soft text-gold' : 'text-spotify-text hover:bg-white/5'}`}>
+            <Icon size={19} />{title}
+          </button>
+        )
       })}
     </nav>
     {tab === 'features' && <div className="text-sm text-spotify-text flex flex-wrap gap-2 items-center">
-      <CircleCheck size={16} className="text-spotify-green" /> Включено {items.filter(i => i.active).length} из {items.length} функций
+      <Check size={16} className="text-spotify-green" /> Включено {items.filter(i => i.active).length} из {items.length} функций
       {!data.is_chat_admin && <span>· Изменять могут администраторы чата</span>}
     </div>}
     {tab === 'personal' ? <NotificationsPanel />

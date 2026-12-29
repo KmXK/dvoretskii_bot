@@ -213,3 +213,20 @@ async def test_durak_reconnect(web_client):
         assert room["id"] == state["room"]["id"]
         await ws.send_json(dict(action="leave", id=room["id"], version=room["version"]))
         assert (await ws.receive_json())["room"]["result"] == "loss"
+
+
+async def test_settings_help_for_member(web_client):
+    from steward.features.registry import application_handlers
+
+    web_client.server.app["handlers"].extend(application_handlers(None))
+    data = await (await web_client.get("/api/chats/-10/settings")).json()
+    index = data["help"]
+    commands = {item["command"]: item for item in index["commands"]}
+    assert "/help remind" in commands["help"]["guide"][0]
+    assert "settings" in commands
+    assert "joke" in index["keys"]
+    assert "crocodile" in index["games"]
+    assert all(item["section"] != "system" for item in index["commands"])
+    joke = next(item for item in data["features"] if item["key"] == "joke")
+    assert "/joke 12h" not in "".join(joke["guide"])
+    assert (await web_client.get("/api/chats/-11/settings")).status == 403

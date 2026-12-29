@@ -7,7 +7,7 @@ import logging
 from aiohttp import web
 
 from steward.data.chat_access import can_manage
-from steward.features.catalog import SECTIONS
+from steward.features.catalog import SECTIONS, WEB_GAMES
 from steward.features.settings import curse_options, service
 from steward.api.auth import require_user
 from steward.data.models.chat_settings import ChatSettings
@@ -71,6 +71,29 @@ async def handle_user_chats_for_settings(request: web.Request):
     return web.json_response({"chats": out})
 
 
+def _help_index(handlers, items, repo, chat_id, uid, admin):
+    from datetime import date, timedelta
+    from steward.features._special.help import HelpFeature
+
+    catalog = HelpFeature(handlers).catalog(items, repo, uid, admin, include_disabled=True)
+    commands = []
+    for key, (item, handler) in catalog.items():
+        if key not in service.FEATURES:
+            commands.append({
+                **item, "aliases": item["aliases"] or [],
+                "guide": service.usage_pages(handler, repo, chat_id, uid, admin=admin),
+            })
+    cutoff = (date.today() - timedelta(days=30)).isoformat()
+    recent = {key: stamp for key, stamp in repo.db.help_releases.items()
+              if stamp >= cutoff and (key in catalog or key in WEB_GAMES)}
+    return {
+        "keys": list(catalog),
+        "commands": commands,
+        "games": {key: game.description for key, game in WEB_GAMES.items()},
+        "recent": recent,
+    }
+
+
 async def handle_chat_settings_get(request: web.Request):
     uid = require_user(request)
     repo = request.app["repository"]
@@ -94,6 +117,7 @@ async def handle_chat_settings_get(request: web.Request):
         "capabilities": _capabilities_meta(),
         "sections": {key: title for key, title in SECTIONS.items() if any(i["section"] == key for i in items)},
         "features": items,
+        "help": _help_index(request.app.get("handlers") or [], items, repo, chat_id, uid, admin),
         "members": [{"id": u.id, "name": f"@{u.username}" if u.username else u.first_name or str(u.id)}
                     for u in members],
         "is_chat_admin": admin,

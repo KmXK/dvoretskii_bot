@@ -33,6 +33,7 @@ class Menu:
 
     async def open(self, command, args=""):
         self.chat = chat = make_context(command, args, repo=self.repo)
+        chat.bot.username = "testbot"
         chat.update.effective_chat.type = "supergroup"
         chat.update.effective_chat.title = self.name
         handler = next(h for h in self.handlers if h.command == command)
@@ -256,3 +257,14 @@ async def test_gif_help_lists_defaults_and_effects():
     assert "iMessage" in menu.text
     assert "без эффекта" in menu.text
     assert "/gif rainbow" in menu.text
+
+
+@pytest.mark.parametrize("admin", [False, True])
+async def test_settings_widget_keeps_chat_and_inline_navigation(monkeypatch, admin):
+    monkeypatch.setenv("WEB_APP_SHORT_NAME", "testapp")
+    menu = Menu(admin)
+    await menu.open("settings")
+    assert menu.button("Открыть в виджете").url == f"https://t.me/testbot/testapp?startapp=settings_{CHAT_ID}"
+    await menu.click("Функции чата")
+    await menu.click("Назад")
+    assert menu.button("Открыть в виджете").url.endswith(f"settings_{CHAT_ID}")

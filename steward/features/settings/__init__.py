@@ -1,6 +1,7 @@
 from steward.features.catalog import SECTIONS
 from steward.features.settings import curse_options, service
 from steward.data.models.role import Role, UserRole
+from steward.helpers.webapp import get_webapp_deep_link
 from steward.framework import text as tg
 from steward.framework import (
     Button,
@@ -65,6 +66,8 @@ class SettingsFeature(Feature):
             [self.button("⚡ Автоматические действия", "section", name="auto")],
             [self.button("👤 Личные настройки", "notify_tab")],
         ]
+        if url := get_webapp_deep_link(ctx.bot, f"settings_{chat.id}"):
+            rows.insert(0, [Button("⚙️ Открыть в виджете", url=url)])
         if chat.id < 0 and self._can_manage_chat(ctx, chat.id):
             rows.append([self.button("👥 Управление доступом", "admins_tab", chat_id=chat.id)])
         if ctx.repository.is_admin(ctx.user_id):
@@ -314,7 +317,7 @@ class SettingsFeature(Feature):
 
     @on_callback("settings:notify_tab", schema="")
     async def cb_notify_tab(self, ctx):
-        from steward.helpers.webapp import get_bills_deep_link, get_webapp_deep_link
+        from steward.helpers.webapp import get_bills_deep_link
         rows = []
         if ctx.chat_id < 0 and (url := get_webapp_deep_link(ctx.bot, "preferences")):
             rows.append([Button("Открыть личные настройки", url=url)])
