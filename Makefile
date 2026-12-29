@@ -19,8 +19,15 @@ logs:
 logs-dev:
 	docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile metrics logs -f
 
+DOCKER ?= docker
+.PHONY: test-all test-web
+test-all: test test-web
+
+test-web:
+	cd web && npm ci && node --test && npm run build
+
 test:
-	docker compose -f docker-compose.test.yml --profile test run --build --rm test
+	$(DOCKER) compose -f docker-compose.test.yml --profile test run --build --rm test
 
 
 PYTHON ?= python3
