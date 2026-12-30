@@ -137,6 +137,7 @@ async def answer_mention(ctx, question):
     from steward.helpers.ai import make_text_query
     from steward.helpers.ai_address import is_original_request
     from steward.helpers.ai_avatar import read_avatar
+    from steward.helpers.ai_context import remember_ai_reply
     from steward.helpers.analytics_chart import ChartReport
     from steward.helpers.reply_ancestors import reply_ancestors
     from steward.helpers.tg_streaming import reply_progress
@@ -158,6 +159,7 @@ async def answer_mention(ctx, question):
             async with asyncio.timeout(300):
                 ancestors = await reply_ancestors(ctx.client, ctx.message)
                 result = await answer(request, question, make_text_query, ancestors=ancestors)
+            sent = None
             if isinstance(result, GifResult):
                 try:
                     if error := access_error():
@@ -167,12 +169,14 @@ async def answer_mention(ctx, question):
                 finally:
                     await result.resources.aclose()
             elif isinstance(result, ChartReport):
-                await progress.finish_photo(result)
+                sent = await progress.finish_photo(result)
             elif isinstance(result, bytes):
-                await progress.finish_image(result, fallback="Не удалось отправить изображение.")
+                sent = await progress.finish_image(result, fallback="Не удалось отправить изображение.")
             else:
-                await progress.finish(result, markdown=True)
+                sent = await progress.finish(result, markdown=True)
             outcome = "blocked" if access_error() else "sent"
+            if sent is not None and outcome == "sent":
+                await remember_ai_reply(ctx, sent, "mention", progress=progress)
         except BucketFullException:
             outcome = "limited"
             await progress.finish("Слишком много запросов. Попробуй через минуту.")

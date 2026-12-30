@@ -48,7 +48,7 @@ def main():
     ai_usage.install(Ledger(database_directory(), metrics_engine))
     Bot(handlers, repository, metrics_engine).start(
         token,
-        drop_pending_updates=True,
+        drop_pending_updates=is_test,
         local_server=os.environ.get("TELEGRAM_API_HOST") if not is_test else None,
     )
 

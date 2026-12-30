@@ -754,6 +754,8 @@ async def test_avatar_reaches_vision_as_an_image_not_a_file_id(agent, monkeypatc
     assert "profile-" not in str(second) and "search" not in {t["name"] for t in second["tools"]}
     ctx.bot.get_user_profile_photos.assert_awaited_once_with(DEFAULT_USER_ID, limit=1)
     ctx.bot.get_chat_member.assert_not_awaited()
+    if mention:
+        assert ctx.repository.db.ai_messages[f"{CHAT_ID}_51"].handler == "mention"
     assert get_reply_text(ctx.message.reply_text) == "Красный фон"
     ctx.message.reply_photo.assert_not_awaited()
 

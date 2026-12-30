@@ -457,3 +457,51 @@ async def test_dialogue_timeout_reports_stage_and_notifies_user(monkeypatch, cap
     assert await router.chat(ctx)
     assert "Agent timeout stage=dialogue limit=240s" in caplog.text
     assert "Не успел обработать запрос" in str(ctx.message.reply_text.await_args)
+
+
+async def test_member_mention_and_sparse_dialogue_survive_restart(tmp_path, monkeypatch):
+    from steward.data.repository import Repository
+    from steward.data.split_storage import SplitJsonStorage
+    from steward.framework.types import from_chat_context
+
+    repo = Repository(SplitJsonStorage(tmp_path))
+    await repo.migrate()
+    before = from_chat_context(make_text_context("@bot секретная реплика", repo=repo))
+    before.message.id = 40
+    repo.chat_settings_for(before.chat_id).enabled_capabilities.add("ai")
+    await ai_context.remember_ai_reply(before, SimpleNamespace(id=41), "mention")
+    assert "секретная реплика" not in (tmp_path / "db2.json").read_text()
+
+    restored = Repository(SplitJsonStorage(tmp_path))
+    await restored.migrate()
+    after = from_chat_context(make_text_context("продолжай", repo=restored))
+    after.message.id = 500
+    after.message.reply_to_message = make_text_context("Ответ").message
+    after.message.reply_to_message.id = 41
+    answer = AsyncMock()
+    monkeypatch.setattr("steward.bot.guest.answer_mention", answer)
+    assert await ai_related.AiRelatedFeature().reply_thread(after)
+    answer.assert_awaited_once_with(after, "продолжай")
+
+    async def recent(peer, *, ids):
+        for mid in ids:
+            if mid in (40, 41):
+                yield SimpleNamespace(id=mid, chat_id=peer, raw_text="реплика", reply_to=None)
+
+    after.client.iter_messages = recent
+    assert set(await ai_context._recent_messages(after)) == {40, 41}
+    after.message.is_topic_message = True
+    after.message.message_thread_id = 12
+    assert not await ai_context._recent_messages(after)
+    assert not await ai_related.AiRelatedFeature().reply_thread(after)
+
+
+async def test_busy_group_does_not_evict_other_dialogues():
+    ctx = make_text_context("вопрос")
+    records = ctx.repository.db.ai_messages
+    records["42_7"] = AiMessage(0, 6, "ai")
+    for i in range(1000):
+        records[f"{ctx.message.chat.id}_{i}"] = AiMessage(i + 1, i, "ai")
+    await ai_context.remember_ai_reply(ctx, SimpleNamespace(id=1001), "ai")
+    assert "42_7" in records
+    assert len(records) == 1001

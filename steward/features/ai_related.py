@@ -3,7 +3,7 @@ from steward.features.alice import AliceFeature
 from steward.features.diana import DianaFeature
 from steward.features.pasha import PashaFeature
 from steward.framework import Feature, FeatureContext, on_message
-from steward.helpers.ai_address import BUTLER_ADDRESS
+from steward.helpers.ai_address import BUTLER_ADDRESS, is_original_request, mention_question
 from steward.helpers.ai_context import (
     execute_ai_request,
     execute_ai_request_streaming,
@@ -12,7 +12,9 @@ from steward.helpers.ai_context import (
     get_ai_stream_handler,
     is_dialogue_reply,
 )
+from steward.helpers.ai_images import same_topic
 from steward.helpers.media import picture
+from steward.helpers.tg_update_helpers import local_reply
 
 
 class AiRelatedFeature(Feature):
@@ -42,6 +44,17 @@ class AiRelatedFeature(Feature):
         if BUTLER_ADDRESS.match(text) or strip_trigger(text, aliases) is not None:
             return False
         ai_message = ctx.repository.db.ai_messages[key]
+        if ai_message.handler == "mention":
+            from steward.bot.guest import answer_mention
+            from steward.features.ai import AIFeature
+
+            reply = local_reply(ctx.message)
+            if (not reply or not same_topic(ctx.message, reply) or not is_original_request(ctx)
+                    or mention_question(ctx) is not None
+                    or not ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature)):
+                return False
+            await answer_mention(ctx, text)
+            return True
         if ai_message.handler == "alice" and not ctx.repository.is_capability_enabled(ctx.chat_id, AliceFeature):
             return False
         if ai_message.handler == "diana" and not ctx.repository.is_capability_enabled(ctx.chat_id, DianaFeature):

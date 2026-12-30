@@ -23,9 +23,9 @@ from steward.helpers.ai_mentions import (
     mention_context,
     send_mention_response,
 )
-from steward.helpers.chat_history import HISTORY_ERRORS, in_topic, message_page
+from steward.helpers.chat_history import HISTORY_ERRORS, PAGE_SIZE, _fetch, in_topic, message_page
 from steward.helpers.media import picture
-from steward.helpers.memory import background
+from steward.helpers.memory import background, topic_of
 from steward.helpers.tg_streaming import reply_progress, stream_reply, typing_status
 from steward.helpers.tg_update_helpers import history_text, local_reply, message_text
 from steward.helpers.user_language import language_prompt_for
@@ -273,6 +273,24 @@ async def _recent_messages(context):
                     recent[message.id] = message
                 if len(recent) >= RECENT_MESSAGE_LIMIT:
                     break
+            # In DMs and sparse topics, adjacent messages may be >100 IDs apart.
+            # Persist just the links. Telegram remains authoritative for the contents.
+            if len(recent) < RECENT_MESSAGE_LIMIT:
+                ids = set()
+                for key, record in context.repository.db.ai_messages.items():
+                    if (key.startswith(f"{source.chat.id}_") and record.topic_id == topic_of(source)
+                            and record.explicit_dialogue and record.handler in ("ai", "mention")):
+                        mid = key.rsplit("_", 1)[-1]
+                        if mid.isdecimal():
+                            ids.update((int(mid), record.message_id))
+                older = sorted((i for i in ids if 0 < i < source.id - PAGE_SIZE), reverse=True)
+                if older:
+                    for mid, msg in (await _fetch(context, older[:RECENT_MESSAGE_LIMIT])).items():
+                        if (in_topic(source, msg) and not getattr(msg, "noforwards", False)
+                                and history_text(msg)):
+                            recent[mid] = msg
+                        if len(recent) >= RECENT_MESSAGE_LIMIT:
+                            break
     except HISTORY_ERRORS:
         logger.debug("Could not retrieve recent Telegram messages", exc_info=True)
     return recent
@@ -291,7 +309,7 @@ async def _reply_chain(context, recent, chat_users, speaker_numbers, text, photo
                 historical = recent.get(message_id)
                 if visible is None and historical is None and context.client is not None:
                     historical = await _get_message_by_id(context, chat_id, message_id)
-                if visible is None and historical is None:
+                if visible is None and (historical is None or not in_topic(current, historical)):
                     break
 
                 if visible is not None:
@@ -460,13 +478,17 @@ async def remember_ai_reply(
     replies = context.repository.db.ai_messages
     record = AiMessage(
         time(), context.message.id, handler_name, explicit_dialogue=True,
-        history_source_id=history_source_id, web_search=web_search,
+        history_source_id=history_source_id, web_search=web_search, topic_id=topic_of(context.message),
     )
     ids = progress.sent_ids if progress and progress.sent_ids else [bot_message.id]
     for mid in ids:
         replies[f"{context.message.chat.id}_{mid}"] = record
-    while len(replies) > 1000:
-        del replies[min(replies, key=lambda k: replies[k].timestamp)]
+    if len(replies) > 1000:
+        prefix = f"{context.message.chat.id}_"
+        keys = [k for k, item in replies.items() if k.startswith(prefix) and item.topic_id == record.topic_id]
+        if len(keys) > 1000:
+            for key in sorted(keys, key=lambda k: replies[k].timestamp)[:-1000]:
+                del replies[key]
     await context.repository.save()
 
 
