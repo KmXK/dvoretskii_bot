@@ -59,7 +59,7 @@ function formatBucketTs(ts, stepSeconds, windowSeconds) {
 
 function formatNum(v) {
   if (v >= 10000) return `${Math.round(v / 100) / 10}k`
-  return Math.round(v * 10) / 10
+  return v > 0 && v < 1 ? Number(v.toPrecision(6)) : Number(v.toFixed(5))
 }
 
 function formatShortDate(ts) {
@@ -414,7 +414,7 @@ export default function MetricsExplorer() {
         const v = s.values[i] || 0
         if (cumulative) {
           running[s.key] = (running[s.key] || 0) + v
-          row[s.key] = Math.round(running[s.key] * 10) / 10
+          row[s.key] = running[s.key]
         } else {
           row[s.key] = v
         }
@@ -511,6 +511,7 @@ export default function MetricsExplorer() {
   }, [data])
 
   const visibleSeries = (data?.series || []).filter(s => !hidden.has(s.key))
+  const separateTotals = mode === 'metric' && visibleSeries.length > 1 && visibleSeries.some(s => s.key.startsWith('bot_ai_'))
   const grandTotal = visibleSeries.reduce((acc, s) => acc + (s.total || 0), 0)
   const hasSeries = !loading && chartData.length > 0 && (data?.series?.length || 0) > 0
   const beyondTop = Math.max(0, (data?.series_total || 0) - (data?.series?.length || 0))
@@ -578,9 +579,15 @@ export default function MetricsExplorer() {
               transition={{ type: 'spring', stiffness: 400, damping: 20 }}
               className="text-right"
             >
-              <span className="text-spotify-green text-xl font-bold leading-none">
-                {formatNum(grandTotal)}
-              </span>
+              {separateTotals ? visibleSeries.map(s => (
+                <div key={s.key} className="text-[11px] text-spotify-text">
+                  {s.label} <strong className="text-spotify-green">{formatNum(s.total)}</strong>
+                </div>
+              )) : (
+                <span className="text-spotify-green text-xl font-bold leading-none">
+                  {formatNum(grandTotal)}
+                </span>
+              )}
               <span className="text-spotify-text text-[10px] block">за период</span>
             </motion.div>
           </AnimatePresence>

@@ -274,7 +274,10 @@ def _metric_exprs(
     if user_filtered and not entry["has_user"]:
         return []
     if admin and eff_chats is None and eff_users is None:
-        return [f"increase({name}{sel([])}{rng})"]
+        # A new model can report thousands of tokens before its first scrape.
+        # VM's increase() treats a large first sample as an existing baseline.
+        fn = "increase_pure" if name.startswith("bot_ai_") else "increase"
+        return [f"{fn}({name}{sel([])}{rng})"]
 
     exprs = []
     if entry["has_chat"]:
@@ -308,7 +311,7 @@ def _metric_exprs(
 
 
 def _round(v: float):
-    return int(v) if v == int(v) else round(v, 1)
+    return int(v) if v == int(v) else round(v, 10)
 
 
 async def handle_metrics_range(request: web.Request):
@@ -412,7 +415,8 @@ async def handle_metrics_range(request: web.Request):
     info = _collect_metric_info(samples, chats, users, viewer_id, admin)
     visible_metrics = [(mid, base, extra) for mid, base, extra in requested if base in info]
 
-    end = (end_ts // step_seconds) * step_seconds
+    # Anchor rolling windows at the latest sample time, including the current interval.
+    end = end_ts
     start = end - (window_seconds // step_seconds) * step_seconds + step_seconds
     buckets = list(range(start, end + 1, step_seconds))
     bucket_index = {ts: i for i, ts in enumerate(buckets)}
