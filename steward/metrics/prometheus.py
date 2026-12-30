@@ -16,6 +16,7 @@ from steward.metrics.base import (
 logger = logging.getLogger(__name__)
 
 _HISTOGRAM_BUCKETS = {
+    "bot_ai_request_seconds": (.25, .5, 1, 2, 5, 10, 20, 30, 60, 90, 120, 180, 300),
     "tennis_point_interval_seconds": (1, 2, 3, 5, 8, 12, 20, 30, 45, 60, 120, 300),
 }
 

@@ -28,6 +28,7 @@ from telegram.ext import (
 from telethon import TelegramClient, connection
 from telethon.errors import FloodWaitError
 
+from steward.helpers.ai_usage import scope as usage_scope
 from steward.bot.context import (
     BotActionContext,
     CallbackBotContext,
@@ -538,7 +539,8 @@ class Bot:
         admin_token = telegram_admin.set(grant)
         token = bill_activity_actor.set(user.id if user else None)
         try:
-            return await self._dispatch_action(context, action, func)
+            with usage_scope(action, user.id if user else None, chat.id if chat else None):
+                return await self._dispatch_action(context, action, func)
         finally:
             bill_activity_actor.reset(token)
             telegram_admin.reset(admin_token)
@@ -604,7 +606,9 @@ class Bot:
                 if cap_check == "disabled_reply":
                     await self._reply_capability_disabled(context, handler)
                     break
-                if hasattr(handler, action) and await getattr(handler, action)(context):
+                with usage_scope(handler.__class__.__name__):
+                    handled = hasattr(handler, action) and await getattr(handler, action)(context)
+                if handled:
                     logging.debug(f"Used handler {handler}")
                     self.metrics.inc("bot_handler_calls_total", {"handler": handler.__class__.__name__})
                     self._count_group_usage(context, action)

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from secrets import token_hex
 from time import monotonic
 
+from steward.helpers.ai_usage import scope as usage_scope
 from steward.data.chat_access import can_manage
 from steward.features.admin_stats import agent_question, deliver_stats
 from steward.features.ai import AIFeature, ask_streaming, search_web
@@ -470,7 +471,8 @@ class AiRouterHandler(Feature):
                 used.add(name)
                 progress.status = tool.status
                 try:
-                    data = await tool.func(feature, ctx, **args)
+                    with usage_scope(name):
+                        data = await tool.func(feature, ctx, **args)
                 finally:
                     progress.status = "Готовлю ответ…"
                 if isinstance(data, (ImageRequest, GifResult)):

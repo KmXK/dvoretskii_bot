@@ -218,3 +218,4 @@ assets/**/.DS_Store
 # persona analysis: account session + exported chats / portraits (private)
 scripts/persona_session.session*
 /junk/
+/ai-usage.sqlite3*

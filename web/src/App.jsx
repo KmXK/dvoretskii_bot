@@ -34,6 +34,7 @@ const FeaturesPage = lazy(() => import('./pages/FeaturesPage'))
 const ProfilePage = lazy(() => import('./pages/ProfilePage'))
 const RemindersPage = lazy(() => import('./pages/RemindersPage'))
 const StatsPage = lazy(() => import('./pages/StatsPage'))
+const AiUsagePage = lazy(() => import('./pages/AiUsagePage'))
 const BotLogsPage = lazy(() => import('./pages/BotLogsPage'))
 const ToolsPage = lazy(() => import('./pages/ToolsPage'))
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage'))
@@ -90,6 +91,7 @@ export default function App() {
                     <Route path="/birthdays" element={<BirthdaysPage />} />
                     <Route path="/bills" element={<BillsPage />} />
                     <Route path="/stats" element={<StatsPage />} />
+                    <Route path="/admin/ai-usage" element={<AiUsagePage />} />
                     <Route path="/admin/logs" element={<BotLogsPage />} />
                     <Route path="/fuck/assets" element={<FuckAssetsPage />} />
                     <Route path="/fuck/new" element={<FuckCreatePage />} />

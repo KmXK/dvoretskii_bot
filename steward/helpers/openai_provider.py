@@ -13,6 +13,7 @@ from typing import AsyncIterator
 
 from openai import AsyncOpenAI
 
+from steward.helpers.ai_usage import Call
 from steward.helpers.limiter import Duration, check_limit
 
 logger = logging.getLogger(__name__)
@@ -136,6 +137,8 @@ async def _request(user_id, items, instructions, timeout, stream=False, function
         _agent_prompt(payload, shared_prompt)
     if web_search:
         payload.update(tools=[{"type": "web_search"}], tool_choice="required")
+    operation = "agent" if functions else "search" if web_search else "text"
+    ttl = payload.get("extra_body", {}).get("prompt_cache_options", {}).get("ttl", "")
     start = next(_requests) % len(keys)
     rotated = keys[start:] + keys[:start]
     now = monotonic()
@@ -143,50 +146,54 @@ async def _request(user_id, items, instructions, timeout, stream=False, function
     for key in sorted(rotated, key=lambda k: _rate_limited_until.get(k, 0) > now):
         emitted = False
         try:
-            async with AsyncOpenAI(
-                api_key=key, base_url="https://api.openai.com/v1",
-                timeout=timeout if timeout is not None else (120.0 if web_search else 60.0), max_retries=0,
-            ) as client:
-                if stream:
-                    events = await client.responses.create(**payload, stream=True)
-                    async with events:
-                        commentary = set()
-                        async for event in events:
-                            if event.type == "response.output_item.added" and getattr(event.item, "phase", None) == "commentary":
-                                commentary.add(event.output_index)
-                            elif event.type in ("response.output_text.delta", "response.refusal.delta") and event.delta:
-                                # Keep the online fallback available until the search is confirmed.
-                                if web_search or getattr(event, "output_index", None) in commentary:
-                                    continue
-                                emitted = True
-                                yield event.delta
-                            elif event.type == "response.completed":
-                                if web_search:
-                                    yield _web_answer(event.response)
-                                    return
-                                if functions:
-                                    if event.response.status != "completed":
-                                        raise ValueError("Incomplete agent response")
-                                    _log_cache_usage(event.response)
-                                    yield event.response
-                                if functions or emitted:
-                                    return
-                    raise ValueError("Incomplete or empty OpenAI stream")
+            with Call("openai", payload["model"], operation, user_id, ttl=ttl, slot=keys.index(key) + 1) as call:
+                async with AsyncOpenAI(
+                    api_key=key, base_url="https://api.openai.com/v1",
+                    timeout=timeout if timeout is not None else (120.0 if web_search else 60.0), max_retries=0,
+                ) as client:
+                    if stream:
+                        events = await client.responses.create(**payload, stream=True)
+                        async with events:
+                            commentary = set()
+                            async for event in events:
+                                if event.type == "response.output_item.added" and getattr(event.item, "phase", None) == "commentary":
+                                    commentary.add(event.output_index)
+                                elif event.type in ("response.output_text.delta", "response.refusal.delta") and event.delta:
+                                    # Keep the online fallback available until the search is confirmed.
+                                    if web_search or getattr(event, "output_index", None) in commentary:
+                                        continue
+                                    emitted = True
+                                    yield event.delta
+                                elif event.type in ("response.completed", "response.incomplete", "response.failed"):
+                                    call.response = event.response
+                                    if event.type != "response.completed":
+                                        raise ValueError("Incomplete OpenAI stream")
+                                    if web_search:
+                                        yield _web_answer(event.response)
+                                        return
+                                    if functions:
+                                        if event.response.status != "completed":
+                                            raise ValueError("Incomplete agent response")
+                                        _log_cache_usage(event.response)
+                                        yield event.response
+                                    if functions or emitted:
+                                        return
+                        raise ValueError("Incomplete or empty OpenAI stream")
 
-                async with asyncio.timeout(timeout):
-                    response = await client.responses.create(**payload)
-                if response.status != "completed":
-                    raise ValueError("Incomplete OpenAI response")
-                if functions:
-                    _log_cache_usage(response)
-                    yield response
-                    return
-                text = response.output_text or "".join(
-                    part.refusal for item in response.output if item.type == "message"
-                    for part in item.content if part.type == "refusal"
-                )
-                if not text.strip():
-                    raise ValueError("Empty OpenAI response")
+                    async with asyncio.timeout(timeout):
+                        response = call.response = await client.responses.create(**payload)
+                    if response.status != "completed":
+                        raise ValueError("Incomplete OpenAI response")
+                    if functions:
+                        _log_cache_usage(response)
+                        yield response
+                        return
+                    text = response.output_text or "".join(
+                        part.refusal for item in response.output if item.type == "message"
+                        for part in item.content if part.type == "refusal"
+                    )
+                    if not text.strip():
+                        raise ValueError("Empty OpenAI response")
         except Exception as error:
             # API errors can echo the rejected credential. Log only their type/status.
             status = getattr(error, "status_code", None)
@@ -270,16 +277,18 @@ async def generate_image(prompt: str, reference: bytes | list[bytes] | None = No
                    prompt=prompt, n=1, size="1024x1024")
     for key in keys[start:] + keys[:start]:
         try:
-            async with AsyncOpenAI(
-                api_key=key, base_url="https://api.openai.com/v1", timeout=150.0, max_retries=0,
-            ) as client:
-                if reference is None:
-                    result = await client.images.generate(**options)
-                else:
-                    files = ([(f"source{i}.jpg", data, "image/jpeg") for i, data in enumerate(reference)]
-                             if isinstance(reference, list) else ("source.jpg", reference, "image/jpeg"))
-                    result = await client.images.edit(image=files, **options)
-                return base64.b64decode(result.data[0].b64_json, validate=True)
+            with Call("openai", options["model"], "image_edit" if reference else "image", slot=keys.index(key) + 1) as call:
+                async with AsyncOpenAI(
+                    api_key=key, base_url="https://api.openai.com/v1", timeout=150.0, max_retries=0,
+                ) as client:
+                    if reference is None:
+                        result = await client.images.generate(**options)
+                    else:
+                        files = ([(f"source{i}.jpg", data, "image/jpeg") for i, data in enumerate(reference)]
+                                 if isinstance(reference, list) else ("source.jpg", reference, "image/jpeg"))
+                        result = await client.images.edit(image=files, **options)
+                    call.response = result
+                    return base64.b64decode(result.data[0].b64_json, validate=True)
         except Exception as exc:
             status = getattr(exc, "status_code", None)
             logger.warning("Image request failed (%s, status=%s)", type(exc).__name__, status)
@@ -296,13 +305,15 @@ async def transcribe_mp3(audio: bytes) -> str | None:
     start = next(_requests) % len(keys)
     for key in keys[start:] + keys[:start]:
         try:
-            async with AsyncOpenAI(
-                api_key=key, base_url="https://api.openai.com/v1", timeout=20, max_retries=0,
-            ) as client:
-                result = await client.audio.transcriptions.create(
-                    model="gpt-transcribe", file=("clip.mp3", audio, "audio/mpeg"),
-                )
-                return result.text.strip()
+            with Call("openai", "gpt-transcribe", "transcribe", slot=keys.index(key) + 1) as call:
+                async with AsyncOpenAI(
+                    api_key=key, base_url="https://api.openai.com/v1", timeout=20, max_retries=0,
+                ) as client:
+                    result = await client.audio.transcriptions.create(
+                        model="gpt-transcribe", file=("clip.mp3", audio, "audio/mpeg"),
+                    )
+                    call.response = result
+                    return result.text.strip()
         except Exception as error:
             logger.warning("OpenAI transcription failed (%s)", type(error).__name__)
     return None

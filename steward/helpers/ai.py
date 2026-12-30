@@ -10,6 +10,7 @@ import httpx
 from aiohttp import ClientSession
 from openai import APIStatusError, DefaultHttpxClient, OpenAI, Timeout
 
+from steward.helpers.ai_usage import Call
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.openai_provider import configured_keys, openai_parts
 
@@ -93,18 +94,20 @@ async def make_yandex_ai_query(
 ):
     _check_yandex_limits(user_id)
 
-    async with ClientSession() as session:
-        async with session.post(
-            _YANDEX_COMPLETION_URL,
-            json=_yandex_payload(messages, system_prompt, model, stream=False),
-            headers=_yandex_headers(),
-        ) as response:
-            data = await response.json()
-            try:
-                return data["result"]["alternatives"][0]["message"]["text"]
-            except Exception as e:
-                logger.error(f"AI request failed: {data}")
-                raise e
+    with Call("yandex", model, "text", user_id) as call:
+        async with ClientSession() as session:
+            async with session.post(
+                _YANDEX_COMPLETION_URL,
+                json=_yandex_payload(messages, system_prompt, model, stream=False),
+                headers=_yandex_headers(),
+            ) as response:
+                data = await response.json()
+                call.response = data.get("result")
+                try:
+                    return data["result"]["alternatives"][0]["message"]["text"]
+                except Exception as e:
+                    logger.error(f"AI request failed: {data}")
+                    raise e
 
 
 def _yandex_vlm_model_uri() -> str | None:
@@ -147,20 +150,21 @@ async def make_yandex_vlm_describe(
         "max_tokens": max_tokens,
         "temperature": 0.2,
     }
-    async with httpx.AsyncClient(timeout=120.0) as client:
-        r = await client.post(
-            _YANDEX_OPENAI_URL,
-            json=payload,
-            headers=_yandex_vlm_headers(),
-        )
-        if r.status_code >= 400:
-            body = r.text[:1000]
-            logger.error(
-                "VLM HTTP %s for model=%s images=%d max_tokens=%d body=%s",
-                r.status_code, model, len(images_b64), max_tokens, body,
+    with Call("yandex", model.rsplit("/", 1)[-1], "vision", user_id) as call:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            r = await client.post(
+                _YANDEX_OPENAI_URL,
+                json=payload,
+                headers=_yandex_vlm_headers(),
             )
-            r.raise_for_status()
-        data = r.json()
+            if r.status_code >= 400:
+                body = r.text[:1000]
+                logger.error(
+                    "VLM HTTP %s for model=%s images=%d max_tokens=%d body=%s",
+                    r.status_code, model, len(images_b64), max_tokens, body,
+                )
+                r.raise_for_status()
+            data = call.response = r.json()
     try:
         text = data["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError) as e:
@@ -189,37 +193,39 @@ async def make_yandex_ai_stream(
 
     async def _iter():
         prev_text = ""
-        async with ClientSession() as session:
-            async with session.post(
-                _YANDEX_COMPLETION_URL,
-                json=_yandex_payload(messages, system_prompt, model, stream=True),
-                headers=_yandex_headers(),
-            ) as response:
-                async for raw in response.content:
-                    line = raw.decode("utf-8", errors="ignore").strip()
-                    if not line:
-                        continue
-                    try:
-                        data = _json.loads(line)
-                    except _json.JSONDecodeError:
-                        logger.debug("yandex stream: non-json line: %s", line[:200])
-                        continue
-                    try:
-                        current = data["result"]["alternatives"][0]["message"]["text"]
-                    except (KeyError, IndexError, TypeError):
-                        err = data.get("error") if isinstance(data, dict) else None
-                        if err:
-                            raise RuntimeError(f"yandex stream error: {err}")
-                        continue
-                    if not isinstance(current, str):
-                        continue
-                    if current.startswith(prev_text):
-                        delta = current[len(prev_text):]
-                    else:
-                        delta = current  # fallback: full-replace
-                    prev_text = current
-                    if delta:
-                        yield delta
+        with Call("yandex", model, "text", user_id) as call:
+            async with ClientSession() as session:
+                async with session.post(
+                    _YANDEX_COMPLETION_URL,
+                    json=_yandex_payload(messages, system_prompt, model, stream=True),
+                    headers=_yandex_headers(),
+                ) as response:
+                    async for raw in response.content:
+                        line = raw.decode("utf-8", errors="ignore").strip()
+                        if not line:
+                            continue
+                        try:
+                            data = _json.loads(line)
+                        except _json.JSONDecodeError:
+                            logger.debug("yandex stream: non-json line: %s", line[:200])
+                            continue
+                        try:
+                            call.response = data["result"]
+                            current = data["result"]["alternatives"][0]["message"]["text"]
+                        except (KeyError, IndexError, TypeError):
+                            err = data.get("error") if isinstance(data, dict) else None
+                            if err:
+                                raise RuntimeError(f"yandex stream error: {err}")
+                            continue
+                        if not isinstance(current, str):
+                            continue
+                        if current.startswith(prev_text):
+                            delta = current[len(prev_text):]
+                        else:
+                            delta = current  # fallback: full-replace
+                        prev_text = current
+                        if delta:
+                            yield delta
 
     return _iter()
 
@@ -239,14 +245,15 @@ def make_deepseek_query(user_id, text, system_prompt=""):
     check_limit("deepseek_total", 20, Duration.MINUTE)
     check_limit("deepseek_per_user", 7, 20 * Duration.SECOND, name=user_id)
 
-    response = deepseek_client.chat.completions.create(
-        model="deepseek-chat",
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": text},
-        ],
-        stream=False,
-    )
+    with Call("deepseek", "deepseek-chat", "text", user_id) as call:
+        response = call.response = deepseek_client.chat.completions.create(
+            model="deepseek-chat",
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": text},
+            ],
+            stream=False,
+        )
     assert isinstance(response.choices[0].message.content, str)
     return response.choices[0].message.content
 
@@ -310,12 +317,13 @@ async def make_openrouter_query(
     def _call():
         return client.chat.completions.create(**payload, stream=False)
 
-    if timeout_seconds is not None:
-        response = await asyncio.wait_for(
-            asyncio.to_thread(_call), timeout=timeout_seconds
-        )
-    else:
-        response = await asyncio.to_thread(_call)
+    with Call("openrouter", model, "text", user_id) as call:
+        if timeout_seconds is not None:
+            response = call.response = await asyncio.wait_for(
+                asyncio.to_thread(_call), timeout=timeout_seconds
+            )
+        else:
+            response = call.response = await asyncio.to_thread(_call)
     content = response.choices[0].message.content
     if not isinstance(content, str) or not content:
         raise ValueError(
@@ -348,8 +356,17 @@ async def make_openrouter_stream(
     # OpenRouter reserves the estimated cost before opening the stream.
     # Retry a temporary reservation conflict once, before any text is delivered.
     create = client.chat.completions.create
+
+    async def open_stream():
+        attempt = Call("openrouter", model, "text", user_id)
+        try:
+            return await asyncio.to_thread(create, **payload, stream=True), attempt
+        except BaseException as exc:
+            attempt.finish(exc)
+            raise
+
     try:
-        stream = await asyncio.to_thread(create, **payload, stream=True)
+        stream, call = await open_stream()
     except APIStatusError as error:
         body = error.body if isinstance(error.body, dict) else {}
         details = body.get("error", body)
@@ -364,19 +381,23 @@ async def make_openrouter_stream(
         if not delay.isdecimal():
             raise
         await asyncio.sleep(int(delay))
-        stream = await asyncio.to_thread(create, **payload, stream=True)
+        stream, call = await open_stream()
 
     def _pump():
         try:
             for event in stream:
+                if call.response is None or getattr(event, "usage", None) is not None:
+                    call.response = event
                 try:
                     delta = event.choices[0].delta.content
                 except (IndexError, AttributeError):
                     delta = None
                 if delta:
                     asyncio.run_coroutine_threadsafe(q.put(("chunk", delta)), loop)
+            call.finish()
             asyncio.run_coroutine_threadsafe(q.put(("done", None)), loop)
         except Exception as e:
+            call.finish(e)
             logger.exception("openrouter stream failed: %s", e)
             asyncio.run_coroutine_threadsafe(q.put(("error", str(e))), loop)
 
@@ -480,9 +501,10 @@ async def make_nvidia_query(
         "max_tokens": 1024 if max_tokens is None else max_tokens,
         "temperature": temperature,
     }
-    response = await asyncio.to_thread(
-        lambda: client.chat.completions.create(**payload, stream=False)
-    )
+    with Call("nvidia", model, "text", user_id) as call:
+        response = call.response = await asyncio.to_thread(
+            lambda: client.chat.completions.create(**payload, stream=False)
+        )
     content = response.choices[0].message.content
     if not isinstance(content, str):
         raise RuntimeError(f"NVIDIA response is not a string: {type(content).__name__}")
@@ -515,11 +537,14 @@ async def make_nvidia_stream(
     loop = asyncio.get_running_loop()
     q: asyncio.Queue[tuple[str, str | None]] = asyncio.Queue()
     in_think = [False]
+    call = Call("nvidia", model, "text", user_id)
 
     def _pump():
         try:
             stream = client.chat.completions.create(**payload, stream=True)
             for event in stream:
+                if call.response is None or getattr(event, "usage", None) is not None:
+                    call.response = event
                 try:
                     delta = event.choices[0].delta.content
                 except (IndexError, AttributeError):
@@ -547,8 +572,10 @@ async def make_nvidia_stream(
                     if not delta:
                         continue
                 asyncio.run_coroutine_threadsafe(q.put(("chunk", delta)), loop)
+            call.finish()
             asyncio.run_coroutine_threadsafe(q.put(("done", None)), loop)
         except Exception as e:
+            call.finish(e)
             asyncio.run_coroutine_threadsafe(q.put(("error", str(e))), loop)
 
     threading.Thread(target=_pump, daemon=True).start()
@@ -707,9 +734,10 @@ async def make_nvidia_vlm_describe(
         "max_tokens": max_tokens,
         "temperature": 0.1,
     }
-    response = await asyncio.to_thread(
-        lambda: client.chat.completions.create(**payload, stream=False)
-    )
+    with Call("nvidia", payload["model"], "vision", user_id) as call:
+        response = call.response = await asyncio.to_thread(
+            lambda: client.chat.completions.create(**payload, stream=False)
+        )
     out = response.choices[0].message.content
     if not isinstance(out, str):
         raise RuntimeError(f"NVIDIA VLM response is not a string: {type(out).__name__}")

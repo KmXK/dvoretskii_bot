@@ -10,6 +10,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InlineQueryResu
 from telegram.constants import MessageLimit
 from telegram.error import BadRequest, TelegramError
 
+from steward.helpers.ai_usage import scope as usage_scope
 from steward.bot import inline_agent
 from steward.bot.inline_download import _safe_answer, guest_download
 from steward.features._special.ai_router import check_ai_limit
@@ -147,7 +148,8 @@ async def answer_guest(bot, message, question, inline_id, metrics, *, client=Non
     if await guest_download(bot, inline_id, question, message, metrics):
         return
     item = _Question(guest_owner(message), question, metrics, inline_id=inline_id)
-    item.answer, outcome = await _ask(item, bot, client, message=message)
+    with usage_scope("guest", item.owner, "guest"):
+        item.answer, outcome = await _ask(item, bot, client, message=message)
     metrics.inc("bot_ai_guest_answer_total", {"outcome": outcome})
     logger.info("Guest AI outcome=%s", outcome)
     if item.answer:
@@ -167,7 +169,8 @@ async def _deliver(key, inline_id, bot, client):
     outcome = "retry"
     try:
         if not item.answer:
-            item.answer, outcome = await _ask(item, bot, client)
+            with usage_scope("inline", item.owner, "inline"):
+                item.answer, outcome = await _ask(item, bot, client)
         if item.answer:
             await _edit_answer(bot, key, item)
         if not item.pages:

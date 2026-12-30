@@ -140,7 +140,7 @@ COMMANDS = (
     Entry("diana.DianaFeature", "diana", "ai", 5,
           section="ai", title="Диана · 18+", confirm="Диана (18+) станет доступна всем участникам чата."),
     Entry("broadcast.BroadcastFeature", "broadcast", always_on=True),
-    Entry("ai.AIFeature", "ai", "ai", 1,
+    Entry("ai.AIFeature", "ai", "ai", 1, http="steward.features.ai_usage_http", web=("pages/AiUsagePage.jsx",),
           section="ai", title="Помощник"),
     Entry("summarize.SummarizeFeature", "summarize", "ai", 2,
           section="ai", title="Итоги переписки", introduced="2026-12-09"),

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+from steward.helpers.ai_usage import scope as usage_scope
 from steward.delayed_action.base import DelayedAction
 from steward.delayed_action.reminder import ReminderGenerator
 from steward.helpers.class_mark import class_mark
@@ -82,7 +83,8 @@ class AssistantTask(DelayedAction):
                                                 is_anonymous=True)
                         self.last_result = "отправлено"
                     return
-                content = await self.render(ctx)
+                with usage_scope("schedule", self.user_id, self.chat_id):
+                    content = await self.render(ctx)
                 if self not in repo.db.delayed_actions or not self.allowed(repo):
                     return
                 if content is None and self.change:

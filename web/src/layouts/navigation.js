@@ -1,7 +1,7 @@
 import {
   PawPrint, Home, User, Dices, VenetianMask, Spade, Diamond, Club, Castle, Trophy, Receipt, ListChecks,
   TriangleAlert, Bell, Cake, Medal, Lightbulb, Sticker, Plus, ChartColumn,
-  Wrench, Settings, MapPin, Terminal, Fingerprint, MessagesSquare, Drama,
+  Wrench, Settings, MapPin, Terminal, Gauge, Fingerprint, MessagesSquare, Drama,
 } from 'lucide-react'
 
 export const NAV_GROUPS = [
@@ -61,6 +61,7 @@ export const NAV_GROUPS = [
 const ADMIN_GROUP = {
   label: 'Администрирование',
   items: [
+    { to: '/admin/ai-usage', label: 'Расходы на ИИ', Icon: Gauge, home: { desc: 'Токены, стоимость и кэш', tint: 'gold' } },
     { to: '/admin/logs', label: 'Логи контейнеров', Icon: Terminal, home: { desc: 'События и ошибки сервисов', tint: 'slate' } },
   ],
 }

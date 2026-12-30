@@ -13,6 +13,7 @@ data
 .env.*
 gkeys.json
 db.json
+ai-usage.sqlite3*
 db2.json
 db.json.pending
 db2.json.pending

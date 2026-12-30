@@ -9,6 +9,8 @@ from steward.bot.bot import Bot
 from steward.data.repository import Repository
 from steward.data.split_storage import SplitJsonStorage, database_directory
 from steward.features.registry import application_handlers as get_handlers
+from steward.helpers import ai_usage
+from steward.metrics.ai_usage import Ledger
 from steward.logging.configure import configure_logging
 from steward.metrics import MetricsEngine, NoopMetricsEngine, PrometheusMetricsEngine
 
@@ -43,6 +45,7 @@ def main():
     else:
         metrics_engine = NoopMetricsEngine()
 
+    ai_usage.install(Ledger(database_directory(), metrics_engine))
     Bot(handlers, repository, metrics_engine).start(
         token,
         drop_pending_updates=True,
