@@ -34,6 +34,7 @@ from steward.helpers.memory import topic_of
 from steward.helpers.media import picture, video_attachment
 from steward.helpers.openai_provider import FunctionSession, function_schema
 from steward.helpers.tg_streaming import reply_progress
+from steward.helpers.telegram_visuals import direct_sticker, sticker_of
 from steward.helpers.tg_update_helpers import get_from_user, local_reply, matches_command
 
 logger = logging.getLogger(__name__)
@@ -197,6 +198,8 @@ class AiRouterHandler(Feature):
 
         # Commands, sessions, personas and other message handlers have first refusal.
         question = (text if media else ctx.message.text or "").strip()
+        if not question and sticker_of(ctx.message) and is_direct_request(ctx.message):
+            question = "Что выражает этот стикер?"
         if not question or question.startswith("/") or not is_direct_request(ctx.message):
             return False
         if not ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature):
@@ -205,6 +208,8 @@ class AiRouterHandler(Feature):
 
     async def respond(self, ctx: FeatureContext, question: str) -> bool:
         video = direct_video(ctx.message)
+        if not question and direct_sticker(ctx.message):
+            question = "Что выражает этот стикер?"
         if not question and video:
             question = "Что происходит на видео?"
         if not question and direct_photo(ctx.message):
@@ -231,10 +236,11 @@ class AiRouterHandler(Feature):
                 return await feature.summarize(ctx)
             if await feature.start_reminder(ctx, question, source=local_reply(ctx.message)):
                 return True
-        if not ctx.message.text and not picture(ctx.message) and not video_attachment(ctx.message):
+        if not (ctx.message.text or picture(ctx.message) or video_attachment(ctx.message) or sticker_of(ctx.message)):
             return False
 
-        if (video or direct_photo(ctx.message)) and not ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature):
+        media = video or direct_photo(ctx.message) or direct_sticker(ctx.message)
+        if media and not ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature):
             await ctx.reply("Функция выключена в этом чате. /settings", markdown=False)
             return True
 

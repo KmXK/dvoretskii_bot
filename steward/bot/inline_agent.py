@@ -56,6 +56,7 @@ class PublicRequest:
     message: Message | None
     metrics: object
     # Bound only for ordinary member messages. Guest and inline requests cannot fetch profiles.
+    emoji_client: object | None = None
     avatar_reader: Callable | None = None
     avatar_allowed: Callable | None = None
     # A guest chat ID can coincide with an unrelated bot chat. Never use it to fetch data.
@@ -186,7 +187,7 @@ async def answer(ctx, question, query_model, *, ancestors=()):
         return await search_web(ctx, question, progress, images={})
 
     sources = EditSources()
-    history = await guest_inputs(ctx.bot, message, question, sources) if message else [("user", question)]
+    history = await guest_inputs(ctx.bot, message, question, sources, emoji_client=ctx.emoji_client) if message else [("user", question)]
     if ancestors:
         history[1:1] = ancestors
     prompt = _PROMPT + (_GUEST if message else _INLINE)

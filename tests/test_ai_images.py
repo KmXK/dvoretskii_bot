@@ -929,3 +929,115 @@ async def test_avatar_budget_deduplicates_names_and_refreshes_next_turn(agent):
     with pytest.raises(ValueError, match="недоступна"):
         await view(from_chat_context(ctx), "@user10")
     assert ctx.bot.get_user_profile_photos.await_count == 4
+
+
+async def test_sticker_reply_reaches_the_agent_but_never_another_topic(agent, monkeypatch, photo):
+    from steward.helpers import telegram_visuals
+
+    async def download(bot, file_id, path, *, max_bytes):
+        assert file_id == "real-sticker"
+        path.write_bytes(photo)
+
+    fetch = AsyncMock(side_effect=download)
+    monkeypatch.setattr(telegram_visuals, "fetch_tg_file_to", fetch)
+    ctx = context("Дворецкий, что за стикер?")
+    ctx.client = None
+    original = context("").message
+    original.id = 40
+    original.sticker = SimpleNamespace(file_id="real-sticker")
+    ctx.message.reply_to_message = original
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        return streamed(completion("Красный стикер"))
+
+    mock_responses(monkeypatch, respond)
+    assert await agent.chat(ctx)
+    parts = requests[0]["input"][-1]["content"]
+    assert "Стикер из сообщения 40" in parts[0]["text"]
+    assert parts[1]["type"] == "input_image"
+    original.is_topic_message, original.message_thread_id = True, 12
+    await ai_context._dialogue_messages(ctx, "что за стикер?", "ai")
+    original.is_topic_message, original.has_protected_content = False, True
+    await ai_context._dialogue_messages(ctx, "что за стикер?", "ai")
+    fetch.assert_awaited_once()
+
+
+async def test_telegram_custom_emoji_utf16_caption_order_and_guest_scope(monkeypatch, photo):
+    from steward.helpers import guest_inputs, telegram_visuals
+    from tests.test_guest_inputs import _message
+
+    async def download(bot, file_id, path, *, max_bytes):
+        path.write_bytes(photo)
+
+    fetch = AsyncMock(side_effect=download)
+    monkeypatch.setattr(telegram_visuals, "fetch_tg_file_to", fetch)
+    entities = [SimpleNamespace(type="custom_emoji", offset=i, length=2, custom_emoji_id=key)
+                for i, key in [(3, "11"), (5, "12"), (7, "11")]]
+    parent = _message(3, caption="🐸 😄😄😄", caption_entities=entities)
+    bot = AsyncMock()
+    bot.get_custom_emoji_stickers.return_value = [SimpleNamespace(file_id=i, custom_emoji_id=i) for i in ("12", "11")]
+    result = await guest_inputs.guest_inputs(bot, _message(4, reply=parent), "что это?", ai_images.EditSources())
+    bot.get_custom_emoji_stickers.assert_awaited_once_with(["11", "12"])
+    assert [call.args[1] for call in fetch.await_args_list] == ["11", "12"]
+    parts = result[-2][1]
+    assert "замена 😄, сообщение 3, позиция 3" in parts[0]["text"]
+    assert "позиция 4" in parts[2]["text"]
+    assert parts[1]["type"] == parts[3]["type"] == "image_url"
+    parent.has_media_spoiler = True
+    assert not await telegram_visuals.visual_parts(bot, None, {3: parent})
+    bot.get_custom_emoji_stickers.assert_awaited_once()
+
+
+async def test_ordinary_emoji_uses_telegram_set_and_decodes_real_tgs():
+    import gzip
+
+    from telethon.tl import types
+
+    from steward.helpers import telegram_visuals
+
+    doc = {"v": "5.5.2", "fr": 30, "ip": 0, "op": 30, "w": 256, "h": 256, "assets": [], "layers": [
+        {"ty": 1, "ind": 1, "sw": 256, "sh": 256, "sc": "#ff0000", "ip": 0, "op": 30,
+         "ks": {"o": {"k": 100}, "r": {"k": 0}, "p": {"k": [128, 128, 0]},
+                "a": {"k": [128, 128, 0]}, "s": {"k": [100, 100, 100]}}},
+    ]}
+    data = gzip.compress(json.dumps(doc).encode())
+    asset = MagicMock(spec=types.Document, id=8, mime_type="application/x-tgsticker", size=len(data))
+    client = AsyncMock(return_value=SimpleNamespace(
+        documents=[asset], packs=[SimpleNamespace(emoticon="❤", documents=[8])],
+    ))
+    client.download_media.return_value = data
+    parts = await telegram_visuals.visual_parts(None, client, {4: SimpleNamespace(text="❤️")})
+    assert isinstance(client.await_args.args[0].stickerset, types.InputStickerSetAnimatedEmoji)
+    client.download_media.assert_awaited_once_with(asset, file=bytes)
+    assert "3 кадра" in parts[0]["text"]
+    with Image.open(BytesIO(base64.b64decode(parts[1]["image_url"]["url"].split(",")[1]))) as image:
+        assert image.size == (768, 256)
+        assert image.getpixel((128, 128))[1] < 40
+
+
+async def test_telegram_webm_and_tgs_thumbnail_fallback(monkeypatch, tmp_path, photo):
+    import shutil
+
+    from steward.helpers import telegram_visuals
+    from steward.helpers.media import run_ffmpeg
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("requires ffmpeg")
+    webm = tmp_path / "test.webm"
+    await run_ffmpeg("-f", "lavfi", "-i", "color=c=red:s=64x64:d=1:r=8", "-c:v", "libvpx-vp9", str(webm))
+
+    async def download(bot, file_id, path, *, max_bytes):
+        path.write_bytes({"webm": webm.read_bytes(), "bad": b"broken", "thumb": photo}[file_id])
+
+    monkeypatch.setattr(telegram_visuals, "fetch_tg_file_to", download)
+    sources = ai_images.EditSources()
+    parts = await telegram_visuals.visual_parts(None, None, {
+        5: SimpleNamespace(sticker=SimpleNamespace(file_id="webm", is_video=True)),
+        6: SimpleNamespace(sticker=SimpleNamespace(file_id="bad", is_animated=True,
+                                                 thumbnail=SimpleNamespace(file_id="thumb"))),
+    }, sources)
+    assert "3 кадра" in parts[0]["text"]
+    assert "только миниатюра" in parts[2]["text"]
+    assert set(sources.images) == {5, 6}

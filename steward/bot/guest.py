@@ -143,7 +143,7 @@ async def answer_mention(ctx, question):
     from steward.helpers.tg_streaming import reply_progress
 
     check_ai_limit(ctx.user_id)
-    request = PublicRequest(ctx.bot, ctx.user_id, ctx.message, ctx.metrics)
+    request = PublicRequest(ctx.bot, ctx.user_id, ctx.message, ctx.metrics, emoji_client=ctx.client)
     outcome = "error"
     async with reply_progress(ctx.message, metrics=ctx.metrics) as progress:
         def access_error():

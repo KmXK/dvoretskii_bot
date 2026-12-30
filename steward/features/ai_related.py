@@ -14,6 +14,7 @@ from steward.helpers.ai_context import (
 )
 from steward.helpers.ai_images import same_topic
 from steward.helpers.media import picture
+from steward.helpers.telegram_visuals import sticker_of
 from steward.helpers.tg_update_helpers import local_reply
 
 
@@ -29,6 +30,8 @@ class AiRelatedFeature(Feature):
         text = ctx.message.text
         if not text and picture(ctx.message) and not ctx.message.forward_origin:
             text = ctx.message.caption or "Что на фото?"
+        if not text and sticker_of(ctx.message) and not ctx.message.forward_origin:
+            text = "Что выражает этот стикер?"
         if not text:
             return False
         # Slash commands win over AI continuation — e.g. replying with

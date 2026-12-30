@@ -19,6 +19,7 @@ from steward.helpers.ai_images import ImageAction, ImageRequest, direct_photo, d
 from steward.helpers.chat_history import read_history
 from steward.helpers.chat_search import Media, search_history
 from steward.helpers.tg_streaming import stream_reply
+from steward.helpers.telegram_visuals import direct_sticker
 from steward.helpers.tg_update_helpers import get_message, local_reply, message_text
 from steward.helpers.thinking import ensure_cached as ensure_thinking_phrases
 
@@ -261,6 +262,7 @@ class AIFeature(Feature):
 
     @subcommand("", description="Без аргументов")
     async def empty(self, ctx: FeatureContext):
-        if self.agent and (direct_photo(ctx.message) or direct_video(ctx.message)) and await self.agent.respond(ctx, ""):
+        media = direct_photo(ctx.message) or direct_video(ctx.message) or direct_sticker(ctx.message)
+        if self.agent and media and await self.agent.respond(ctx, ""):
             return
         await ask_streaming(ctx, ctx.message.text or "")

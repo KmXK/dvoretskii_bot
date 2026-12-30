@@ -26,6 +26,7 @@ from steward.helpers.ai_mentions import (
 from steward.helpers.chat_history import HISTORY_ERRORS, PAGE_SIZE, _fetch, in_topic, message_page
 from steward.helpers.media import picture
 from steward.helpers.memory import background, topic_of
+from steward.helpers.telegram_visuals import sticker_of, visual_parts
 from steward.helpers.tg_streaming import reply_progress, stream_reply, typing_status
 from steward.helpers.tg_update_helpers import history_text, local_reply, message_text
 from steward.helpers.user_language import language_prompt_for
@@ -267,7 +268,7 @@ async def _recent_messages(context):
             page = await message_page(context, source.id)
             for mid in sorted(page, reverse=True):
                 message = page[mid]
-                if not history_text(message) and not history_picture(message):
+                if not history_text(message) and not history_picture(message) and not sticker_of(message):
                     continue
                 if in_topic(source, message):
                     recent[message.id] = message
@@ -296,7 +297,7 @@ async def _recent_messages(context):
     return recent
 
 
-async def _reply_chain(context, recent, chat_users, speaker_numbers, text, photos):
+async def _reply_chain(context, recent, chat_users, speaker_numbers, text, photos, visuals):
     current = context.message
     chat_id = current.chat.id
     bot_api_messages = {current.id: current}
@@ -326,6 +327,8 @@ async def _reply_chain(context, recent, chat_users, speaker_numbers, text, photo
                     if photos is not None and history_picture(historical) and in_topic(current, historical):
                         photos[message_id] = historical
 
+                if photos is not None and (visible is None or same_topic(current, visible)):
+                    visuals[message_id] = visible or historical
                 body = text if message_id == current.id else body or "[Сообщение без текста]"
                 role = "assistant" if sender_id == context.bot.id else "user"
                 chain[message_id] = (role, details, body)
@@ -366,7 +369,8 @@ async def _dialogue_messages(
     speaker_numbers = {}
     recent = await _recent_messages(context) if handler_name == "ai" else {}
     photos = {} if handler_name == "ai" and include_photos else None
-    chain = await _reply_chain(context, recent, chat_users, speaker_numbers, text, photos)
+    visuals = {}
+    chain = await _reply_chain(context, recent, chat_users, speaker_numbers, text, photos, visuals)
 
     result = []
     if handler_name == "ai":
@@ -399,6 +403,8 @@ async def _dialogue_messages(
             details = _history_details(message, chat_users, speaker_numbers)
             if message.sender_id == context.bot.id:
                 details["автор"] = "Дворецкий"
+            if sticker_of(message):
+                details["стикер"] = True
             if history_picture(message):
                 details["фото"] = True
             if parent_id := _history_reply_id(message, chat_id):
@@ -436,7 +442,11 @@ async def _dialogue_messages(
             frame_label = f"Кадры видео из сообщения {video.id}"
             if not collage:
                 result.insert(-1, ("user", frame_label + " недоступны. Лимит загрузки — 50 МБ."))
-    if photos or collage:
+    if photos is not None and any(word in text.lower() for word in ("стикер", "эмод", "смайл", "emoji", "sticker")):
+        for mid in sorted(recent, reverse=True):
+            visuals.setdefault(mid, recent[mid])
+    references = await visual_parts(context.bot, context.client, visuals, edit_source) if visuals else []
+    if photos or collage or references:
         limit = MAX_IMAGES - 1 if collage else MAX_IMAGES
         parts = await photo_parts(context, photos, edit_source, limit=limit)
         if collage:
@@ -446,7 +456,7 @@ async def _dialogue_messages(
                 jpeg_part(collage[0]),
             ])
         role, question = result[-1]
-        result[-1] = (role, [*parts, {"type": "text", "text": question}])
+        result[-1] = (role, [*parts, *references, {"type": "text", "text": question}])
     return result
 
 
