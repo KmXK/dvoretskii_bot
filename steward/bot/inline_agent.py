@@ -4,7 +4,7 @@ import asyncio
 import json
 from dataclasses import dataclass
 from math import isfinite
-from typing import Literal
+from typing import Callable, Literal
 
 from telegram import Message
 
@@ -55,6 +55,9 @@ class PublicRequest:
     user_id: int | str
     message: Message | None
     metrics: object
+    # Bound only for ordinary member messages. Guest and inline requests cannot fetch profiles.
+    avatar_reader: Callable | None = None
+    avatar_allowed: Callable | None = None
     # A guest chat ID can coincide with an unrelated bot chat. Never use it to fetch data.
     client = None
     chat_id = None
@@ -140,6 +143,16 @@ async def answer(ctx, question, query_model, *, ancestors=()):
     message = ctx.message
     reply = local_reply(message) if message else None
     actions = public_tools(message)
+    if ctx.avatar_reader and "render_image" in actions:
+        feature = AIFeature()
+        for fn in (feature.view_avatar, feature.combine_images):
+            actions[fn.__name__] = (feature, fn._feature_tool)
+
+    def available():
+        if ctx.avatar_allowed and not ctx.avatar_allowed():
+            return {}
+        return actions.copy()
+
     command, _, arg = question.partition(" ")
     command = command.lower()
     if command == "/help" or question.lower() == "помощь":
@@ -177,6 +190,12 @@ async def answer(ctx, question, query_model, *, ancestors=()):
     if ancestors:
         history[1:1] = ancestors
     prompt = _PROMPT + (_GUEST if message else _INLINE)
+    if "view_avatar" in actions:
+        prompt += (
+            " По просьбе об аватарке или портрете участника сначала вызови view_avatar. Для описания рассмотри фото. "
+            "Для рисунка используй render_image с edit и полученным source_id, для нескольких фото — combine_images. "
+            "Если фото недоступно, попроси его прислать."
+        )
     session = FunctionSession(ctx.user_id, history, shared_prompt=prompt) if configured_keys() else None
     web = "disabled" if NO_WEB.search(question) else "dialogue" if WEB_REQUEST.match(question) else "auto"
 
@@ -188,7 +207,7 @@ async def answer(ctx, question, query_model, *, ancestors=()):
 
     try:
         decision = await AiRouterHandler.plan(
-            ctx, history.copy(), progress, session, [], web, available=actions.copy,
+            ctx, history.copy(), progress, session, [], web, available=available, sources=sources,
             allow_image="render_image" in actions, instructions_prompt=prompt, query_model=fallback,
         )
     except RuntimeError:

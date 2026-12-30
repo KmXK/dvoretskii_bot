@@ -135,6 +135,8 @@ async def answer_mention(ctx, question):
     from steward.features.ai import AIFeature
     from steward.features.gif import GifResult
     from steward.helpers.ai import make_text_query
+    from steward.helpers.ai_address import is_original_request
+    from steward.helpers.ai_avatar import read_avatar
     from steward.helpers.analytics_chart import ChartReport
     from steward.helpers.reply_ancestors import reply_ancestors
     from steward.helpers.tg_streaming import reply_progress
@@ -147,6 +149,9 @@ async def answer_mention(ctx, question):
             if not ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature):
                 return "Помощник выключен в этом чате. Проверь /settings."
 
+        if is_original_request(ctx) and (ctx.chat_id < 0 or ctx.chat_id == ctx.user_id):
+            request.avatar_reader = lambda user: read_avatar(ctx, user)
+            request.avatar_allowed = lambda: not access_error()
         progress.publish_error = access_error
         progress.status = "Готовлю ответ…"
         try:

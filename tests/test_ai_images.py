@@ -709,3 +709,221 @@ async def test_real_mention_in_reply_to_animation_in_a_member_chat(agent, monkey
     assert load.await_args.args[1] is ctx.message.reply_to_message
     assert requests[0]["input"][-1]["content"] == "что изображено?"
     assert "input_image" in str(requests[0]["input"])
+
+
+def avatar_bot(ctx):
+    ctx.client = None
+    ctx.bot.get_chat_member = AsyncMock(return_value=SimpleNamespace(status="member"))
+    ctx.bot.get_user_profile_photos = AsyncMock(side_effect=lambda uid, limit: SimpleNamespace(
+        photos=[[SimpleNamespace(file_id="thumb"), SimpleNamespace(file_id=f"profile-{uid}")]],
+    ))
+
+
+@pytest.mark.parametrize("mention", [False, True])
+async def test_avatar_reaches_vision_as_an_image_not_a_file_id(agent, monkeypatch, photo, mention):
+    from steward.bot import inline_agent
+
+    ctx = context("@testbot что на моей аватарке?" if mention else "Дворецкий, что на моей аватарке?")
+    avatar_bot(ctx)
+    if mention:
+        monkeypatch.setattr(inline_agent, "configured_keys", lambda: ("test",))
+        ctx.message.entities = [SimpleNamespace(type="mention")]
+        ctx.message.parse_entity.return_value = "@testbot"
+        ctx.message.has_protected_content = ctx.message.has_media_spoiler = False
+        ctx.message.sticker = ctx.message.voice = ctx.message.audio = ctx.message.poll = None
+        ctx.message.video_note = ctx.message.video = ctx.message.animation = None
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        if len(requests) == 1:
+            return streamed(function_call("view_avatar", {"user": "me"}))
+        return completion("Красный фон")
+
+    mock_responses(monkeypatch, respond)
+    assert await agent.chat(ctx)
+    first, second = requests
+    assert "view_avatar" in {t["name"] for t in first["tools"]}
+    assert "view_avatar" in str(first["input"]) or "view_avatar" in first["instructions"]
+    result = second["input"][-1]
+    assert result["type"] == "function_call_output" and result["call_id"] == "call_1"
+    label, image = result["output"]
+    assert json.loads(label["text"]) == {"source_id": -1, "type": "avatar"}
+    assert image["type"] == "input_image"
+    assert base64.b64decode(image["image_url"].split(",")[1]) == ai_images._jpeg(photo)
+    assert "profile-" not in str(second) and "search" not in {t["name"] for t in second["tools"]}
+    ctx.bot.get_user_profile_photos.assert_awaited_once_with(DEFAULT_USER_ID, limit=1)
+    ctx.bot.get_chat_member.assert_not_awaited()
+    assert get_reply_text(ctx.message.reply_text) == "Красный фон"
+    ctx.message.reply_photo.assert_not_awaited()
+
+
+@pytest.mark.parametrize("native", [True, False])
+async def test_real_avatar_edit_uses_request_local_source(agent, monkeypatch, photo, native):
+    ctx = context("Нарисуй меня на лыжах", DEFAULT_USER_ID)
+    avatar_bot(ctx)
+    monkeypatch.setattr(ai_router, "uses_openai_functions", lambda: native)
+    actions = [("view_avatar", {"user": "me"}), ("render_image", {
+        "action": "edit", "prompt": "Портрет лыжника", "source_id": -1,
+    })]
+    responses = iter([streamed(function_call(*actions[0])), function_call(*actions[1], index=2)])
+    mock_responses(monkeypatch, lambda _: next(responses))
+    planner = AsyncMock(side_effect=[json.dumps({"tool": name, **args}) for name, args in actions])
+    monkeypatch.setattr(ai_router, "make_text_query", planner)
+    generate = AsyncMock(return_value=photo)
+    monkeypatch.setattr(ai_images, "generate_image", generate)
+    assert await agent.chat(ctx)
+    generate.assert_awaited_once_with("Портрет лыжника", ai_images._jpeg(photo))
+    ctx.message.reply_photo.assert_awaited_once_with(photo=photo, caption=None)
+    if not native:
+        parts = planner.await_args.args[2][-1][1]
+        assert parts[1] == ai_images.jpeg_part(ai_images._jpeg(photo))
+    # A previous turn's temporary ID cannot fetch anything by itself.
+    ctx = context("Дворецкий, ещё вариант")
+    ctx.client = None
+    mock_responses(monkeypatch, lambda _: streamed(function_call(*actions[1])))
+    planner.side_effect = [json.dumps({"tool": actions[1][0], **actions[1][1]})]
+    assert await agent.chat(ctx)
+    assert generate.await_count == 1
+    assert "исходного фото" in get_reply_text(ctx.message.reply_text)
+
+
+async def test_mix_avatars_reply_and_message_photo(agent, monkeypatch, photo):
+    from steward.data.models.user import User
+
+    ctx = context("")
+    avatar_bot(ctx)
+    attach(ctx.message, "Дворецкий, добавь нас с @alex на эту картинку")
+    ctx.message.reply_to_message = context("Привет").message
+    ctx.message.reply_to_message.from_user.id = 42
+    ctx.message.reply_to_message.id = 44
+    ctx.repository.db.users.append(User(42, "Alex", [CHAT_ID], first_name="Алексей"))
+    actions = [
+        ("view_avatar", {"user": "me"}), ("view_avatar", {"user": "@alex"}),
+        ("view_avatar", {"user": "reply"}),
+        ("combine_images", {"prompt": "Вместе", "first": 50, "second": -2, "third": -1}),
+    ]
+    requests = []
+
+    def respond(request):
+        idx = len(requests)
+        requests.append(json.loads(request.content))
+        result = function_call(*actions[idx], index=idx + 1)
+        return result if idx else streamed(result)
+
+    def download(bot, file_id, path, **kwargs):
+        color = {"original": "white", "profile-42": "blue", f"profile-{DEFAULT_USER_ID}": "red"}[file_id]
+        Image.new("RGB", (20, 10), color).save(path, "PNG")
+
+    ai_images.fetch_tg_file_to.side_effect = download
+    mock_responses(monkeypatch, respond)
+    generate = AsyncMock(return_value=photo)
+    monkeypatch.setattr(ai_images, "generate_image", generate)
+    assert await agent.chat(ctx)
+    assert ctx.bot.get_user_profile_photos.await_count == 2
+    ctx.bot.get_chat_member.assert_awaited_once_with(CHAT_ID, 42)
+    assert json.loads(requests[-1]["input"][-1]["output"])["source_id"] == -2
+    refs = generate.await_args.args[1]
+    assert len(refs) == 3
+    assert [Image.open(BytesIO(img)).getpixel((0, 0)) for img in refs] == [
+        (255, 255, 255), (0, 0, 254), (254, 0, 0),
+    ]
+
+
+async def test_avatar_eligibility_and_ambiguity(agent):
+    from steward.data.models.user import User
+    from steward.framework.types import from_chat_context
+
+    ctx = context("Дворецкий, покажи аватарку")
+    avatar_bot(ctx)
+    ctx.repository.db.users.extend([
+        User(42, "alex", [CHAT_ID], first_name="Саша", stand_aliases=["Рыжий"]),
+        User(43, "other", [CHAT_ID], first_name="Саша"),
+        User(44, "elsewhere", [-999]), User(45, "robot", [CHAT_ID], is_bot=True),
+    ])
+    view = ai.AIFeature().view_avatar
+    fc = from_chat_context(ctx)
+    for name in ("Саша", "@elsewhere", "@robot", "42", "reply", ""):
+        with pytest.raises(ValueError):
+            await view(fc, name)
+    for chat, topic in ((-999, 1), (CHAT_ID, 8)):
+        parent = context("Текст", chat).message
+        parent.is_topic_message, parent.message_thread_id = True, topic
+        parent.id = 55
+        ctx.message.reply_to_message = parent
+        with pytest.raises(ValueError):
+            await view(fc, "reply")
+    ctx.bot.get_user_profile_photos.assert_not_awaited()
+    ctx.bot.get_chat_member.return_value = SimpleNamespace(status="left")
+    with pytest.raises(ValueError):
+        await view(fc, "Рыжий")
+    ctx.bot.get_user_profile_photos.assert_not_awaited()
+    ctx.bot.get_chat_member.return_value = SimpleNamespace(status="member")
+    assert (await view(fc, "рыжий")).source_id == -1
+    ctx.message.chat.id = DEFAULT_USER_ID
+    with pytest.raises(ValueError):
+        await view(fc, "@alex")
+    ctx.message.forward_origin = SimpleNamespace(type="hidden_user")
+    with pytest.raises(ValueError):
+        await view(fc, "me")
+
+
+@pytest.mark.parametrize("failure", ["empty", "telegram", "invalid", "disabled"])
+async def test_avatar_missing_or_access_revoked(agent, monkeypatch, failure):
+    ctx = context("Дворецкий, опиши мою аватарку")
+    avatar_bot(ctx)
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        if len(requests) == 1:
+            return streamed(function_call("view_avatar", {"user": "me"}))
+        return completion("Пришли фото")
+
+    mock_responses(monkeypatch, respond)
+    if failure == "empty":
+        ctx.bot.get_user_profile_photos.side_effect = None
+        ctx.bot.get_user_profile_photos.return_value = SimpleNamespace(photos=[])
+    if failure == "telegram":
+        ctx.bot.get_user_profile_photos.side_effect = RuntimeError("PRIVATE_TOKEN")
+    if failure == "invalid":
+        ai_images.fetch_tg_file_to.side_effect = lambda bot, fid, path, **kw: path.write_bytes(b"bad")
+    if failure == "disabled":
+        download = ai_images.fetch_tg_file_to.side_effect
+
+        async def disable(*args, **kwargs):
+            await download(*args, **kwargs)
+            ctx.repository.chat_settings_for(CHAT_ID).enabled_capabilities.discard("ai")
+
+        ai_images.fetch_tg_file_to.side_effect = disable
+    assert await agent.chat(ctx)
+    if failure == "disabled":
+        assert len(requests) == 1
+        assert get_reply_text(ctx.message.reply_text) == ai_router.ACCESS_CHANGED
+    else:
+        assert "недоступна" in requests[1]["input"][-1]["output"]
+        assert "PRIVATE_TOKEN" not in str(requests) and "input_image" not in str(requests[1]["input"])
+    ctx.message.reply_photo.assert_not_awaited()
+
+
+async def test_avatar_budget_deduplicates_names_and_refreshes_next_turn(agent):
+    from steward.data.models.user import User
+    from steward.framework.types import from_chat_context
+
+    ctx = context("Дворецкий, сравни фотографии")
+    avatar_bot(ctx)
+    ctx.repository.db.users.extend(User(i, f"user{i}", [CHAT_ID]) for i in range(10, 14))
+    view = ai.AIFeature().view_avatar
+    fc = from_chat_context(ctx)
+    first = await view(fc, "@user10")
+    assert await view(fc, "USER10") is first
+    assert (await view(fc, "@user11")).source_id == -2
+    assert (await view(fc, "@user12")).source_id == -3
+    with pytest.raises(ValueError, match="трёх"):
+        await view(fc, "@user13")
+    assert ctx.bot.get_user_profile_photos.await_count == 3
+    ctx.bot.get_user_profile_photos.side_effect = None
+    ctx.bot.get_user_profile_photos.return_value = SimpleNamespace(photos=[])
+    with pytest.raises(ValueError, match="недоступна"):
+        await view(from_chat_context(ctx), "@user10")
+    assert ctx.bot.get_user_profile_photos.await_count == 4

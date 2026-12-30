@@ -10,6 +10,7 @@ from steward.helpers.ai import (
     make_text_query,
     make_text_stream,
 )
+from steward.helpers.ai_avatar import read_avatar
 from steward.helpers.ai_context import (
     execute_ai_request_streaming,
     register_ai_handler,
@@ -217,9 +218,17 @@ class AIFeature(Feature):
         await ctx.bot.set_message_reaction(ctx.chat_id, target, reaction=[emoji.strip()])
         return "Реакция поставлена."
 
+    @tool(status="Смотрю аватарку…")
+    async def view_avatar(self, ctx, user: str):
+        """Посмотреть текущую аватарку. user — me для автора, reply для автора сообщения в ответе,
+        @username или точное имя участника этой группы. Для рисунка используй полученный source_id."""
+        if reader := getattr(ctx, "avatar_reader", None):
+            return await reader(user)
+        return await read_avatar(ctx, user)
+
     @tool(status="Собираю фотографии…")
     async def combine_images(self, ctx, prompt: str, first: int, second: int, third: int = None):
-        """Изменить два или три фото вместе. Возьми разные номера только из меток «Фото из сообщения N»."""
+        """Изменить два или три фото вместе. Используй разные номера фото из сообщений или source_id аватарок."""
         ids = (first, second) if third is None else (first, second, third)
         if not prompt.strip() or len(set(ids)) != len(ids):
             raise ValueError("Нужны описание и разные фотографии.")
@@ -229,7 +238,7 @@ class AIFeature(Feature):
     async def render_image(self, ctx, action: ImageAction, prompt: str, source_id: int = None):
         """Создать или изменить изображение по контексту диалога. Бот отправит результат в чат.
         В prompt опиши сцену и все согласованные изменения целиком. Для create передай source_id=null.
-        Для edit укажи source_id из метки «Фото из сообщения N», включая фото из недавней переписки."""
+        Для edit укажи source_id из метки «Фото из сообщения N» или из результата доступного инструмента для аватарок."""
         if not prompt.strip():
             raise ValueError("Опиши, что должно получиться на изображении.")
         if action == "create" and source_id is not None:

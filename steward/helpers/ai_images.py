@@ -45,6 +45,16 @@ def _jpeg(data: bytes) -> bytes:
         return output.getvalue()
 
 
+async def load_telegram_jpeg(bot, file_id):
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "photo"
+        await fetch_tg_file_to(bot, file_id, path, max_bytes=MAX_BYTES)
+        data = path.read_bytes()
+    if not data or len(data) > MAX_BYTES:
+        raise ValueError("Unsupported image size")
+    return await asyncio.to_thread(_jpeg, data)
+
+
 async def load_photo(ctx, message) -> bytes | None:
     try:
         async with asyncio.timeout(8):
@@ -54,10 +64,7 @@ async def load_photo(ctx, message) -> bytes | None:
                 data = await ctx.client.download_media(message, file=bytes)
             else:
                 file, _ = picture(message)
-                with TemporaryDirectory() as directory:
-                    path = Path(directory) / "photo"
-                    await fetch_tg_file_to(ctx.bot, file.file_id, path, max_bytes=MAX_BYTES)
-                    data = path.read_bytes()
+                return await load_telegram_jpeg(ctx.bot, file.file_id)
             if data and len(data) <= MAX_BYTES:
                 return await asyncio.to_thread(_jpeg, data)
     except Exception as exc:

@@ -264,6 +264,8 @@ class FunctionSession:
         return call.name, args
 
     def observe(self, observation):
+        if isinstance(observation, list):
+            observation = _response_input([("user", observation)])[0]["content"]
         self.items.append({"type": "function_call_output", "call_id": self.call_id, "output": observation})
 
 

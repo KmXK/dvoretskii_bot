@@ -20,9 +20,10 @@ from steward.handlers.handler import Handler
 from steward.helpers.agent_protocol import parse_action
 from steward.helpers.ai import Model, get_prompt, make_text_query, uses_openai_functions
 from steward.helpers.ai_address import BUTLER_ADDRESS, is_direct_request, is_original_request, mention_question
+from steward.helpers.ai_avatar import AvatarPhoto
 from steward.helpers.ai_context import prepare_dialogue, remember_ai_reply
 from steward.helpers.ai_images import (
-    EditSources, ImageRequest, direct_photo, direct_video, draw, same_topic,
+    EditSources, ImageRequest, direct_photo, direct_video, draw, jpeg_part, same_topic,
 )
 from steward.helpers.ai_mentions import send_mention_response
 from steward.features.gif import GifResult
@@ -316,7 +317,7 @@ class AiRouterHandler(Feature):
             history = [("user", question)]
         decision = await self.plan(
             ctx, history, progress, session, candidates, web_mode,
-            available=lambda: self._available(ctx), allow_image=is_original_request(ctx),
+            available=lambda: self._available(ctx), allow_image=is_original_request(ctx), sources=source,
             original=question if is_original_request(ctx) else "",
         )
         if isinstance(decision, ImageRequest):
@@ -371,7 +372,7 @@ class AiRouterHandler(Feature):
         return result
 
     @staticmethod
-    async def plan(ctx, history, progress, session, candidates, web_mode, *, available, allow_image,
+    async def plan(ctx, history, progress, session, candidates, web_mode, *, available, allow_image, sources,
                    instructions_prompt=ROUTER_PROMPT, query_model=None, original=""):
         used = set()
         history_note = None
@@ -402,6 +403,7 @@ class AiRouterHandler(Feature):
             if not allow_image:
                 offered.pop("render_image", None)
                 offered.pop("combine_images", None)
+                offered.pop("view_avatar", None)
             allow_search = web_mode in ("auto", "dialogue") and not used
             allow_chat = web_mode in ("auto", "disabled") and not used
             required = need_history or web_mode == "dialogue"
@@ -429,6 +431,7 @@ class AiRouterHandler(Feature):
             current = available()
             if not used.issubset(current):
                 return {"text": ACCESS_CHANGED}
+            photo = None
             try:
                 name, args = call if session else parse_action(raw)
                 if name != "answer":
@@ -480,6 +483,11 @@ class AiRouterHandler(Feature):
                 if isinstance(data, ChartReport):
                     # Only the trusted renderer can produce a final chart. Never send its bytes to the model.
                     return data
+                if isinstance(data, AvatarPhoto):
+                    if data.source_id not in sources.images:
+                        sources.images[data.source_id] = data.jpeg
+                        photo = jpeg_part(data.jpeg)
+                    data = {"source_id": data.source_id, "type": "avatar"}
                 observation = json.dumps(data, ensure_ascii=False, allow_nan=False)
                 # read_messages budgets the whole transcript before encoding, preserving valid JSON.
                 if name in ("read_messages", "search_messages"):
@@ -503,9 +511,11 @@ class AiRouterHandler(Feature):
             if error := publish_error():
                 return {"text": error}
             if session:
-                session.observe(observation)
+                session.observe([{"type": "text", "text": observation}, photo] if photo else observation)
             else:
-                history.extend([("assistant", raw[:3000]), ("user", "Результат инструмента:\n" + observation)])
+                result = "Результат инструмента:\n" + observation
+                content = [{"type": "text", "text": result}, photo] if photo else result
+                history.extend([("assistant", raw[:3000]), ("user", content)])
         return {"text": "Не удалось собрать ответ. Попробуй уточнить запрос."}
 
     async def _confirm(self, ctx, proposal, progress):
