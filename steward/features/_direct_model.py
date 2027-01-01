@@ -9,6 +9,7 @@ from steward.helpers.ai_context import _get_message_by_id, _history_reply_id, re
 from steward.helpers.ai_address import BUTLER_ADDRESS
 from steward.helpers.chat_history import in_topic
 from steward.helpers.memory import topic_of
+from steward.helpers.tg_streaming import reply_progress
 from steward.helpers.tg_update_helpers import local_reply
 
 logger = logging.getLogger(__name__)
@@ -60,7 +61,12 @@ async def _history(ctx, name):
                     body = previous.message if previous and in_topic(ctx.message, previous) else None
                 if not body:
                     break
-                turns.append(("assistant", body.removeprefix(f"{name}: ")))
+                # Telegram strips formatting from text. Older replies used a prefix.
+                if body.endswith(f"\n\n{name}"):
+                    body = body.removesuffix(f"\n\n{name}")
+                else:
+                    body = body.removeprefix(f"{name}: ")
+                turns.append(("assistant", body))
                 if not ctx.client:
                     break
                 source = await _get_message_by_id(ctx, chat, record.message_id)
@@ -75,29 +81,28 @@ async def _history(ctx, name):
     return list(reversed(turns))
 
 
-async def _send(ctx, name, text):
-    sent = await ctx.reply(text, markdown=False)
-    await remember_ai_reply(ctx, sent, f"direct:{name}")
-
-
 async def answer_model(ctx, target, question):
     name, model = target
+    handler = f"direct:{name}"
     if not question:
-        await _send(ctx, name, f"Что спросить у {name}?")
-        return
-    try:
-        answer = await make_openrouter_query(
-            ctx.user_id, model, [*await _history(ctx, name), ("user", question)],
-            "Отвечай на языке пользователя, если он не попросил иначе.",
-            timeout_seconds=90,
-        )
-        if not answer.strip():
-            raise ValueError("Blank response")
-    except Exception as exc:
-        logger.warning("Direct request to %s failed: %s", model, type(exc).__name__)
-        await _send(ctx, name, f"Не удалось получить ответ от {name}. Другим моделям вопрос не отправлял.")
+        sent = await ctx.reply(f"Что спросить у {name}?", markdown=False)
+        await remember_ai_reply(ctx, sent, handler)
         return
 
-    text = f"{name}: {answer.strip()}"
-    for start in range(0, len(text), 4000):
-        await _send(ctx, name, text[start:start + 4000])
+    async with reply_progress(ctx.message, metrics=ctx.metrics) as progress:
+        progress.status = f"{name} пишет"
+        try:
+            answer = await make_openrouter_query(
+                ctx.user_id, model, [*await _history(ctx, name), ("user", question)],
+                "Отвечай на языке пользователя, если он не попросил иначе.",
+                timeout_seconds=90,
+            )
+            if not answer.strip():
+                raise ValueError("Blank response")
+        except Exception as exc:
+            logger.warning("Direct request to %s failed: %s", model, type(exc).__name__)
+            text = f"Не удалось получить ответ от {name}. Другим моделям вопрос не отправлял."
+        else:
+            text = f"{answer.strip()}\n\n_{name}_"
+        sent = await progress.finish(text, markdown=True)
+    await remember_ai_reply(ctx, sent, handler, progress=progress)

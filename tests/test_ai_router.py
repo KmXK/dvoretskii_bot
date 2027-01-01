@@ -1,4 +1,5 @@
 """Dialogue routing, reply context and Telegram mentions."""
+import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -11,7 +12,7 @@ from steward.data.models.user import User
 from steward.features import ai, ai_related
 from steward.features._special import ai_router
 from steward.helpers import ai_context
-from tests.conftest import make_context, make_text_context
+from tests.conftest import get_reply_text, make_context, make_text_context
 
 
 @pytest.mark.parametrize("kind", ["text", "second", "caption", "other", "disabled", "forward", "inline"])
@@ -527,15 +528,16 @@ async def test_named_model(monkeypatch, name, model, failure):
     agent.respond.assert_not_called()
     query.assert_awaited_once()
     assert query.await_args.args[:3] == (ctx.message.from_user.id, model, [("user", "как дела?")])
-    assert ("Не удалось" if failure else "Хорошо!") in ctx.message.reply_text.await_args.kwargs["text"]
+    assert ("Не удалось" if failure else "Хорошо!") in get_reply_text(ctx.message.reply_text)
 
 
-async def test_named_model_reply(monkeypatch):
+@pytest.mark.parametrize("previous", ["Kimi: Хорошо!", "Хорошо!\n\nKimi"])
+async def test_named_model_reply(monkeypatch, previous):
     from steward.features import _direct_model
 
     ctx = make_text_context("А почему?")
     ctx.repository.chat_settings_for(ctx.message.chat.id).enabled_capabilities.add("ai")
-    reply = make_text_context("Kimi: Хорошо!").message
+    reply = make_text_context(previous).message
     ctx.message.reply_to_message = reply
     ctx.repository.db.ai_messages[f"{ctx.message.chat.id}_{reply.id}"] = AiMessage(0, 12, "direct:Kimi")
     query = AsyncMock(return_value="Потому что")
@@ -545,3 +547,38 @@ async def test_named_model_reply(monkeypatch):
     assert query.await_args.args[1:3] == ("moonshotai/kimi-k3.2-flash", [
         ("assistant", "Хорошо!"), ("user", "А почему?"),
     ])
+
+
+@pytest.mark.parametrize("failure", [False, True])
+async def test_named_model_edits_waiting_message(monkeypatch, failure):
+    from steward.features import _direct_model
+    from steward.helpers import tg_streaming
+
+    ctx = make_text_context("Кими, как дела?")
+    ctx.repository.chat_settings_for(ctx.message.chat.id).enabled_capabilities.add("ai")
+    shown = asyncio.Event()
+    sent = SimpleNamespace(id=735, edit_text=AsyncMock())
+
+    async def show(text, **kwargs):
+        assert "Kimi пишет" in text
+        shown.set()
+        return sent
+
+    async def query(*args, **kwargs):
+        await shown.wait()
+        if failure:
+            raise TimeoutError
+        return "**Хорошо!** `a < b`"
+
+    ctx.message.reply_text.side_effect = show
+    monkeypatch.setattr(tg_streaming, "_STATUS_DELAY", 0)
+    monkeypatch.setattr(_direct_model, "make_openrouter_query", query)
+    assert await asyncio.wait_for(ai_router.AiRouterHandler([]).chat(ctx), 2)
+    ctx.message.reply_text.assert_awaited_once()
+    sent.edit_text.assert_awaited_once()
+    if failure:
+        assert "Не удалось" in get_reply_text(sent.edit_text)
+    else:
+        assert get_reply_text(sent.edit_text) == "<b>Хорошо!</b> <code>a &lt; b</code>\n\n<i>Kimi</i>"
+        assert sent.edit_text.await_args.kwargs["parse_mode"] == "HTML"
+    assert ctx.repository.db.ai_messages[f"{ctx.message.chat.id}_735"].handler == "direct:Kimi"
