@@ -18,7 +18,7 @@ from steward.framework import (
 )
 from steward.handlers.handler import Handler
 from steward.helpers.agent_protocol import parse_action
-from steward.helpers.ai import Model, get_prompt, make_text_query, uses_openai_functions
+from steward.helpers.ai import BUTLER_PROMPT, Model, get_prompt, make_text_query, uses_openai_functions
 from steward.helpers.ai_address import BUTLER_ADDRESS, is_direct_request, is_original_request, mention_question
 from steward.helpers.ai_avatar import AvatarPhoto
 from steward.helpers.ai_context import prepare_dialogue, remember_ai_reply
@@ -38,7 +38,7 @@ from steward.helpers.telegram_visuals import direct_sticker, sticker_of
 from steward.helpers.tg_update_helpers import get_from_user, local_reply, matches_command
 
 logger = logging.getLogger(__name__)
-ROUTER_PROMPT = get_prompt("router")
+ROUTER_PROMPT = get_prompt("router") + "\n" + BUTLER_PROMPT
 MAX_STEPS = 8
 MAX_PENDING = 100
 CONFIRM_TTL = 300
