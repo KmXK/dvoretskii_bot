@@ -68,5 +68,5 @@ export function useGame() {
     else return request({ action, code: room?.code, stage: room?.stage, ...extra })
     return true
   }
-  return { room, busy, offline: !local && offline, act, host: room && room.me === room.host, invite: data?.invite }
+  return { room, loading: !data && !local, busy, offline: !local && offline, act, host: room && room.me === room.host, invite: data?.invite }
 }

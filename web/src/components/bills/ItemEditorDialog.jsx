@@ -1,3 +1,4 @@
+import Dropdown from '../Dropdown'
 import { useId, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Check, Loader2, Minus, Plus, X } from 'lucide-react'
@@ -198,10 +199,8 @@ function ItemEditorForm({ onClose, onSaved, billId, currency, persons, defaultCr
 
               <div>
                 <label htmlFor={`${id}-creditor`} className="mb-1.5 block text-sm text-spotify-text">Кто оплатил</label>
-                <select id={`${id}-creditor`} value={membersById.has(creditor) ? creditor : ''} onChange={(event) => setCreditor(event.target.value)} className={fieldClass}>
-                  <option value="" disabled>Выбери участника</option>
-                  {members.map((person) => <option key={person.id} value={person.id}>{person.display_name}</option>)}
-                </select>
+                <Dropdown placeholder="Выбери участника" id={`${id}-creditor`} value={membersById.has(creditor) ? creditor : ''} onChange={setCreditor} triggerClass={fieldClass}
+                  options={members.map(person => ({ value: person.id, label: person.display_name }))} />
               </div>
 
               <div>

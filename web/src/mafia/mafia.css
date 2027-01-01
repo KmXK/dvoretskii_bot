@@ -73,7 +73,7 @@ p.mf-line { font-size: 14px; align-items: flex-start; }
   width: 100%; min-width: 0; background: var(--color-spotify-black); border: 1px solid var(--color-spotify-light-gray);
   padding: 11px 12px; border-radius: 12px; color: var(--color-white); font-size: 16px; line-height: 1.4; letter-spacing: normal;
 }
-select.mf-input { display: block; font-size: 15px; font-weight: 500; text-transform: none; }
+.app-select.mf-input { font-size: 15px; font-weight: 500; text-transform: none; }
 .mf-input:focus { outline: 1px solid var(--mf-accent); }
 .mf-code { text-align: center; font-weight: bold; letter-spacing: .16em; background: var(--color-spotify-dark); }
 .mf-code::placeholder { font-size: 14px; font-weight: 500; letter-spacing: normal; }

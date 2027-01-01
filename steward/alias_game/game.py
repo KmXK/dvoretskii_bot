@@ -263,7 +263,7 @@ class Room:
         self.skips = len(cards) - self.hits
         delta = [0] * len(self.scores)
         index = self.score_index()
-        delta[index] = self.hits if self.teams == 1 else self.hits - self.skips
+        delta[index] = self.hits - self.skips
         if team >= 0:
             delta[index if self.teams == 1 else team] += 1
         self.scores = [score + change for score, change in zip(self.before_turn, delta)]
@@ -312,7 +312,7 @@ class Room:
             check(seat == self.device)
             team = self.score_index()
             self.cards.append(dict(word=self.word, hit=action == "hit"))
-            self.scores[team] += 1 if action == "hit" else (0 if self.teams == 1 else -1)
+            self.scores[team] += 1 if action == "hit" else -1
             if action == "hit":
                 self.hits += 1
             else:

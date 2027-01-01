@@ -206,7 +206,7 @@ html.light .spy { --accent: var(--color-amber-800); }
 .spy-handoff { width: min(100%, 470px); margin-inline: auto; }
 .spy-row.spy-groups { justify-content: flex-start; gap: 7px; }
 .spy-names { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.spy-select { display: block; width: 100%; margin-top: 6px; border-radius: 12px; padding: 10px 12px; background: var(--color-spotify-dark); }
+.spy .spy-select { justify-content: space-between; width: 100%; margin-top: 6px; border-radius: 12px; padding: 10px 12px; background: var(--color-spotify-dark); }
 .spy-progress { display: flex; gap: 5px; }
 .spy-progress span { height: 4px; background: var(--line); border-radius: 5px; flex: 1; }
 .spy-progress .filled { background: var(--color-gold); }

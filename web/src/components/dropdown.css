@@ -1,0 +1,45 @@
+button.app-select {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  min-height: 44px;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+.app-select-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.app-select > svg { flex: none; opacity: .75; transition: transform .16s; }
+.app-select[data-state=open] > svg { transform: rotate(180deg); }
+.app-select:disabled { opacity: .55; cursor: default; }
+.app-select-default {
+  width: 100%; padding: 10px 14px; border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--color-white) 10%, transparent);
+  background: var(--color-spotify-gray); color: var(--color-white); font-size: 14px;
+}
+.app-select-default.is-compact { padding: 6px 10px; font-size: 12px; min-height: 36px; }
+.app-select:focus-visible, .app-select[data-state=open] { outline: 2px solid var(--color-gold); outline-offset: 2px; }
+.app-options {
+  --choice: var(--color-gold);
+  z-index: 1200;
+  min-width: min(max(180px, var(--radix-select-trigger-width)), var(--radix-select-content-available-width));
+  max-width: min(28rem, var(--radix-select-content-available-width));
+  max-height: min(52dvh, var(--radix-select-content-available-height));
+  background: var(--color-spotify-gray);
+  color: var(--color-white);
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: 17px;
+  box-shadow: 0 12px 40px #0004, 0 2px 6px #0002;
+  overflow: hidden;
+}
+html.light .app-options { --choice: var(--color-amber-800); }
+.app-options-list { padding: 5px; overscroll-behavior: contain; }
+.app-option {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 10px 13px; min-height: 46px; border-radius: 11px;
+  font-size: 15px; line-height: 1.35; font-weight: 500; overflow-wrap: anywhere;
+  cursor: pointer; outline: none; user-select: none;
+}
+.app-option[data-state=checked] { color: var(--choice); background: var(--color-gold-soft); font-weight: 700; }
+.app-option[data-highlighted] { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--choice) 55%, transparent); }
+.app-option[data-disabled] { opacity: .5; cursor: default; }

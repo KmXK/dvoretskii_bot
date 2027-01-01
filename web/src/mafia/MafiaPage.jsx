@@ -1,3 +1,4 @@
+import { useRoomInvite } from '../party/useRoomInvite'
 import { useEffect, useRef, useState } from 'react'
 import { BookOpen, Check, Crown, Layers, LogOut, NotebookPen, RotateCcw, Save, Smartphone, X } from 'lucide-react'
 import { motion as Motion } from 'framer-motion'
@@ -83,6 +84,7 @@ function RoomActions({ room, busy, act }) {
 
 export default function MafiaPage() {
   const props = useRoom()
+  useRoomInvite(props, !!props.rules)
   const { room, rules, offline } = props
   const [tab, setTab] = useState('room')
   const header = useRef(null)

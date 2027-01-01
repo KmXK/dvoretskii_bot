@@ -51,6 +51,8 @@ class Crocodile(Room):
             pools.append(pool)
         self.pools = pools
         self.options = {k: options[k] for k in ("seconds", "level", "last", "theatre", "penalty", "goal")}
+        if self.mode == "solo":
+            self.options["penalty"] = True
         self.goal = goal
 
     def start(self):

@@ -1,3 +1,5 @@
+import Dropdown from '../components/Dropdown'
+import { useRoomInvite } from '../party/useRoomInvite'
 import { useEffect, useRef, useState } from 'react'
 import { motion as Motion, MotionConfig } from 'framer-motion'
 import * as Dialog from '@radix-ui/react-dialog'
@@ -34,9 +36,8 @@ function Chat({ room, act, busy }) {
       </p>)}
     </div>
     {writers.length > 1 && <label>Отправитель
-      <select className="spy-select" value={seat} onChange={e => setSender(Number(e.target.value))}>
-        {writers.map(p => <option key={p.seat} value={p.seat}>№{p.seat} · {p.name}</option>)}
-      </select>
+      <Dropdown triggerClass="spy-select" value={seat} onChange={setSender}
+        options={writers.map(p => ({ value: p.seat, label: '№' + p.seat + ' · ' + p.name }))} />
     </label>}
     {seat && <form className="spy-row" onSubmit={send}>
       <input placeholder="Сообщение" aria-label="Сообщение" maxLength={280} value={text}
@@ -74,6 +75,7 @@ function Room(props) {
 export default function SpyPage() {
   const [local, setLocal] = useState(false)
   const props = useSpy(!local)
+  useRoomInvite({ ...props, room: props.data?.room }, !local && !!props.data)
   const { data, offline } = props
   const code = data?.room?.code
   useEffect(() => {

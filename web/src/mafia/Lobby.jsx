@@ -1,3 +1,4 @@
+import Dropdown from '../components/Dropdown'
 import { useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ArrowRight, Check, Crown, Layers, Minus, Plus, Smartphone, Trash2, UserPlus, Users, X } from 'lucide-react'
@@ -125,9 +126,8 @@ function LocalHost({ host, players, act }) {
       {changing && !!players.length && (
         <form className="space-y-3 mt-3" onSubmit={swap}>
           <label className="block mf-label">Новый ведущий
-            <select className="mf-input mt-2" name="name" required>
-              {players.map(p => <option key={p.name}>{p.name}</option>)}
-            </select>
+            <Dropdown triggerClass="mf-input mt-2" name="name" defaultValue={players[0].name}
+              options={players.map(p => ({ value: p.name, label: p.name }))} />
           </label>
           {!host.named && <label className="block mf-label">Имя прежнего ведущего
             <input className="mf-input mt-2" name="former" maxLength={32} required />
@@ -180,11 +180,9 @@ function Setup({ room, act, busy }) {
   return (
     <section className="mf-box">
       {!room.local && <label className="block mf-label mb-4">Портреты
-        <select className="mf-input mt-2" value={room.selected || ''} disabled={busy}
-          onChange={e => act('select', { token: e.target.value || null })}>
-          <option value="">Встроенная колода</option>
-          {room.offers.map(o => <option key={o.token} value={o.token}>{o.name} · {o.count} фото</option>)}
-        </select>
+        <Dropdown triggerClass="mf-input mt-2" value={room.selected || ''} disabled={busy}
+          onChange={v => act('select', { token: v || null })}
+          options={[{ value: '', label: 'Встроенная колода' }, ...room.offers.map(o => ({ value: o.token, label: o.name + ' · ' + o.count + ' фото' }))]} />
       </label>}
       <h2 className="mb-3">Состав колоды</h2>
       {room.cards.map(card => (

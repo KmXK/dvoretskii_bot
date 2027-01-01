@@ -3,7 +3,7 @@ import { Copy, LoaderCircle, Send } from 'lucide-react'
 import { api } from '../api/client'
 import { useAuth } from '../context/useAuth'
 import { useToast } from '../context/useToast'
-import { titles } from './links'
+import { shareInvitation, titles } from './links'
 import RoomQR from './RoomQR'
 
 export default function RoomInvite({ game, code, invite, className, codeClass, buttonClass }) {
@@ -29,30 +29,37 @@ export default function RoomInvite({ game, code, invite, className, codeClass, b
     setFallback('')
     const telegram = mode === 'miniapp'
     try {
-      const prepared = telegram && webApp?.isVersionAtLeast?.('8.0') && webApp.shareMessage
-      const filename = game + '.png'
-      const file = !telegram && navigator.share &&
-        navigator.canShare?.({ files: [new File([], filename, { type: 'image/png' })] })
-      if (prepared || file) {
-        const response = await api.raw('/api/' + game + '/invite', {
-          method: prepared ? 'POST' : 'GET', headers: { 'X-Room-Code': code },
-        })
-        if (response.status === 409) return toast.error('Приглашение больше недоступно')
-        if (response.ok && prepared) {
-          const message = await response.json()
-          webApp.shareMessage(message.prepared_message_id)
-          return
+      await shareInvitation(async () => {
+        const prepared = telegram && webApp?.isVersionAtLeast?.('8.0') && webApp.shareMessage
+        const filename = game + '.png'
+        const file = !telegram && navigator.share &&
+          navigator.canShare?.({ files: [new File([], filename, { type: 'image/png' })] })
+        if (prepared || file) {
+          const response = await api.raw('/api/' + game + '/invite', {
+            method: prepared ? 'POST' : 'GET', headers: { 'X-Room-Code': code },
+          })
+          if (response.status === 409) {
+            toast.error('Приглашение больше недоступно')
+            return true
+          }
+          if (response.ok && prepared) {
+            const message = await response.json()
+            webApp.shareMessage(message.prepared_message_id)
+            return true
+          }
+          if (response.ok && file) {
+            const image = new File([await response.blob()], filename, { type: 'image/png' })
+            await navigator.share({ files: [image], text, url })
+            return true
+          }
         }
-        if (response.ok && file) {
-          const image = new File([await response.blob()], filename, { type: 'image/png' })
-          await navigator.share({ files: [image], text, url })
-          return
-        }
-      }
-      if (telegram && webApp?.openTelegramLink) {
-        webApp.openTelegramLink('https://t.me/share/url?' + new URLSearchParams({ url, text }))
-      } else if (navigator.share) await navigator.share({ text, url })
-      else await copy(url)
+        return false
+      }, () => {
+        const link = 'https://t.me/share/url?' + new URLSearchParams({ url, text })
+        if (telegram && webApp?.openTelegramLink) return webApp.openTelegramLink(link)
+        if (!telegram && navigator.share) return navigator.share({ text, url })
+        window.open(link, '_blank', 'noopener')
+      })
     } catch (error) {
       if (error.name !== 'AbortError') setFallback(url)
     } finally {

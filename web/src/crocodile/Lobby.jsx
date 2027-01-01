@@ -1,3 +1,4 @@
+import Dropdown from '../components/Dropdown'
 import { useState } from 'react'
 import { Check, ChevronDown, Drama, Plus, Shuffle, Sparkles, Timer, Trophy, UsersRound, X } from 'lucide-react'
 import { useAuth } from '../context/useAuth'
@@ -34,10 +35,9 @@ function People({ room: r, act, host, busy }) {
         return <div key={p.id} className="cr-row">
           <span className="cr-avatar">{Array.from(p.name)[0]}</span>
           <Name key={p.name} value={p.name} disabled={!edit} label="Имя игрока" save={name => act('rename', { id: p.id, name })}/>
-          {edit && r.teams > 1 && <select aria-label="Сменить команду" disabled={busy} value={team}
-            onChange={e => act('move', { id: p.id, team: Number(e.target.value) })}>
-            {r.names.slice(0, r.teams).map((n, i) => <option value={i} key={i}>{i+1} · {n}</option>)}
-          </select>}
+          {edit && r.teams > 1 && <Dropdown triggerClass="cr-select" ariaLabel="Сменить команду" disabled={busy} value={team}
+            onChange={v => act('move', { id: p.id, team: v })}
+            options={r.names.slice(0, r.teams).map((name, value) => ({ value, label: (value + 1) + ' · ' + name }))} />}
           {edit && (r.local || p.id !== p.device) && <button disabled={busy} aria-label={'Убрать ' + p.name}
             onClick={() => act('remove', { id: p.id })}><X size={18}/></button>}
         </div>
@@ -155,14 +155,15 @@ export default function Lobby(game) {
       </section>
       <section>
         <div className="cr-row"><h3><Timer/>Время хода</h3>
-          <select value={options.seconds} onChange={e => change('seconds', Number(e.target.value))}>
-            {[30,45,60,90,120].map(v => <option value={v} key={v}>{v} сек</option>)}</select></div>
+          <Dropdown ariaLabel="Время хода" triggerClass="cr-select" value={options.seconds} onChange={v => change('seconds', v)}
+            options={[30, 45, 60, 90, 120].map(value => ({ value, label: value + ' сек' }))} /></div>
         {r.mode !== 'coop' && <label className="cr-row"><h3><Trophy/>Цель</h3>
-          <select value={options.goal} onChange={e => change('goal', Number(e.target.value))}>
-            {[0,5,10,15,20,30,50,100].map(v => <option value={v} key={v}>{v ? v + ' очков' : 'По ходу каждому'}</option>)}</select></label>}
+          <Dropdown triggerClass="cr-select" value={options.goal} onChange={v => change('goal', v)}
+            options={[0, 5, 10, 15, 20, 30, 50, 100].map(value => ({ value, label: value ? value + ' очков' : 'По ходу каждому' }))} /></label>}
         <details><summary>Особые правила<ChevronDown/></summary>
           {Object.entries({ last: 'Последнее слово для всех', theatre: 'Безумный театр · +1 за условие', penalty: 'Штраф за пропуск' }).map(([k, text]) =>
-            <button key={k} className="cr-switch" aria-pressed={options[k]} onClick={() => change(k, !options[k])}>{text}<Check size={18}/></button>)}
+            <button key={k} className="cr-switch" disabled={k === 'penalty' && r.mode === 'solo'}
+              aria-pressed={options[k] || (k === 'penalty' && r.mode === 'solo')} onClick={() => change(k, !options[k])}>{text}<Check size={18}/></button>)}
         </details>
       </section>
       {!ready && <small>Нужно хотя бы два игрока {r.teams > 1 && 'в каждой команде'}.</small>}

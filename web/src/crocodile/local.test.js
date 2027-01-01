@@ -56,3 +56,11 @@ test('actor and guesser both score in solo mode', () => {
   r = play(r, 'mark', { target: 2 })
   assert.deepEqual(r.scores, [2, 0, 2, 0])
 })
+
+test('solo skip costs the actor a point even with team penalties off', () => {
+  let r = play(phone(), 'format', { mode: 'solo', count: 1 })
+  r = play(r, 'start', { options: { ...defaults, level: 'easy', penalty: false }, deck })
+  r = play(r, 'begin')
+  r = play(r, 'mark', { target: -1 })
+  assert.deepEqual(r.scores, [-1, 0, 0, 0])
+})

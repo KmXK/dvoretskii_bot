@@ -1,3 +1,4 @@
+import Dropdown from '../components/Dropdown'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ChevronRight, Pause, Play, RefreshCw, Search, Terminal } from 'lucide-react'
 import { api } from '../api/client'
@@ -153,16 +154,12 @@ function LogViewer() {
           <input className="w-full bg-transparent text-sm text-white outline-none placeholder:text-spotify-text"
             aria-label="Поиск по журналу" placeholder="Поиск по сообщениям" value={query} onChange={event => setQuery(event.target.value)} />
         </label>
-        <select aria-label="Контейнер" value={container} onChange={event => { following.current = true; setContainer(event.target.value) }}
-          className="min-h-10 max-sm:flex-1 rounded-lg border border-white/10 bg-spotify-gray px-2.5 text-xs font-medium text-white">
-          <option value="all">Все контейнеры</option>
-          {snapshot?.containers.map(name => <option key={name}>{name}</option>)}
-        </select>
-        <select aria-label="Уровень" value={level} onChange={event => setLevel(event.target.value)}
-          className="min-h-10 max-sm:flex-1 rounded-lg border border-white/10 bg-spotify-gray px-2.5 text-xs font-medium text-white">
-          <option value="all">Все уровни</option>
-          {Object.entries(levelStyles).map(([id, [label]]) => <option key={id} value={id}>{label}</option>)}
-        </select>
+        <Dropdown ariaLabel="Контейнер" value={container} onChange={v => { following.current = true; setContainer(v) }}
+          triggerClass="min-h-10 max-sm:flex-1 rounded-lg border border-white/10 bg-spotify-gray px-2.5 text-xs font-medium text-white"
+          options={[{ value: 'all', label: 'Все контейнеры' }, ...(snapshot?.containers ?? []).map(name => ({ value: name, label: name }))]} />
+        <Dropdown ariaLabel="Уровень" value={level} onChange={setLevel}
+          triggerClass="min-h-10 max-sm:flex-1 rounded-lg border border-white/10 bg-spotify-gray px-2.5 text-xs font-medium text-white"
+          options={[{ value: 'all', label: 'Все уровни' }, ...Object.entries(levelStyles).map(([value, [label]]) => ({ value, label }))]} />
         <button type="button" className={buttonClass} onClick={() => setPaused(value => !value)}>
           {paused ? <Play size={14} /> : <Pause size={14} />}
           {paused ? 'Продолжить' : 'Пауза'}

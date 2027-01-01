@@ -341,14 +341,14 @@ def test_personal_scores():
     play(room, 1, "begin")
     play(room, 1, "hit")
     play(room, 1, "skip")
-    assert room.scores == [1, 0, 0]
+    assert room.scores == [0, 0, 0]
     play(room, 1, "award", 61, team=0)
     play(room, 1, "next", 62)
     play(room, 2, "begin", 63)
     play(room, 2, "award", 124, team=0)
-    assert room.scores == [2, 1, 0]
+    assert room.scores == [1, 1, 0]
     play(room, 2, "correct_last", 125, team=-1)
-    assert room.scores == [2, 0, 0]
+    assert room.scores == [1, 0, 0]
 
 
 async def test_theme_default_size_and_duplicate_refill(monkeypatch):

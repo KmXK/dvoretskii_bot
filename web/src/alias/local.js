@@ -90,7 +90,7 @@ function finishTurn(r, played, team) {
   r.hits = played.filter(card => card.hit).length
   r.skips = played.length - r.hits
   const delta = r.scores.map(() => 0)
-  delta[index] = r.teams === 1 ? r.hits : r.hits - r.skips
+  delta[index] = r.hits - r.skips
   if (team >= 0) delta[r.teams === 1 ? index : team]++
   r.scores = r.beforeTurn.map((score, i) => score + delta[i])
   r.result = { word: r.word, team, cards: played, delta, hits: r.hits, skips: r.skips }
@@ -146,7 +146,7 @@ export function localAction(room, action, body, packs, now) {
     else if (action === 'hit' || action === 'skip') {
       r.played = [...r.played, { word: r.word, hit: action === 'hit' }]
       r.scores = [...r.scores]
-      r.scores[scoreIndex(r)] += action === 'hit' ? 1 : r.teams === 1 ? 0 : -1
+      r.scores[scoreIndex(r)] += action === 'hit' ? 1 : -1
       if (action === 'hit') r.hits++
       else r.skips++
       draw(r)

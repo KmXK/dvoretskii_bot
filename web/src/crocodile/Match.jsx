@@ -1,3 +1,4 @@
+import Dropdown from '../components/Dropdown'
 import { useState, useEffect, useRef } from 'react'
 import { Check, Drama, FastForward, Trophy } from 'lucide-react'
 import { challenges } from './decks'
@@ -103,11 +104,12 @@ export default function Match({ room: r, busy, host, act }) {
       {!end && canEdit && <button className="cr-primary" disabled={busy} onClick={() => act('next')}>Следующий ход</button>}
       {!!r.result.cards.length && <section>
         {r.result.cards.map((c, i) => <div key={i} className="cr-row cr-result"><span>{c.word}</span>
-          <select aria-label={'Результат — ' + c.word} disabled={!canEdit || busy} value={c.target}
-            onChange={e => act('revise', { index: i, target: Number(e.target.value) })}>
-            <option value="-1">{c.last ? 'Никто' : 'Пропуск'} {c.cost ? '−' + c.cost : ''}</option>
-            {targets(r, c.last).map(j => <option key={j} value={j}>+{c.points} · {r.mode === 'coop' ? 'Верно' : names[j]}</option>)}
-          </select></div>)}
+          <Dropdown triggerClass="cr-select" ariaLabel={'Результат — ' + c.word} disabled={!canEdit || busy} value={c.target}
+            onChange={v => act('revise', { index: i, target: v })}
+            options={[
+              { value: -1, label: (c.last ? 'Никто' : 'Пропуск') + (c.cost ? ' −' + c.cost : '') },
+              ...targets(r, c.last).map(value => ({ value, label: '+' + c.points + ' · ' + (r.mode === 'coop' ? 'Верно' : names[value]) })),
+            ]} /></div>)}
       </section>}
     </>}
   </div>

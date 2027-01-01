@@ -8,3 +8,12 @@ export function roomTarget(param) {
 export function normalizeCode(value) {
   return (value || '').toUpperCase().replace(/[^A-Z2-9]/g, '').slice(0, 6)
 }
+
+export async function shareInvitation(shareCard, shareLink) {
+  try {
+    if (await shareCard()) return
+  } catch (error) {
+    if (error.name === 'AbortError') return
+  }
+  await shareLink()
+}

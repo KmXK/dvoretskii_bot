@@ -28,14 +28,14 @@ html.light .al { --a-gold: var(--color-amber-800); }
 }
 .al button:disabled { opacity: .46; cursor: default; }
 .al button:active:enabled { transform: scale(.975); }
-.al button:focus-visible, .al select:focus-visible { outline: 2px solid var(--a-gold); outline-offset: 3px; }
+.al button:focus-visible, .al .al-select:focus-visible { outline: 2px solid var(--a-gold); outline-offset: 3px; }
 .al button > svg { width: 17px; height: 17px; flex-shrink: 0; }
 .al button.al-main, .al button.al-alt {
   min-height: 50px; border-radius: 15px; padding: 10px 16px; font-size: 15px; flex-shrink: 0;
 }
 .al .al-main { color: var(--a-ink); background: var(--a-sun); box-shadow: inset 0 -3px 0 var(--color-gold-2); }
 .al .al-alt { background: var(--color-spotify-gray); border: 1px solid var(--a-line); }
-.al input, .al textarea, .al select {
+.al input, .al textarea, .al .al-select {
   font: inherit; background: var(--color-spotify-black); border: 1px solid var(--a-line); border-radius: 12px;
   padding: 12px; color: inherit; font-size: 16px; min-width: 0; width: 100%; outline: none;
 }
@@ -147,9 +147,9 @@ html.light .al [data-team] { --ink: color-mix(in srgb,var(--team) 55%,black); }
 .al-person span { flex: 1; font-size: 14px; }
 .al-person button { color: var(--a-hint); width: 26px; }
 .al-person button svg { width: 15px; }
-.al-move { position: relative; display: grid; place-items: center; width: 34px; height: 34px; color: var(--ink); }
+.al-move { position: relative; display: grid; place-items: center; width: 40px; height: 44px; color: var(--ink); }
 .al-move:focus-within { outline: 2px solid currentColor; border-radius: 8px; }
-.al-move select { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; }
+.al .al-move .al-select { width: 100%; min-height: 0; position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; }
 .al-picker { gap: 12px; }
 .al-picker .al-categories { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
 .al-picker button.al-pack { padding: 10px; gap: 8px; }
@@ -230,7 +230,7 @@ html.light .al .al-loss { color: var(--color-rose-800); }
 .al-result { background: var(--color-gold-soft); padding: 14px; border-radius: 14px; }
 .al-result small { color: var(--a-gold); font-weight: 700; }
 .al-result h2 { margin: 4px 0 12px; }
-.al-result select { padding: 10px; font-size: 15px; font-weight: 700; }
+.al-result .al-select { padding: 10px; font-size: 15px; font-weight: 700; }
 @container alias (max-width: 855px) {
   .al-actions, .al-categories { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .al-join { grid-column: span 2; }
@@ -307,7 +307,7 @@ html.light .al .al-loss { color: var(--color-rose-800); }
   .al-stack:not(.al-picker) > .al-categories [aria-pressed=true] .al-radio { background: var(--a-sun); border: 2px solid var(--a-ink); }
   .al-stack:not(.al-picker) > .al-categories .al-pack-info strong { padding: 0; }
 }
-.al .al-goal select { width: auto; font-size: 15px; padding: 9px 14px; cursor: pointer; }
+.al .al-goal .al-select { width: auto; font-size: 15px; padding: 9px 14px; cursor: pointer; }
 .al-word { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .al-match .al-buttons button:has(> svg) { font-size: clamp(13px, 3.9cqi, 17px); gap: 5px; padding-inline: 5px; }
 .al-match .al-buttons button.al-alt:has(> svg) { color: var(--color-rose-400); }

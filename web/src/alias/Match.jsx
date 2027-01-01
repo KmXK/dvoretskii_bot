@@ -1,3 +1,4 @@
+import Dropdown from '../components/Dropdown'
 import { useEffect, useState } from 'react'
 import { AnimatePresence } from 'framer-motion'
 import { ArrowDown, ArrowRight, ArrowUp, Check, EyeOff, Play, RotateCcw, Trophy, Users, X } from 'lucide-react'
@@ -36,8 +37,7 @@ function TurnScores({ teams, scores, delta, personal }) {
   </table>
 }
 
-function TurnWords({ result, teams, editable, busy, act, personal }) {
-  const penalty = personal ? '0' : '−1'
+function TurnWords({ result, teams, editable, busy, act }) {
   return <div className="al-panel al-review">
     <div className="al-row">
       <h2>Слова хода</h2>
@@ -49,18 +49,16 @@ function TurnWords({ result, teams, editable, busy, act, personal }) {
         {[false, true].map(value => <button key={String(value)} className={value ? 'al-gain' : 'al-loss'}
           disabled={busy} aria-pressed={hit === value} aria-label={(value ? 'Угадали' : 'Пропуск') + ' · ' + word}
           onClick={() => hit !== value && act('correct', { index, hit: value })}>
-          {value ? <Check /> : <X />}{value ? '+1' : penalty}
+          {value ? <Check /> : <X />}{value ? '+1' : '−1'}
         </button>)}
-      </div> : <b className={hit ? 'al-gain' : 'al-loss'}>{hit ? '+1' : penalty}</b>}
+      </div> : <b className={hit ? 'al-gain' : 'al-loss'}>{hit ? '+1' : '−1'}</b>}
     </li>)}</ol>}
     <div className="al-result">
       <small>Последнее слово</small>
       <h2>{result.word}</h2>
-      {editable ? <select aria-label="Кто угадал последнее слово" value={result.team} disabled={busy}
-        onChange={event => act('correct_last', { team: Number(event.target.value) })}>
-        {teams.map(({ title }, i) => <option key={i} value={i}>{title} +1</option>)}
-        <option value={-1}>Никто не угадал</option>
-      </select> : <b>{result.team === -1 ? 'Никто не угадал' : teams[result.team].title + ' +1'}</b>}
+      {editable ? <Dropdown triggerClass="al-select" ariaLabel="Кто угадал последнее слово" value={result.team} disabled={busy}
+        onChange={v => act('correct_last', { team: v })}
+        options={[...teams.map(({ title }, value) => ({ value, label: title + ' +1' })), { value: -1, label: 'Никто не угадал' }]} /> : <b>{result.team === -1 ? 'Никто не угадал' : teams[result.team].title + ' +1'}</b>}
     </div>
   </div>
 }
@@ -80,7 +78,7 @@ function Summary({ room, act, host, busy }) {
         {!end ? 'Итоги хода' : winners.length === 1 && personal ? 'Победа · ' + winners[0].title : winners.length === 1 ? 'Победили «' + winners[0].title + '»!' : 'Ничья!'}</h1>
       <TurnScores personal={personal} teams={teams} scores={scores} delta={result.delta} />
     </div>
-    <TurnWords personal={personal} result={result} teams={personal ? [{ title: speaker.name }] : teams} editable={editable} busy={busy} act={act} />
+    <TurnWords result={result} teams={personal ? [{ title: speaker.name }] : teams} editable={editable} busy={busy} act={act} />
     {end ? host ? <>
       <button className="al-main" disabled={busy} onClick={() => act('rematch')}><RotateCcw />Реванш</button>
       <button className="al-alt" disabled={busy} onClick={() => act('reset')}>В лобби</button>
@@ -148,7 +146,7 @@ export default function Match(props) {
           </div>
           <button className="al-alt" disabled={busy} onClick={() => act('award', { team: -1 })}>Никто</button>
         </> : <div className="al-buttons">
-          <button className="al-alt" disabled={busy} onClick={() => act('skip')}><ArrowDown />{together ? 'Пропуск' : 'Пропуск −1'}</button>
+          <button className="al-alt" disabled={busy} onClick={() => act('skip')}><ArrowDown />Пропуск −1</button>
           <button className="al-main" disabled={busy} onClick={() => act('hit')}><ArrowUp />Угадали +1</button>
         </div>}
       </> : <div className="al-center al-panel">

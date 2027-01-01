@@ -4,7 +4,7 @@ from steward.alias_game.game import GameError
 from steward.crocodile.game import Crocodile
 
 
-def table(mode="teams", level="risk", count=2, goal=1):
+def table(mode="teams", level="risk", count=2, goal=1, penalty=True):
     r = Crocodile("ABCDEF", ["warmup"])
     for i in range(count * 2):
         r.add(str(i), 0)
@@ -13,7 +13,7 @@ def table(mode="teams", level="risk", count=2, goal=1):
         r.play(seat or (r.device if r.queue else 1), dict(action=action, stage=r.stage, **data), {}, 0)
 
     act("format", count=count, mode=mode)
-    act("start", options=dict(level=level, seconds=30, goal=goal, last=True, theatre=False, penalty=True),
+    act("start", options=dict(level=level, seconds=30, goal=goal, last=True, theatre=False, penalty=penalty),
         deck=[["Кот", "Лев"], ["Балет", "Салют"], ["Затмение", "Любовь"]])
     return r, act
 
@@ -138,3 +138,11 @@ def test_all_themes_fit_together_with_custom_pack():
     assert sum(map(len, r.pools)) == 6300
     with pytest.raises(GameError):
         r.load(dict(options=r.options, deck=deck + [[]]))
+
+
+def test_solo_skip_always_costs_actor_points():
+    r, act = table(mode="solo", count=1, penalty=False)
+    act("begin")
+    act("choose", index=0)
+    act("mark", target=-1)
+    assert r.scores == [-2, 0]

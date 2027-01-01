@@ -64,7 +64,8 @@ export function play(room, action, body = {}, now = Date.now()) {
       (_, i) => order.map(g => g[(i + Math.floor(r.game / r.teams)) % g.length].id)).flat()
     r.game++
     r.deck = body.deck || r.deck
-    r.options = body.options || r.options
+    const options = body.options || r.options
+    r.options = r.mode === 'solo' ? { ...options, penalty: true } : options
     r.bags = [[], [], []]
     r.scores = (r.mode === 'solo' ? r.players : groups).map(() => 0)
     r.turn = 0

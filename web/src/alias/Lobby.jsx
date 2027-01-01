@@ -1,3 +1,4 @@
+import Dropdown from '../components/Dropdown'
 import { useState } from 'react'
 import {
   ArrowLeftRight, ArrowRight, Check, Crown, KeyRound, Layers, Pencil, Plus, Shuffle, Smartphone, Users, X,
@@ -61,10 +62,9 @@ function Person({ player: p, room, busy, act, host }) {
       <button aria-label={'Изменить имя ' + p.name} onClick={() => { setName(p.name); setEdit(true) }}><Pencil /></button>
       {room.teams > 1 && <label className="al-move" title="Сменить команду">
         <ArrowLeftRight size={16} />
-        <select aria-label={'Команда · ' + p.name} value={p.team} disabled={busy}
-          onChange={e => act('move', { id: p.id, team: Number(e.target.value) })}>
-          {roomTeams(room).map(({ title }, t) => <option value={t} key={t}>{title}</option>)}
-        </select>
+        <Dropdown triggerClass="al-select" ariaLabel={'Команда · ' + p.name} value={p.team} disabled={busy}
+          onChange={v => act('move', { id: p.id, team: v })}
+          options={roomTeams(room).map(({ title }, value) => ({ value, label: title }))} />
       </label>}
       {host && p.offline && !guest && <button disabled={busy} aria-label={'Убрать ' + p.name}
         onClick={() => {
@@ -118,11 +118,9 @@ function Goal({ room, act, busy, host }) {
   </form>
   return <div className="al-row al-goal">
     <strong>Партия</strong>
-    {host ? <select aria-label="Длина партии" value={room.goal || 0} disabled={busy}
-      onChange={e => e.target.value === 'custom' ? setCustom('') : act('goal', { goal: Number(e.target.value) })}>
-      {options.map(n => <option key={n} value={n}>{goalTitle(n)}</option>)}
-      <option value="custom">Своя цель…</option>
-    </select> : <b>{goalTitle(room.goal)}</b>}
+    {host ? <Dropdown triggerClass="al-select" ariaLabel="Длина партии" value={room.goal || 0} disabled={busy}
+      onChange={v => v === 'custom' ? setCustom('') : act('goal', { goal: v })}
+      options={[...options.map(value => ({ value, label: goalTitle(value) })), { value: 'custom', label: 'Своя цель…' }]} /> : <b>{goalTitle(room.goal)}</b>}
   </div>
 }
 
@@ -146,7 +144,7 @@ export function Lobby(props) {
               onClick={() => act('teams', { count })}>{count}</button>)}</div>}
         </div>
         {host && <button className="al-alt" disabled={busy} aria-pressed={room.teams === 1} onClick={() => act("teams", { count: room.teams === 1 ? 2 : 1 })}>{room.teams === 1 ? "Вернуться к командам" : "Один объясняет всем"}</button>}
-        {room.teams === 1 && <p>Каждый объясняет всем по очереди. Очки получает объясняющий, пропуски без штрафа.</p>}
+        {room.teams === 1 && <p>Каждый объясняет всем по очереди. Очки получает объясняющий, за каждый пропуск −1 очко.</p>}
         {host && room.teams > 1 && <button className="al-alt" disabled={busy || room.players.length < room.teams}
           onClick={() => act('shuffle')}><Shuffle />Перемешать</button>}
         {groups.map((players, t) => {

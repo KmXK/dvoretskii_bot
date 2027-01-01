@@ -17,7 +17,7 @@
   color-scheme: dark;
   box-shadow: 0 16px 70px #0003;
 }
-.cr button,.cr input,.cr select,.cr textarea { font: inherit; color: inherit; min-width: 0 }
+.cr button,.cr input,.cr .cr-select,.cr textarea { font: inherit; color: inherit; min-width: 0 }
 .cr button,.cr summary,.cr h3,.cr-row { display:flex; align-items:center; gap:9px }
 .cr summary,.cr-row { justify-content:space-between }
 .cr button,.cr summary { cursor:pointer; min-height:40px; font-weight:850 }
@@ -74,14 +74,14 @@
 .cr details[open] summary svg { transform:rotate(180deg) }
 .cr details[open] summary,.cr details .cr-choices { margin-bottom:12px }
 .cr details { border-top:1px solid var(--line); padding-top:7px }
-.cr input,.cr select,.cr textarea { border-radius:12px; background:#0003; border:1px solid var(--line); padding:10px; width:100% }
-.cr select { width:auto; max-width:52%; background:var(--ink); font-size:15px }
+.cr input,.cr .cr-select,.cr textarea { border-radius:12px; background:#0003; border:1px solid var(--line); padding:10px; width:100% }
+.cr .cr-select { width:auto; max-width:52%; background:var(--ink); font-size:15px }
 .cr .cr-switch { width:100%; justify-content:space-between; text-align:left }
 .cr .cr-switch svg { color:transparent; background:var(--line); border-radius:6px; padding:2px }
 .cr .cr-switch[aria-pressed=true] svg { color:var(--ink); background:var(--mint) }
 .cr-group input { border:none; background:none; padding:8px 0 }
 .cr-group > input { color:var(--honey); font-weight:950; font-size:18px }
-.cr-group select { max-width:29%; padding:6px }
+.cr-group .cr-select { max-width:29%; padding:6px }
 .cr-avatar { flex:none; width:31px; height:31px; background:var(--mint); color:var(--ink); text-align:center; line-height:31px; border-radius:50% }
 .cr .cr-code { font-size:19px; letter-spacing:.08em }
 .cr .party-invite .cr-secondary { min-height:42px; padding:8px; font-size:14px }
@@ -105,7 +105,7 @@
 .cr-card strong { font-weight:1000; font-size:clamp(27px,7vw,39px); line-height:1.06; letter-spacing:-.03em; max-width:100% }
 .cr-card b { color:#96510e }
 .cr-challenge { justify-content:center; color:var(--mint) }
-.cr-result select { max-width:49% }
+.cr-result .cr-select { max-width:49% }
 .cr-overlay { position:fixed; inset:0; background:#000a; z-index:90; backdrop-filter:blur(6px) }
 .cr-dialog { position:fixed; z-index:91; max-height:85svh; overflow:auto; top:50%; left:50%; transform:translate(-50%,-50%); width:min(92%,460px) }
 .cr-dust i { position:absolute; height:3px; width:3px; background:var(--honey); border-radius:100%; box-shadow:0 0 7px var(--honey); opacity:0 }

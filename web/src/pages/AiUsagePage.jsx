@@ -1,3 +1,4 @@
+import Dropdown from '../components/Dropdown'
 import { useEffect, useState } from 'react'
 import { motion as Motion } from 'framer-motion'
 import { RefreshCw, X } from 'lucide-react'
@@ -29,9 +30,8 @@ function Chart({ data }) {
   return <section className={card}>
     <div className="flex items-center justify-between mb-4 gap-2">
       <h2 className="font-bold">{data.step === 3600 ? 'По часам' : 'По дням'}</h2>
-      <select aria-label="Показатель" className={select} value={field} onChange={e => setField(e.target.value)}>
-        {Object.entries(fields).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-      </select>
+      <Dropdown ariaLabel="Показатель" triggerClass={select} value={field} onChange={setField}
+        options={Object.entries(fields).map(([value, label]) => ({ value, label }))} />
     </div>
     <ResponsiveContainer width="100%" height={190}>
       <BarChart data={timeline(data)} margin={{ left: -8, right: 4 }}>
@@ -53,9 +53,8 @@ function Details({ data, dimension, setDimension, filter }) {
   return <section className={card}>
     <div className="flex flex-wrap gap-2 justify-between items-center mb-3">
       <h2 className="font-bold">Разбивка</h2>
-      <select aria-label="Группировка" className={select} value={dimension} onChange={e => setDimension(e.target.value)}>
-        {Object.entries(dimensions).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-      </select>
+      <Dropdown ariaLabel="Группировка" triggerClass={select} value={dimension} onChange={setDimension}
+        options={Object.entries(dimensions).map(([value, label]) => ({ value, label }))} />
     </div>
     <p className="text-xs text-spotify-text mb-3">Нажми на строку, чтобы отфильтровать весь отчёт. Заголовки сортируют столбцы.</p>
     <div className="overflow-auto max-h-96">

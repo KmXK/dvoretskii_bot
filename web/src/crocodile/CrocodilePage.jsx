@@ -1,3 +1,4 @@
+import { useRoomInvite } from '../party/useRoomInvite'
 import { useEffect, useState } from 'react'
 import { ArrowRight, BookOpen, ChevronLeft, KeyRound, Smartphone, UsersRound, X } from 'lucide-react'
 import * as Dialog from '@radix-ui/react-dialog'
@@ -37,6 +38,7 @@ function Rules() {
 
 export default function CrocodilePage() {
   const game = useGame()
+  useRoomInvite(game, !game.loading)
   const { room, act, host, offline, busy } = game
   const [dialog, open] = useState('')
   const close = () => open('')
