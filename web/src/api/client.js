@@ -49,7 +49,7 @@ function bodyInit(method, body) {
 
 export const api = {
   get: (path) => fetch(path, baseInit()).then(parse),
-  post: (path, body) => fetch(path, bodyInit('POST', body)).then(parse),
+  post: (path, body, signal) => fetch(path, { ...bodyInit('POST', body), signal }).then(parse),
   put: (path, body) => fetch(path, bodyInit('PUT', body)).then(parse),
   patch: (path, body) => fetch(path, bodyInit('PATCH', body)).then(parse),
   delete: (path) => fetch(path, { ...baseInit(), method: 'DELETE' }).then(parse),

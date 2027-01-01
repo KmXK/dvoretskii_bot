@@ -836,3 +836,27 @@ async def test_alice_uses_main_model_with_own_prompt(monkeypatch):
         call.assert_awaited_once_with(42, ai.Model.SMART, messages, persona.system_prompt)
     await ai_context.get_ai_quick_handler("alice")("факты")
     query.assert_awaited_with(0, ai.Model.FAST, [("user", "факты")], "")
+
+
+async def test_alias_search_requires_completed_search(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    fallback = AsyncMock()
+    monkeypatch.setattr(ai, "make_openrouter_query", fallback)
+    replies = iter([web_completion("Карточки"), completion("Без поиска")])
+
+    def respond(request):
+        body = json.loads(request.content)
+        assert body["reasoning"] == {"effort": "low"}
+        assert body["tool_choice"] == "required"
+        return next(replies)
+
+    mock_responses(monkeypatch, respond)
+
+    async def query():
+        return await ai.make_text_query(7, ai.OpenRouterModel.FAST, [("user", "Аниме")],
+                                        web_search=True, reasoning_effort="low")
+
+    assert await query() == "Карточки"
+    with pytest.raises(RuntimeError):
+        await query()
+    fallback.assert_not_awaited()

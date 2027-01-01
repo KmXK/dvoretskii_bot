@@ -639,15 +639,22 @@ async def make_text_query(
     provider_timeout: float | None = None,
     max_tokens: int | None = None,
     prefer_gpt: bool = False,
+    web_search: bool = False,
+    reasoning_effort: str | None = None,
 ) -> str:
     routes = _text_routes(model)
-    if prefer_gpt and configured_keys() and routes[0][0] != "openai":
+    if web_search:
+        # Only the OpenAI route verifies that a search actually completed.
+        routes = [("openai", model)]
+    elif prefer_gpt and configured_keys() and routes[0][0] != "openai":
         routes.insert(0, ("openai", model))
     for provider, target in routes:
         try:
             if provider == "openai":
                 async with aclosing(openai_parts(
-                    user_id, messages, system_prompt, web_search=model == OpenRouterModel.GROK_4_FAST_ONLINE,
+                    user_id, messages, system_prompt,
+                    web_search=web_search or model == OpenRouterModel.GROK_4_FAST_ONLINE,
+                    verify_search=web_search, reasoning_effort=reasoning_effort,
                     timeout=provider_timeout, max_tokens=max_tokens,
                 )) as answers:
                     async for answer in answers:

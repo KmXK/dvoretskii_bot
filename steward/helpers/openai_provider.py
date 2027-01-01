@@ -6,6 +6,7 @@ import json
 import logging
 import re
 from contextlib import aclosing
+from contextvars import ContextVar
 from itertools import count
 from os import environ
 from time import monotonic
@@ -17,6 +18,7 @@ from steward.helpers.ai_usage import Call
 from steward.helpers.limiter import Duration, check_limit
 
 logger = logging.getLogger(__name__)
+generation_id = ContextVar("generation_id", default="-")
 _requests = count()
 _rate_limited_until: dict[str, float] = {}
 REASONING_EFFORT = "high"
@@ -57,14 +59,15 @@ def _response_input(messages):
 
 async def openai_parts(
     user_id, messages, system_prompt="", *, web_search=False,
-    timeout=None, max_tokens=None, stream=False,
+    timeout=None, max_tokens=None, stream=False, reasoning_effort=None, verify_search=False,
 ) -> AsyncIterator[str]:
-    options = {}
+    options = {"reasoning": {"effort": reasoning_effort}} if reasoning_effort else {}
     if max_tokens is not None:
         # Responses counts reasoning tokens in the output budget, even for YES/NO.
         options["max_output_tokens"] = max(128, max_tokens)
     async with aclosing(_request(
-        user_id, _response_input(messages), system_prompt, timeout, stream, web_search=web_search, **options,
+        user_id, _response_input(messages), system_prompt, timeout, stream, web_search=web_search,
+        verify_search=verify_search, **options,
     )) as parts:
         async for part in parts:
             yield part
@@ -109,17 +112,17 @@ def _answer_text(response):
 def _web_answer(response):
     searches = [item for item in response.output if item.type == "web_search_call"]
     if response.status != "completed" or not any(item.status == "completed" for item in searches):
-        logger.warning("OpenAI returned no completed web search (calls=%d)", len(searches))
+        logger.warning("OpenAI returned no completed web search (calls=%d, generation=%s)", len(searches), generation_id.get())
         raise ValueError("Missing web search")
     answer = _answer_text(response)
     if not answer.strip():
         raise ValueError("Empty web search answer")
-    logger.info("OpenAI web search completed (calls=%d)", len(searches))
+    logger.info("OpenAI web search completed (calls=%d, generation=%s)", len(searches), generation_id.get())
     return answer
 
 
 async def _request(user_id, items, instructions, timeout, stream=False, functions=False,
-                   shared_prompt="", web_search=False, **options):
+                   shared_prompt="", web_search=False, verify_search=False, **options):
     keys = configured_keys()
     if not keys:
         return
@@ -129,9 +132,9 @@ async def _request(user_id, items, instructions, timeout, stream=False, function
         "model": configured_model(),
         "input": items,
         "instructions": instructions,
-        **options,
         "store": False,
         "reasoning": {"effort": REASONING_EFFORT},
+        **options,
     }
     if shared_prompt:
         _agent_prompt(payload, shared_prompt)
@@ -183,10 +186,16 @@ async def _request(user_id, items, instructions, timeout, stream=False, function
                     async with asyncio.timeout(timeout):
                         response = call.response = await client.responses.create(**payload)
                     if response.status != "completed":
+                        if verify_search:
+                            logger.warning("Incomplete search response generation=%s reason=%s", generation_id.get(),
+                                           getattr(response.incomplete_details, "reason", None))
                         raise ValueError("Incomplete OpenAI response")
                     if functions:
                         _log_cache_usage(response)
                         yield response
+                        return
+                    if verify_search:
+                        yield _web_answer(response)
                         return
                     text = response.output_text or "".join(
                         part.refusal for item in response.output if item.type == "message"
@@ -199,8 +208,8 @@ async def _request(user_id, items, instructions, timeout, stream=False, function
             status = getattr(error, "status_code", None)
             if status == 429:
                 _rate_limited_until[key] = monotonic() + 60
-            logger.warning("OpenAI request failed (%s, status=%s, partial=%s, web_search=%s, functions=%s)",
-                           type(error).__name__, status, emitted, web_search, functions)
+            logger.warning("OpenAI request failed (%s, status=%s, partial=%s, web_search=%s, functions=%s, generation=%s)",
+                           type(error).__name__, status, emitted, web_search, functions, generation_id.get())
             if emitted:
                 return
             continue
