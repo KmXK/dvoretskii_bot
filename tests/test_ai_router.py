@@ -505,3 +505,43 @@ async def test_busy_group_does_not_evict_other_dialogues():
     await ai_context.remember_ai_reply(ctx, SimpleNamespace(id=1001), "ai")
     assert "42_7" in records
     assert len(records) == 1001
+
+
+@pytest.mark.parametrize("name,model", [
+    ("Дипсик", "deepseek/deepseek-v4.1-flash-1017"),
+    ("GROK", "x-ai/grok-4.3"),
+    ("кими", "moonshotai/kimi-k3.2-flash"),
+    ("Квен", "qwen/qwen4-max"),
+])
+@pytest.mark.parametrize("failure", [False, True])
+async def test_named_model(monkeypatch, name, model, failure):
+    from steward.features import _direct_model
+
+    ctx = make_text_context(f"{name}, как дела?")
+    ctx.repository.chat_settings_for(ctx.message.chat.id).enabled_capabilities.add("ai")
+    query = AsyncMock(return_value="Хорошо!", side_effect=TimeoutError if failure else None)
+    monkeypatch.setattr(_direct_model, "make_openrouter_query", query)
+    agent = ai_router.AiRouterHandler([])
+    agent.respond = AsyncMock()
+    assert await agent.chat(ctx)
+    agent.respond.assert_not_called()
+    query.assert_awaited_once()
+    assert query.await_args.args[:3] == (ctx.message.from_user.id, model, [("user", "как дела?")])
+    assert ("Не удалось" if failure else "Хорошо!") in ctx.message.reply_text.await_args.kwargs["text"]
+
+
+async def test_named_model_reply(monkeypatch):
+    from steward.features import _direct_model
+
+    ctx = make_text_context("А почему?")
+    ctx.repository.chat_settings_for(ctx.message.chat.id).enabled_capabilities.add("ai")
+    reply = make_text_context("Kimi: Хорошо!").message
+    ctx.message.reply_to_message = reply
+    ctx.repository.db.ai_messages[f"{ctx.message.chat.id}_{reply.id}"] = AiMessage(0, 12, "direct:Kimi")
+    query = AsyncMock(return_value="Потому что")
+    monkeypatch.setattr(_direct_model, "make_openrouter_query", query)
+    monkeypatch.setattr(_direct_model, "_get_message_by_id", AsyncMock(return_value=None))
+    assert await ai_router.AiRouterHandler([]).chat(ctx)
+    assert query.await_args.args[1:3] == ("moonshotai/kimi-k3.2-flash", [
+        ("assistant", "Хорошо!"), ("user", "А почему?"),
+    ])

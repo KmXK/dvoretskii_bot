@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from enum import Enum, auto
 
 from steward.bot.context import ChatBotContext
+from steward.features._direct_model import model_request
 from steward.features.admin_stats import AdminStatsFeature, agent_question
 from steward.features.ban import BanEnforcerFeature
 from steward.features.silence import SilenceEnforcerFeature
@@ -49,7 +50,7 @@ class Route:
 def select_route(context, action: str, handlers: list[Handler]) -> Route:
     if action != "chat" or not isinstance(context, ChatBotContext):
         return Route(handlers, True)
-    if mention_question(context) is not None:
+    if model_request(context) or mention_question(context) is not None:
         from steward.features._special.ai_router import AiRouterHandler
 
         target = AiRouterHandler

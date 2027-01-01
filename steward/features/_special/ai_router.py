@@ -9,6 +9,7 @@ from time import monotonic
 
 from steward.helpers.ai_usage import scope as usage_scope
 from steward.data.chat_access import can_manage
+from steward.features._direct_model import answer_model, model_request
 from steward.features.admin_stats import agent_question, deliver_stats
 from steward.features.ai import AIFeature, ask_streaming, search_web
 from steward.features.remind import RemindFeature
@@ -171,6 +172,13 @@ class AiRouterHandler(Feature):
     async def route(self, ctx: FeatureContext) -> bool:
         if ctx.message is None:
             return False
+        if request := model_request(ctx):
+            if not is_original_request(ctx) or getattr(ctx.message.via_bot, "is_bot", None) is True:
+                return False
+            if not ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature):
+                return False
+            await answer_model(ctx, *request)
+            return True
         if (question := mention_question(ctx)) is not None:
             if not ctx.repository.is_capability_enabled(ctx.chat_id, AIFeature):
                 await ctx.reply("Помощник выключен в этом чате. Включить его можно в /settings.", markdown=False)
