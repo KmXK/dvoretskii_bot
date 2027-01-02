@@ -247,7 +247,7 @@ async def _is_invitation(ctx, sections):
                 _INVITATION_PROMPT, provider_timeout=5, max_tokens=128,
             )
     except Exception as error:
-        logger.warning("Skipping /announce poll after classification failed (%s)", type(error).__name__)
+        logger.warning("Skipping /dm poll after classification failed (%s)", type(error).__name__)
         return False
     return isinstance(result, str) and result.strip().upper() == "INVITE"
 
@@ -280,13 +280,13 @@ def _participants(count):
     return f"{count} {noun}"
 
 
-class AnnounceFeature(Feature):
-    command = "announce"
+class DmFeature(Feature):
+    command = "dm"
     description = "Разослать сообщение всем участникам чата в личку"
     custom_help = (
-        "/announce [текст] — отправить сообщение всем участникам чата в личку. "
+        "/dm [текст] — отправить сообщение всем участникам чата в личку. "
         "Если ответить на сообщение, отправлю его вместе с твоим комментарием. "
-        "Чтобы добавить свои файлы, напиши /announce в подписи. Вложения отправлю из обоих сообщений. "
+        "Чтобы добавить свои файлы, напиши /dm в подписи. Вложения отправлю из обоих сообщений. "
         "Если ИИ распознает в тексте приглашение, создам в чате открытый опрос «иду» "
         "и перешлю его в личку следом за сообщением. Если ИИ выключен, разошлю только сообщение. "
         "Проголосовать и поменять голос можно в личке. Добавить свой вариант можно только в чате. "
@@ -312,7 +312,7 @@ class AnnounceFeature(Feature):
         try:
             participants = await ctx.client.get_participants(ctx.chat_id)
         except Exception:
-            logger.exception("Could not list /announce participants for chat %s", ctx.chat_id)
+            logger.exception("Could not list /dm participants for chat %s", ctx.chat_id)
             participants = None
         if participants is None or (getattr(participants, "total", None) or 0) > len(participants):
             await ctx.reply("Не смог получить список участников чата.")
@@ -327,7 +327,7 @@ class AnnounceFeature(Feature):
             sections, batches, markup = await _prepare(ctx, content.parts, link)
             parts = _dm_parts(sections, batches)
         except Exception:
-            logger.exception("Could not resolve /announce attachments for chat %s", ctx.chat_id)
+            logger.exception("Could not resolve /dm attachments for chat %s", ctx.chat_id)
             await ctx.reply(self.album_error)
             return
         poll_message = None
@@ -335,7 +335,7 @@ class AnnounceFeature(Feature):
             try:
                 poll_message = await _create_poll(ctx)
             except TelegramError:
-                logger.exception("Could not create /announce poll in chat %s", ctx.chat_id)
+                logger.exception("Could not create /dm poll in chat %s", ctx.chat_id)
                 await ctx.reply("Не смог создать опрос. Ничего не разослал.", reply_to_message_id=message.message_id)
                 return
         protected = any(part.protected for part in content.parts)

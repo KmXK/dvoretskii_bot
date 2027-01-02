@@ -100,7 +100,7 @@ COMMANDS = (
     Entry("newtext.NewTextFeature", "newtext", "chat_meta", 12,
           section="tools", title="Текст с картинки", default=True),
     Entry("news_video.NewsVideoFeature", "newsvideo"),
-    Entry("announce.AnnounceFeature", "dmall", "chat_meta", 15,
+    Entry("dm.DmFeature", "dmall", "chat_meta", 15,
           section="people", title="Рассылка в личку", default=True),
     Entry("subscribe.SubscribeFeature", "subscribe", "trackers", 11,
           section="plans", title="Подписки", automatic=True, options=("sources",)),

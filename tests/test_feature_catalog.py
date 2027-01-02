@@ -156,12 +156,12 @@ def test_every_leaf_feature_in_source_has_an_entry(view):
 
 
 def test_developer_context_outputs_rules_and_checks(view, capsys):
-    key = view.resolve("/announce")
+    key = view.resolve("/dm")
     assert key == "dmall"  # Keep the existing per-chat setting across the command rename.
     view.describe(key)
     output = capsys.readouterr().out
     assert "content: CommandInput" in output
-    assert "tests/test_announce.py" in output
+    assert "tests/test_dm.py" in output
     assert "tests/test_command_input.py" in output
     view.describe("belarus")
     output = capsys.readouterr().out
