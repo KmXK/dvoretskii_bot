@@ -11,6 +11,7 @@ class Handler:
     # а не перезаписывают его тут
     only_for_admin = False
     only_for_chat_admin = False
+    listed_in_menu = True
 
     # initialized externally (# TODO: перепридумать!)
     repository: Repository

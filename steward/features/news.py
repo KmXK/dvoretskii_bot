@@ -10,6 +10,7 @@ from telegram.error import Forbidden, TelegramError
 
 from steward.features.summarize import _author_name
 from steward.framework import (
+    CommandInput,
     Button, Feature, FeatureContext, Keyboard, ask_message, on_callback, on_message, subcommand, text, wizard,
 )
 from steward.helpers.ai import Model, make_text_query
@@ -129,6 +130,9 @@ class NewsFeature(Feature):
         return [c for c in self.repository.db.chats if c.id < 0 and c.id in ids]
 
     @subcommand("", description="Выбрать беседы или отписаться в личке с ботом")
+    async def menu_command(self, ctx: FeatureContext, _content: CommandInput):
+        await self.menu(ctx)
+
     @on_callback("news:page", schema="<page:int>")
     async def menu(self, ctx: FeatureContext, page: int = 0):
         if ctx.chat_id != ctx.user_id:

@@ -1,5 +1,6 @@
 """End-to-end Feature dispatch tests."""
 from steward.framework import (
+    CommandInput,
     Feature,
     FeatureContext,
     on_callback,
@@ -14,23 +15,23 @@ class _Echo(Feature):
     received: list[tuple[str, dict]] = []
 
     @subcommand("", description="empty")
-    async def empty(self, ctx: FeatureContext):
+    async def empty(self, ctx: FeatureContext, _content: CommandInput):
         self.received.append(("empty", {}))
 
     @subcommand("greet <name:str>", description="greet")
-    async def greet(self, ctx: FeatureContext, name: str):
+    async def greet(self, ctx: FeatureContext, _content: CommandInput, name: str):
         self.received.append(("greet", {"name": name}))
 
     @subcommand("add <a:int> <b:int>", description="add")
-    async def add(self, ctx: FeatureContext, a: int, b: int):
+    async def add(self, ctx: FeatureContext, _content: CommandInput, a: int, b: int):
         self.received.append(("add", {"a": a, "b": b}))
 
     @subcommand("punishment add <coeff:int> <title:rest>", description="multi-literal")
-    async def punishment_add(self, ctx: FeatureContext, coeff: int, title: str):
+    async def punishment_add(self, ctx: FeatureContext, _content: CommandInput, coeff: int, title: str):
         self.received.append(("punishment_add", {"coeff": coeff, "title": title}))
 
     @subcommand("<text:rest>", description="catchall", catchall=True)
-    async def catchall(self, ctx: FeatureContext, text: str):
+    async def catchall(self, ctx: FeatureContext, _content: CommandInput, text: str):
         self.received.append(("catchall", {"text": text}))
 
 
@@ -113,7 +114,7 @@ class _CbFeature(Feature):
         self.received.append({"answer": answer, "id": id})
 
     @subcommand("", description="show")
-    async def show(self, ctx):
+    async def show(self, ctx, _content: CommandInput):
         pass
 
 

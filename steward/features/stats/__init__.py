@@ -21,6 +21,7 @@ from steward.features.stats.service import (
 from steward.features.stats.suggest import suggest_chart
 from steward.features.stats.timeline import timeline_report
 from steward.framework import (
+    CommandInput,
     Button,
     Feature,
     FeatureContext,
@@ -101,7 +102,7 @@ class StatsFeature(Feature):
         return await suggest_chart(ctx, scope or ("chat" if ctx.chat_id < 0 else "me"), period, self.available_to)
 
     @subcommand("", description="Открыть статистику")
-    async def show(self, ctx: FeatureContext):
+    async def show(self, ctx: FeatureContext, _content: CommandInput):
         text, kb = await self._build_main(
             ctx, Scope.CHAT, Period.DAY, 0, ctx.chat_id
         )

@@ -54,6 +54,21 @@ class TestFeatureRequestView:
 
 
 class TestFeatureRequestEdit:
+    async def test_edited_caption_updates_the_same_request(self, telegram_command):
+        photo = {"photo": [{"file_id": "image", "file_unique_id": "id", "width": 80, "height": 80}]}
+        ctx, _ = telegram_command("fr", current=photo, args="первая  строка\nвторая")
+        feature = FeatureRequestFeature()
+        feature.repository = ctx.repository
+        assert await feature.chat(ctx)
+        request, = ctx.repository.db.feature_requests
+        assert request.text == "первая  строка\nвторая"
+
+        edited, _ = telegram_command("featurerequest", current=photo, args="уточнение\nи пример")
+        edited.repository = ctx.repository
+        assert await feature.message_edited(edited)
+        assert request.text == "уточнение\nи пример"
+        assert len(ctx.repository.db.feature_requests) == 1
+
     async def test_marks_done(self):
         repo = make_repository()
         repo.db.feature_requests = [_fr(1, "тёмная тема")]

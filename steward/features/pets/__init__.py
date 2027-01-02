@@ -1,4 +1,4 @@
-from steward.framework import Button, Feature, FeatureContext, Keyboard, subcommand
+from steward.framework import CommandInput, Button, Feature, FeatureContext, Keyboard, subcommand
 from steward.helpers.webapp import get_webapp_deep_link
 
 
@@ -7,7 +7,7 @@ class PetsFeature(Feature):
     description = "Чистые лапки — уход за питомцами"
 
     @subcommand("", description="Открыть домик")
-    async def open_home(self, ctx: FeatureContext):
+    async def open_home(self, ctx: FeatureContext, _content: CommandInput):
         url = get_webapp_deep_link(ctx.bot, "pets")
         if not url:
             await ctx.reply("Ссылка на мини-приложение пока недоступна.")

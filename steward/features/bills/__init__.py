@@ -27,6 +27,7 @@ from steward.data.models.bill_v2 import (
     UNKNOWN_PERSON_ID,
 )
 from steward.framework import (
+    CommandInput,
     Button,
     Feature,
     FeatureContext,
@@ -366,7 +367,7 @@ class BillsFeature(Feature):
             tg.code("/bills chat <alias>"), " · Удалить: ", tg.code("/bills chat remove <alias>"),
         ))
 
-    async def _bind_via_reply(self, ctx: FeatureContext, nick: str, *, self_bind: bool):
+    async def _bind_via_reply(self, ctx: FeatureContext, content: CommandInput, nick: str, *, self_bind: bool):
         if self._is_dm(ctx.chat_id, ctx.user_id):
             await ctx.reply("Эта команда работает только в групповых чатах.")
             return
@@ -377,18 +378,14 @@ class BillsFeature(Feature):
             await ctx.reply("Ник без пробелов — одно слово.")
             return
 
-        target_user = None
-        if self_bind:
-            target_user = ctx.message.from_user if ctx.message else None
-        else:
-            reply = (ctx.message.reply_to_message if ctx.message else None)
-            if reply is None:
-                await ctx.reply(
-                    "Это работает ответом на сообщение того, кого хочешь привязать.\n"
-                    "Если речь о тебе самом — `/bills iam <ник>`."
-                )
-                return
-            target_user = reply.from_user
+        source = content.current if self_bind else content.reply
+        if source is None:
+            await ctx.reply(
+                "Это работает ответом на сообщение того, кого хочешь привязать.\n"
+                "Если речь о тебе самом — `/bills iam <ник>`."
+            )
+            return
+        target_user = source.message.from_user
         if target_user is None:
             await ctx.reply("Не вижу автора сообщения.")
             return
@@ -643,19 +640,19 @@ class BillsFeature(Feature):
     # -- Subcommands --
 
     @subcommand("", description="Список открытых счетов и долгов")
-    async def cmd_list(self, ctx: FeatureContext):
+    async def cmd_list(self, ctx: FeatureContext, _content: CommandInput):
         await self._show_overview(ctx, all_mode=False)
 
     @subcommand("all", description="Все счета (открытые + закрытые)")
-    async def cmd_list_all(self, ctx: FeatureContext):
+    async def cmd_list_all(self, ctx: FeatureContext, _content: CommandInput):
         await self._show_overview(ctx, all_mode=True)
 
     @subcommand("history", description="История моих переводов")
-    async def cmd_history(self, ctx: FeatureContext):
+    async def cmd_history(self, ctx: FeatureContext, _content: CommandInput):
         await self.paginate(ctx, "bills_history", metadata="all")
 
     @subcommand("help", description="Справка")
-    async def cmd_help(self, ctx: FeatureContext):
+    async def cmd_help(self, ctx: FeatureContext, _content: CommandInput):
         await ctx.reply(
             "📖 *Справка /bills*\n\n"
             "*Счета и платежи*\n"
@@ -684,7 +681,7 @@ class BillsFeature(Feature):
         )
 
     @subcommand("details", description="Мои реквизиты для переводов")
-    async def cmd_payment_details(self, ctx: FeatureContext):
+    async def cmd_payment_details(self, ctx: FeatureContext, _content: CommandInput):
         if not self._is_dm(ctx.chat_id, ctx.user_id):
             await ctx.reply(
                 "Реквизиты не показываю в общем чате. Открой настройку в приложении или напиши /bills details в личке.",
@@ -709,6 +706,7 @@ class BillsFeature(Feature):
     async def cmd_payment_details_set(
         self,
         ctx: FeatureContext,
+        _content: CommandInput,
         payment_details: str,
     ):
         if not self._is_dm(ctx.chat_id, ctx.user_id):
@@ -754,19 +752,19 @@ class BillsFeature(Feature):
         )
 
     @subcommand("<bill_id:int>", description="Посмотреть счёт")
-    async def cmd_view(self, ctx: FeatureContext, bill_id: int):
+    async def cmd_view(self, ctx: FeatureContext, _content: CommandInput, bill_id: int):
         await self._show_bill(ctx, bill_id)
 
     @subcommand("add", description="Создать счёт (запросит название)")
-    async def cmd_add_no_name(self, ctx: FeatureContext):
+    async def cmd_add_no_name(self, ctx: FeatureContext, _content: CommandInput):
         await self._start_create(ctx, name="")
 
     @subcommand("add <name:rest>", description="Создать счёт с названием")
-    async def cmd_add(self, ctx: FeatureContext, name: str):
+    async def cmd_add(self, ctx: FeatureContext, _content: CommandInput, name: str):
         await self._start_create(ctx, name=name.strip())
 
     @subcommand("pay <amount:float> <target:rest>", description="Я перевёл @user — pending до его подтверждения")
-    async def cmd_pay(self, ctx: FeatureContext, amount: float, target: str):
+    async def cmd_pay(self, ctx: FeatureContext, _content: CommandInput, amount: float, target: str):
         target = target.strip()
         if not target:
             await ctx.reply("Формат: /bills pay 100 @username\nили: /bills pay 50.50 Имя")
@@ -791,7 +789,7 @@ class BillsFeature(Feature):
         )
 
     @subcommand("got <amount:float> <target:rest>", description="@user перевёл мне — auto-confirm")
-    async def cmd_got(self, ctx: FeatureContext, amount: float, target: str):
+    async def cmd_got(self, ctx: FeatureContext, _content: CommandInput, amount: float, target: str):
         target = target.strip()
         if not target:
             await ctx.reply("Формат: /bills got 100 @username")
@@ -814,7 +812,7 @@ class BillsFeature(Feature):
         )
 
     @subcommand("alias <text:rest>", description="Псевдоним: имя = псевдоним")
-    async def cmd_alias(self, ctx: FeatureContext, text: str):
+    async def cmd_alias(self, ctx: FeatureContext, _content: CommandInput, text: str):
         text = text.strip()
         if not text:
             await ctx.reply("Формат: /bills alias Лёша = Алексей")
@@ -853,14 +851,14 @@ class BillsFeature(Feature):
     # -- Per-chat nicknames --
 
     @subcommand("nicks", description="Список кличек этого чата")
-    async def cmd_nicks(self, ctx: FeatureContext):
+    async def cmd_nicks(self, ctx: FeatureContext, _content: CommandInput):
         await self._show_nicks(ctx)
 
     @subcommand(
         "nick <text:rest>",
         description="Кличка для чата: ник = @user или ник = Имя",
     )
-    async def cmd_nick(self, ctx: FeatureContext, text: str):
+    async def cmd_nick(self, ctx: FeatureContext, _content: CommandInput, text: str):
         text = text.strip()
         if not text:
             await ctx.reply(
@@ -882,21 +880,21 @@ class BillsFeature(Feature):
         "bind <nick:rest>",
         description="Ответом на сообщение: «/bills bind <ник>» — связать автора и сохранить кличку",
     )
-    async def cmd_bind(self, ctx: FeatureContext, nick: str):
-        await self._bind_via_reply(ctx, nick.strip(), self_bind=False)
+    async def cmd_bind(self, ctx: FeatureContext, content: CommandInput, nick: str):
+        await self._bind_via_reply(ctx, content, nick.strip(), self_bind=False)
 
     @subcommand(
         "iam <nick:rest>",
         description="«я в этом чате — Х»: ставит кличку себе и привязывается",
     )
-    async def cmd_iam(self, ctx: FeatureContext, nick: str):
-        await self._bind_via_reply(ctx, nick.strip(), self_bind=True)
+    async def cmd_iam(self, ctx: FeatureContext, content: CommandInput, nick: str):
+        await self._bind_via_reply(ctx, content, nick.strip(), self_bind=True)
 
     @subcommand(
         "chat <alias:rest>",
         description="Алиас текущего чата (использовать в лс: «из <alias>»)",
     )
-    async def cmd_chat_alias(self, ctx: FeatureContext, alias: str):
+    async def cmd_chat_alias(self, ctx: FeatureContext, _content: CommandInput, alias: str):
         alias = alias.strip()
         if not alias:
             await self._show_chat_aliases(ctx)
@@ -932,7 +930,7 @@ class BillsFeature(Feature):
             await ctx.reply("Не получилось.")
 
     @subcommand("notify", description="Настройки уведомлений")
-    async def cmd_notify_show(self, ctx: FeatureContext):
+    async def cmd_notify_show(self, ctx: FeatureContext, _content: CommandInput):
         prefs = self.repository.get_bill_notification_prefs(ctx.user_id)
         await ctx.reply(
             f"⚙️ Тихий режим: {prefs.quiet_start}:00–{prefs.quiet_end}:00\n\n"
@@ -943,7 +941,7 @@ class BillsFeature(Feature):
         "notify quiet <start_hour:int> <end_hour:int>",
         description="Тихие часы: /bills notify quiet 22 8",
     )
-    async def cmd_notify_quiet(self, ctx: FeatureContext, start_hour: int, end_hour: int):
+    async def cmd_notify_quiet(self, ctx: FeatureContext, _content: CommandInput, start_hour: int, end_hour: int):
         if not (0 <= start_hour <= 23 and 0 <= end_hour <= 24):
             await ctx.reply("Часы: 0–23 (начало), 0–24 (конец).")
             return

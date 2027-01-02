@@ -2,6 +2,7 @@ import asyncio
 import logging
 
 from steward.framework import (
+    CommandInput,
     Feature,
     FeatureContext,
     ask,
@@ -40,11 +41,11 @@ class StandsFeature(Feature):
     users = collection("users")
 
     @subcommand("", description="Список")
-    async def view(self, ctx: FeatureContext):
+    async def view(self, ctx: FeatureContext, _content: CommandInput):
         await ctx.reply(self._build_list(ctx.chat_id), markdown=False)
 
     @subcommand("add <name:rest>", description="Добавить пользователя")
-    async def add(self, ctx: FeatureContext, name: str):
+    async def add(self, ctx: FeatureContext, _content: CommandInput, name: str):
         stand_name = name.strip()
         if not stand_name:
             raise ValidationArgumentsError()
@@ -69,7 +70,7 @@ class StandsFeature(Feature):
         )
 
     @subcommand("remove <name:rest>", description="Удалить пользователя")
-    async def remove(self, ctx: FeatureContext, name: str):
+    async def remove(self, ctx: FeatureContext, _content: CommandInput, name: str):
         stand_name = name.strip()
         if not stand_name:
             raise ValidationArgumentsError()

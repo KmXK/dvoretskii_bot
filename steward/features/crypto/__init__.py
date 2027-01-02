@@ -12,7 +12,7 @@ from telegram import InputMediaPhoto
 from telegram.error import BadRequest, EndPointNotFound
 
 from steward.data.models.chat_settings import CryptoPreferences
-from steward.framework import Button, Feature, FeatureContext, Keyboard, on_callback, on_message, subcommand, tool
+from steward.framework import CommandInput, Button, Feature, FeatureContext, Keyboard, on_callback, on_message, subcommand, tool
 from steward.framework.types import send_reply_prompt
 from steward.helpers.webapp import get_webapp_deep_link
 
@@ -122,7 +122,7 @@ class CryptoFeature(Feature):
     @subcommand("<symbol:str>", description="График по тикеру или паре, например ETH/BTC")
     @subcommand("<symbol:str> <period:str>", description="Период: 1d, 7d, 30d или 1y")
     @subcommand("<symbol:str> <period:str> <style:str>", description="Вид: line или candles")
-    async def show(self, ctx: FeatureContext, symbol: str | None = None,
+    async def show(self, ctx: FeatureContext, _content: CommandInput, symbol: str | None = None,
                    period: str | None = None, style: str | None = None):
         changes = {}
         if symbol:
@@ -148,7 +148,7 @@ class CryptoFeature(Feature):
             await ctx.reply(str(error) or _UNAVAILABLE)
 
     @subcommand("range <first:str> <last:str>", description="Свой диапазон дат включительно (UTC)")
-    async def show_dates(self, ctx, first, last):
+    async def show_dates(self, ctx, _content: CommandInput, first, last):
         try:
             changes = date_range(first, last)
             async with self._selection(ctx.repository, ctx.chat_id, changes) as (choice, snapshot):

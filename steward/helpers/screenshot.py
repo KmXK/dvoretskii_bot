@@ -183,7 +183,7 @@ class ScreenshotContent:
             parts.append(self.media(poll.get("explanation_media") or {}))
         return "".join(parts)
 
-    def message(self, source: Message):
+    def message(self, source: Message, *, caption: str | None = None):
         data = source.to_dict()
         rich = data.get("rich_message")
         if rich:
@@ -191,7 +191,7 @@ class ScreenshotContent:
         elif source.poll:
             body = self.poll(data["poll"])
         else:
-            text = source.text_html or source.caption_html
+            text = escape(caption) if caption is not None else source.text_html or source.caption_html
             media = self.media(data)
             paragraph = f"<p>{text}</p>" if text else ""
             body = paragraph + media if source.show_caption_above_media else media + paragraph

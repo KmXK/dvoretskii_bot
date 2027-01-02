@@ -7,7 +7,7 @@ from pathlib import Path
 
 from telegram import InputFile
 
-from steward.framework import Feature, FeatureContext, subcommand
+from steward.framework import CommandInput, Feature, FeatureContext, subcommand
 from steward.helpers.ai import TAROT_PROMPT, YandexModelTypes, make_text_stream
 from steward.helpers.media import run_ffmpeg
 from steward.helpers.tg_streaming import stream_reply
@@ -130,11 +130,11 @@ class TarotFeature(Feature):
     ]
 
     @subcommand("", description="Гадание без вопроса")
-    async def default(self, ctx: FeatureContext):
+    async def default(self, ctx: FeatureContext, _content: CommandInput):
         await self._divine(ctx, "расскажи про мою судьбу", show_question=False)
 
     @subcommand("<question:rest>", description="Гадание с вопросом")
-    async def with_question(self, ctx: FeatureContext, question: str):
+    async def with_question(self, ctx: FeatureContext, _content: CommandInput, question: str):
         await self._divine(ctx, question.strip(), show_question=True)
 
     async def _divine(self, ctx: FeatureContext, question: str, show_question: bool):

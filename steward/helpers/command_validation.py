@@ -30,61 +30,50 @@ def validate_arguments(
     return {k: v.strip() if v is not None else v for k, v in match.groupdict().items()}
 
 
-class ValidationResult:
-    def __init__(self, is_valid: bool, args: dict[str, str] | None = None) -> None:
-        self.is_valid = is_valid
-        self.args = args
-
-    def __bool__(self):
-        return self.is_valid
-
-    def __repr__(self) -> str:
-        return f"ValidationResult({self.is_valid}, {self.args})"
-
-
 class ValidationArgumentsError(BaseException):
     pass
 
 
-def validate_command_msg(
-    update: Update,
-    command: str | list[str],
-    argument_regex: re.Pattern | str | None = None,
-) -> ValidationResult:
-    if isinstance(command, list):
-        for c in command:
-            if result := validate_command_msg(update, c, argument_regex):
-                return result
-        return ValidationResult(False)
+_CAPTION_COMMAND = re.compile(r"^/[a-zA-Z0-9_]+(?:@[a-zA-Z0-9_]+)?(?=\s|$)")
+_QUOTED = {"code", "pre", "blockquote", "expandable_blockquote"}
 
-    # скопировал из исходником CommandHandler для модуля телеграма
-    # проверяет корректность имени команды
-    # в форматах /command и /command@bot
-    if isinstance(update, Update) and update.effective_message:
-        message = update.effective_message
 
-        if (
-            message.entities
-            and message.entities[0].type == MessageEntity.BOT_COMMAND
-            and message.entities[0].offset == 0
-            and message.text
-            and message.get_bot()
-        ):
-            token = message.text[:message.entities[0].length]
-            if not matches_command(token, f"/{command}", message.get_bot()):
-                return ValidationResult(False)
+def caption_token(caption: str | None) -> str | None:
+    """Some Telegram captions arrive without bot_command entities."""
+    if isinstance(caption, str) and (match := _CAPTION_COMMAND.match(caption)):
+        return match[0]
+    return None
 
-            if argument_regex is not None:
-                args = validate_arguments(
-                    message.text[message.entities[0].length :],
-                    argument_regex,
-                )
-                if args is None:
-                    raise ValidationArgumentsError()
-                return ValidationResult(True, args)
 
-            return ValidationResult(True)
-    return ValidationResult(False)  # не команда
+def command_token(message) -> str | None:
+    """Recognize only the command on this message, including its optional @target."""
+    body = message.text or message.caption
+    if not isinstance(body, str) or not body.startswith("/"):
+        return None
+    entities = message.entities if message.text else message.caption_entities
+    if any(e.offset == 0 and e.type in _QUOTED for e in entities or ()):
+        return None
+    if message.text:
+        for entity in entities or ():
+            if entity.offset == 0 and entity.type == MessageEntity.BOT_COMMAND:
+                return body[:entity.length]
+        return None
+    return caption_token(body)
+
+
+def command_body(message, commands: list[str]) -> str | None:
+    """Return the raw argument tail, including line breaks. Empty is a valid invocation."""
+    token = command_token(message)
+    if not token or (not message.text and message.forward_origin):
+        return None
+    if not any(matches_command(token, f"/{cmd}", message.get_bot()) for cmd in commands):
+        return None
+    return (message.text or message.caption)[len(token):].strip()
+
+
+def validate_command_msg(update: Update, command: str | list[str]) -> bool:
+    message = update.effective_message
+    return bool(message and command_body(message, [command] if isinstance(command, str) else command) is not None)
 
 
 def validate_admin(update: Update, repository: Repository):

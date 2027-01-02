@@ -60,6 +60,7 @@ class FeatureMap:
         self.by_key = {entry.key: entry for entry in ENTRIES}
         self.aliases = {}
         self.tools = {}
+        self.commands = set()
         self.descriptions = {key: game.description for key, game in WEB_GAMES.items()}
         for entry in ENTRIES:
             module, _, name = entry.target.rpartition(".")
@@ -72,6 +73,8 @@ class FeatureMap:
             attrs = {t.id: n.value.value for n in cls.body if isinstance(n, ast.Assign)
                      and isinstance(n.value, ast.Constant) for t in n.targets if isinstance(t, ast.Name)}
             self.descriptions[entry.key] = attrs.get("description") or ast.get_docstring(cls) or ast.get_docstring(tree) or ""
+            if attrs.get("command"):
+                self.commands.add(entry.key)
             for alias in (module.rsplit(".", 1)[-1], attrs.get("command"), name):
                 if alias:
                     self.aliases.setdefault(alias.lower(), entry.key)
@@ -111,6 +114,8 @@ class FeatureMap:
         if not selected:
             # Unknown or currently indirect coverage: use the full suite.
             return [ROOT / "tests"]
+        if key in self.commands:
+            selected.add(ROOT / "tests/test_command_input.py")
         if entry and entry.http:
             selected.add(ROOT / "tests/test_feature_http.py")
         if self.tools.get(key):
@@ -120,6 +125,9 @@ class FeatureMap:
 
     def describe(self, key):
         print(f"{key} — {self.descriptions[key]}")
+        if key in self.commands:
+            print("@subcommand принимает (self, ctx, content: CommandInput, ...). "
+                  "Проверь команду в подписи, ответ на вложение и оба источника вместе. См. FEATURES.md.")
         if tools := self.tools.get(key):
             print("Инструменты агента —", ", ".join(tools))
         modules = self.modules(key)

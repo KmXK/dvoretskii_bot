@@ -5,6 +5,7 @@ import time
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from telegram import MessageEntity, Update
 from telegram.ext import ApplicationBuilder
 from telegram.request import BaseRequest
@@ -129,6 +130,47 @@ async def make_bot(mock_request: MockRequest | None = None):
 # Context factories
 # ---------------------------------------------------------------------------
 
+@pytest.fixture
+async def telegram_command(monkeypatch):
+    """Build a real Telegram update with the command in text or in a media caption."""
+    from steward.session import session_registry
+
+    monkeypatch.setattr(session_registry, "sessions", {})
+    monkeypatch.setattr(session_registry, "session_last_activity", {})
+    request = MockRequest()
+    bot, app = await make_bot(request)
+
+    def build(name, *, current=None, reply=None, args="", bot_name="testbot", **fields):
+        token = f"/{name}@{bot_name}"
+        body = f"{token} {args}".rstrip()
+        entities = [{"type": "bot_command", "offset": 0, "length": len(token)}]
+        chat = {"id": CHAT_ID, "type": "supergroup"}
+        message = {
+            "message_id": 10, "date": 1, "chat": chat,
+            "from": {"id": DEFAULT_USER_ID, "first_name": "Ваня", "is_bot": False},
+            **fields,
+        }
+        if current:
+            message.update(current, caption=body, caption_entities=entities)
+        else:
+            message.update(text=body, entities=entities)
+        if reply:
+            message["reply_to_message"] = {
+                "message_id": 9, "date": 1, "chat": chat,
+                "from": {"id": 7, "first_name": "Маша", "is_bot": False},
+                **reply,
+            }
+        ctx = make_context(name, bot=bot)
+        ctx.update = Update.de_json({"update_id": 1, "message": message}, bot)
+        ctx.message = ctx.update.message
+        return ctx, request
+
+    try:
+        yield build
+    finally:
+        await app.shutdown()
+
+
 def _make_message_mock(
     text: str,
     is_command: bool,
@@ -139,6 +181,12 @@ def _make_message_mock(
     message = MagicMock()
     message.text = text
     message.caption = None
+    message.caption_entities = ()
+    message.media_group_id = None
+    message.effective_attachment = None
+    message.audio = message.voice = message.video = message.video_note = None
+    message.animation = message.sticker = message.live_photo = None
+    message.has_protected_content = message.has_media_spoiler = False
     message.photo = ()
     message.document = None
     message.message_thread_id = None

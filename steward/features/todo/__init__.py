@@ -3,6 +3,7 @@ from typing import Literal
 from steward.data.models.reward import Reward
 from steward.features.todo.service import Todos
 from steward.framework import (
+    CommandInput,
     INITIATOR_ONLY,
     Feature,
     FeatureContext,
@@ -80,11 +81,11 @@ class TodoFeature(Feature):
 
     @subcommand("", description="Список")
     @subcommand("list", description="Список")
-    async def list_default(self, ctx: FeatureContext):
+    async def list_default(self, ctx: FeatureContext, _content: CommandInput):
         await self.paginate(ctx, "todos", metadata=str(ctx.chat_id))
 
     @subcommand("done <id:int>", description="Отметить выполненным")
-    async def done(self, ctx: FeatureContext, id: int):
+    async def done(self, ctx: FeatureContext, _content: CommandInput, id: int):
         todo, changed = await self._tasks(ctx).set_done(id, True)
         if not changed:
             await ctx.reply("Событие уже завершено" if todo else "Событие не найдено")
@@ -100,11 +101,11 @@ class TodoFeature(Feature):
         )
 
     @subcommand("remove <id:int>", description="Удалить")
-    async def remove(self, ctx: FeatureContext, id: int):
+    async def remove(self, ctx: FeatureContext, _content: CommandInput, id: int):
         await ctx.reply(await self.todo_remove(ctx, id), markdown=False)
 
     @subcommand("<text:rest>", description="Добавить событие", catchall=True)
-    async def add(self, ctx: FeatureContext, text: str):
+    async def add(self, ctx: FeatureContext, _content: CommandInput, text: str):
         await ctx.reply(await self.todo_add(ctx, text))
 
     @on_callback(

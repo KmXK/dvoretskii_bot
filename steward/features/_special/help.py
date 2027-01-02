@@ -2,7 +2,7 @@ from datetime import date, timedelta
 
 from steward.features.catalog import ENTRIES, SECTIONS, WEB_GAMES
 from steward.features.settings import SettingsFeature, service
-from steward.framework import Button, Keyboard, Feature, FeatureContext, on_callback, on_init, subcommand, tool
+from steward.framework import CommandInput, Button, Keyboard, Feature, FeatureContext, on_callback, on_init, subcommand, tool
 from steward.handlers.handler import Handler
 
 
@@ -64,13 +64,18 @@ class HelpFeature(Feature):
         super().__init__()
         self._handlers = handlers
 
+    @property
+    def _listed_handlers(self) -> list[Handler]:
+        # The registry appends handlers after construction, including /help itself.
+        return [h for h in self._handlers if h.listed_in_menu]
+
     @tool
     async def chat_features(self, ctx):
         """Какие функции и инструменты доступны автору в этом чате с учётом настроек и прав."""
         from steward.features.registry import CAPABILITY_LABELS, feature_group_primary, feature_slug
 
         result = {}
-        for feature in self._handlers:
+        for feature in self._listed_handlers:
             if not feature.capability or feature_group_primary(type(feature)) != type(feature):
                 continue
             if not feature.available_to(ctx):
@@ -87,8 +92,8 @@ class HelpFeature(Feature):
     async def command_help(self, ctx, command: str = ""):
         """Справка по команде или список доступных команд. Подскажи ручной вызов, если нужной операции нет."""
         if not command:
-            return _build_overview(self._handlers, ctx)
-        handler = _find_handler(self._handlers, command)
+            return _build_overview(self._listed_handlers, ctx)
+        handler = _find_handler(self._listed_handlers, command)
         if handler is None or not handler.available_to(ctx):
             return f"Команда {command!r} не найдена"
         return handler.help() or f"У команды {command!r} нет описания"
@@ -105,7 +110,7 @@ class HelpFeature(Feature):
 
         cards = {i["key"]: i for i in items}
         result = {}
-        for handler in self._handlers:
+        for handler in self._listed_handlers:
             if not isinstance(handler, Feature) or feature_group_primary(type(handler)) != type(handler):
                 continue
             key = feature_slug(type(handler))
@@ -212,6 +217,9 @@ class HelpFeature(Feature):
         await self._show(ctx, "\n\n".join(lines), rows)
 
     @subcommand("", description="Разделы справки")
+    async def overview_command(self, ctx: FeatureContext, _content: CommandInput):
+        await self.overview(ctx)
+
     @on_callback("help:home")
     async def overview(self, ctx: FeatureContext):
         groups = {"base": "Основные команды", **SECTIONS}
@@ -240,7 +248,7 @@ class HelpFeature(Feature):
         await self._show(ctx, SECTIONS.get(section, "Основные команды"), self._commands(items))
 
     @subcommand("<command:rest>", description="Поиск по команде или описанию")
-    async def lookup(self, ctx, command: str):
+    async def lookup(self, ctx, _content: CommandInput, command: str):
         query = command.strip().split("@", 1)[0].casefold()
         items = [i for i, _ in self._catalog(ctx, include_disabled=True).values()]
         found = service.find_cards(items, query)

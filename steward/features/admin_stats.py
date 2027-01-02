@@ -6,16 +6,17 @@ from pyrate_limiter import BucketFullException
 from telegram import InputFile
 from telegram.error import BadRequest, EndPointNotFound, TelegramError
 
-from steward.framework import Feature, FeatureContext, on_message
+from steward.framework import CommandInput, Feature, FeatureContext, on_message, subcommand
 from steward.framework import text as tg
 from steward.framework.access import can_analyze
 from steward.helpers.admin_agent import ADMIN_REQUIRED
 from steward.helpers.ai_address import BUTLER_ADDRESS
 from steward.helpers.analytics_chart import ChartReport
 from steward.helpers.analytics_tables import visible_report_text
+from steward.helpers.command_validation import command_body, command_token
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.stats_agent import TableReport, answer_stats_question
-from steward.helpers.tg_update_helpers import local_reply, matches_command
+from steward.helpers.tg_update_helpers import local_reply
 from steward.helpers.tg_streaming import send_thinking_placeholder, typing_status
 
 logger = logging.getLogger(__name__)
@@ -147,10 +148,7 @@ def _report_lines(blocks):
             yield _rich_text(block["text"])
 
 
-def agent_question(msg, bot) -> str | None:
-    if not msg or not msg.text:
-        return None
-    previous = local_reply(msg)
+def _report_question(previous, bot, question: str) -> str | None:
     if previous and previous.from_user and previous.from_user.id == bot.id:
         quoted = previous.text or previous.caption
         if not quoted:
@@ -158,12 +156,17 @@ def agent_question(msg, bot) -> str | None:
             if blocks and _rich_text(blocks[0].get("text")) == _REPORT:
                 quoted = "\n".join(_report_lines(blocks))[:6000]
         if isinstance(quoted, str) and quoted.startswith(_REPORT + "\n"):
-            return f"Предыдущий отчёт: {quoted}\nВопрос: {msg.text}"
-    parts = msg.text.split(maxsplit=1)
-    if not parts:
+            return f"Предыдущий отчёт: {quoted}\nВопрос: {question}"
+    return None
+
+
+def agent_question(msg, bot) -> str | None:
+    if not msg or (not msg.text and (msg.forward_origin or not command_token(msg))):
         return None
-    if matches_command(parts[0], "/agent", bot):
-        return parts[1] if len(parts) == 2 else ""
+    if report := _report_question(local_reply(msg), bot, msg.text or msg.caption):
+        return report
+    if (question := command_body(msg, ["agent"])) is not None or not msg.text:
+        return question
     address = BUTLER_ADDRESS.match(msg.text)
     if not address:
         return None
@@ -174,7 +177,15 @@ def agent_question(msg, bot) -> str | None:
 class AdminStatsFeature(Feature):
     """Обрабатывает запрос администратора к аналитике и продолжение отчёта."""
 
+    command = "agent"
+    listed_in_menu = False
     excluded_from_ai_router = True
+
+    @subcommand(comment=True)
+    async def ask(self, ctx: FeatureContext, content: CommandInput):
+        previous = content.reply.message if content.reply else None
+        question = content.current.text
+        await deliver_stats(ctx, _report_question(previous, ctx.bot, question) or question)
 
     @on_message
     async def conversation(self, ctx: FeatureContext) -> bool:

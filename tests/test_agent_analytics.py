@@ -17,7 +17,7 @@ from steward.helpers.analytics_python import calculate
 from steward.helpers.analytics_tables import QueryResult, _windows, query_tables
 from steward.helpers.stats_agent import _ZONE
 from steward.metrics.base import MetricSample
-from tests.conftest import DEFAULT_USER_ID, make_text_context
+from tests.conftest import DEFAULT_USER_ID, make_context
 from tests.telegram_markup import visible_text
 
 
@@ -25,7 +25,7 @@ NOW = datetime(2026, 12, 8, 15, 30, tzinfo=_ZONE)
 
 
 def setup():
-    ctx = make_text_context("/agent Построй диаграмму участников", chat_id=DEFAULT_USER_ID)
+    ctx = make_context("agent", "Построй диаграмму участников", chat_id=DEFAULT_USER_ID)
     ctx.bot.do_api_request = AsyncMock()
     ctx.message.reply_text.return_value = AsyncMock()
     ctx.repository.db.admin_ids.add(DEFAULT_USER_ID)

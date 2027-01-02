@@ -6,6 +6,7 @@ from steward.delayed_action.reminder import ReminderDelayedAction, ReminderGener
 from steward.helpers.memory import future
 from steward.features.reminder_dialogue import ReminderDialogue
 from steward.framework import (
+    CommandInput,
     Feature,
     FeatureContext,
     Keyboard,
@@ -31,7 +32,7 @@ class RemindFeature(ReminderDialogue):
     completed_reminders = collection("completed_reminders")
 
     @subcommand("", description="Подсказка по использованию")
-    async def usage(self, ctx: FeatureContext):
+    async def usage(self, ctx: FeatureContext, _content: CommandInput):
         await ctx.reply(
             "Когда и о чём напомнить? Время по Минску.\n\n"
             "/remind через полчаса проверить духовку\n"
@@ -49,11 +50,11 @@ class RemindFeature(ReminderDialogue):
         )
 
     @subcommand("list", description="Список")
-    async def list_(self, ctx: FeatureContext):
+    async def list_(self, ctx: FeatureContext, _content: CommandInput):
         await self._show_list(ctx)
 
     @subcommand("remove <id:int>", description="Удалить")
-    async def remove(self, ctx: FeatureContext, id: int):
+    async def remove(self, ctx: FeatureContext, _content: CommandInput, id: int):
         chat_id = ctx.chat_id
         reminder = self.delayed_actions.find_one(
             lambda a: isinstance(a, ReminderDelayedAction) and a.id == id and a.chat_id == chat_id
@@ -66,7 +67,7 @@ class RemindFeature(ReminderDialogue):
         await ctx.reply(f"🗑 Удалено · {preview_text(reminder.text, 500)}", markdown=False)
 
     @subcommand("move <id:int> <when:rest>", description="Перенести напоминание")
-    async def move(self, ctx: FeatureContext, id: int, when: str):
+    async def move(self, ctx: FeatureContext, _content: CommandInput, id: int, when: str):
         reminder = self.delayed_actions.find_one(
             lambda a: isinstance(a, ReminderDelayedAction) and a.id == id and a.chat_id == ctx.chat_id
         )
@@ -86,7 +87,7 @@ class RemindFeature(ReminderDialogue):
         await self._receipt(ctx, reminder)
 
     @subcommand("edit <id:int> <new_text:rest>", description="Изменить текст")
-    async def edit(self, ctx: FeatureContext, id: int, new_text: str):
+    async def edit(self, ctx: FeatureContext, _content: CommandInput, id: int, new_text: str):
         chat_id = ctx.chat_id
         reminder = self.delayed_actions.find_one(
             lambda a: isinstance(a, ReminderDelayedAction) and a.id == id and a.chat_id == chat_id
@@ -100,21 +101,25 @@ class RemindFeature(ReminderDialogue):
         await ctx.reply(f"✏️ Изменено\n{preview_text(old_text, 500)} → {preview_text(new_text, 500)}", markdown=False)
 
     @subcommand("<args:rest>", description="Создать напоминание", catchall=True)
-    async def add(self, ctx: FeatureContext, args: str):
+    async def add(self, ctx: FeatureContext, content: CommandInput, args: str):
         if args.split(maxsplit=1)[0] in ("remove", "move", "edit", "list"):
             return False
         now = datetime.now(timezone.utc)
-        source = ctx.message.reply_to_message
+        source = content.reply
+        source_text = source.full_text if source else None
+        if content.current.attachments:
+            source = content.current
+            source_text = ""  # Avoid using the command caption itself as the reminder.
         try:
-            generator, text = parse_reminder_request(args, now, source)
+            generator, text = parse_reminder_request(args, now, source_text)
         except ValueError as exc:
-            if self.has_poster(source) or isinstance(exc, MissingReminderClock):
-                if await self.start_reminder(ctx, args, source=source):
+            if content.first_image() or isinstance(exc, MissingReminderClock):
+                if await self.start_reminder(ctx, args, source=content.reply.message if content.reply else None):
                     return
             await ctx.reply(f"{exc}\nМожно также написать «Дворецкий, напомни…».", markdown=False)
             return
 
-        await self.store_reminder(ctx, generator, text, (source or ctx.message).message_id)
+        await self.store_reminder(ctx, generator, text, (source or content.current).message_id)
 
     def _active_reminders(self, chat_id: int):
         return sorted(
@@ -235,7 +240,7 @@ class RemindersFeature(Feature):
         self._proxy: RemindFeature | None = None
 
     @subcommand("", description="Список")
-    async def list_(self, ctx: FeatureContext):
+    async def list_(self, ctx: FeatureContext, _content: CommandInput):
         if self._proxy is None:
             self._proxy = RemindFeature()
             self._proxy.repository = self.repository

@@ -3,9 +3,10 @@ import re
 from os import environ
 
 from steward.features.translate.service import request_translation
-from steward.framework import Feature, FeatureContext, on_message, subcommand
+from steward.framework import CommandInput, Feature, FeatureContext, on_message, subcommand
 from steward.helpers.command_validation import validate_arguments
 from steward.helpers.limiter import Duration, check_limit
+from steward.helpers.tg_update_helpers import local_reply, message_text
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +17,7 @@ _LANG_REGEX = (
     rf"((?P<from_lang>{_LANG}) (?={_LANG}(\s|$)))?"
     rf"(?P<to_lang>{_LANG})"
 )
-_COMMAND_RE = re.compile(_LANG_REGEX + r"( (?P<text>.+))?")
+_COMMAND_RE = re.compile(_LANG_REGEX + r"(\s+(?P<text>.+))?", re.DOTALL)
 _BRACKET_RE = re.compile(r"\[" + _LANG_PAIR + r"\]( (?P<text>.+))?")
 
 
@@ -30,8 +31,8 @@ class TranslateFeature(Feature):
     ]
 
     @subcommand(_COMMAND_RE, description="[<из>] <в> [<текст>]")
-    async def translate_cmd(self, ctx: FeatureContext, **kw):
-        await self._dispatch(ctx, kw)
+    async def translate_cmd(self, ctx: FeatureContext, content: CommandInput, **kw):
+        await self._dispatch(ctx, kw, content.reply.full_text if content.reply else "")
 
     @on_message
     async def bracket_form(self, ctx: FeatureContext) -> bool:
@@ -40,23 +41,21 @@ class TranslateFeature(Feature):
         parsed = validate_arguments(ctx.message.text, _BRACKET_RE)
         if not parsed:
             return False
-        await self._dispatch(ctx, parsed)
+        reply = local_reply(ctx.message)
+        await self._dispatch(ctx, parsed, message_text(reply) if reply else "")
         return True
 
-    async def _dispatch(self, ctx: FeatureContext, parsed: dict):
-        if not parsed.get("text"):
-            reply = ctx.message.reply_to_message if ctx.message else None
-            if reply is None or reply.text is None:
-                await ctx.reply(
-                    "Нужно указать текст для перевода или ответить на сообщение, "
-                    "которое надо перевести."
-                )
-                return
-            parsed["text"] = reply.text
+    async def _dispatch(self, ctx: FeatureContext, parsed: dict, reply_text: str):
+        text = parsed.get("text") or reply_text
+        if not text:
+            await ctx.reply(
+                "Нужно указать текст для перевода или ответить на сообщение, "
+                "которое надо перевести."
+            )
+            return
 
         from_lang = (parsed.get("from_lang") or "").lower() or None
         lang = parsed["to_lang"].lower()
-        text = parsed["text"]
 
         check_limit(self, 20, Duration.MINUTE, name=str(ctx.user_id))
 

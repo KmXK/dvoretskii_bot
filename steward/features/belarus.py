@@ -1,5 +1,5 @@
 from steward.belarus.service import game_for
-from steward.framework import Button, Feature, FeatureContext, Keyboard, subcommand
+from steward.framework import CommandInput, Button, Feature, FeatureContext, Keyboard, subcommand
 from steward.helpers.webapp import get_webapp_deep_link
 
 
@@ -8,7 +8,7 @@ class BelarusFeature(Feature):
     description = "Угадай Беларусь по панорамам"
 
     @subcommand("", description="Открыть игру дня")
-    async def open_game(self, ctx: FeatureContext):
+    async def open_game(self, ctx: FeatureContext, _content: CommandInput):
         url = get_webapp_deep_link(ctx.bot, "belarus")
         if not url:
             await ctx.reply("Ссылка на мини-приложение пока недоступна.")
@@ -19,7 +19,7 @@ class BelarusFeature(Feature):
         )
 
     @subcommand("duel", description="Пригласить соперника в дуэль в этом чате")
-    async def invite(self, ctx: FeatureContext):
+    async def invite(self, ctx: FeatureContext, _content: CommandInput):
         mid, _ = await game_for(ctx.repository).open_match(ctx.repository, "duel", ctx.user_id)
         url = get_webapp_deep_link(ctx.bot, "duel_" + mid)
         if not url:

@@ -7,7 +7,7 @@ from telegram import Message
 
 from steward.features.curse_metric import CurseMetricFeature
 from steward.features.voice_video.transcription import create_transcription_reply
-from steward.framework import Feature, FeatureContext, step, subcommand, wizard
+from steward.framework import CommandInput, Feature, FeatureContext, step, subcommand, wizard
 from steward.helpers.curse_processing import process_transcribed_curse_text
 from steward.helpers.media import fetch_tg_file_to
 from steward.helpers.message_origin import resolve_message_author
@@ -96,18 +96,14 @@ def _resolve_file_id(obj: Any) -> tuple[str, bool] | None:
     return None
 
 
-def _pick_source(message: Message) -> tuple[tuple[str, bool], Any] | None:
-    """Ищем медиа: на самом сообщении → reply → external_reply (форвард-цитата
-    из другого чата). Возвращает ((file_id, is_video_note), source_obj) или None."""
-    candidates = (
-        message,
-        getattr(message, "reply_to_message", None),
-        getattr(message, "external_reply", None),
-    )
-    for candidate in candidates:
-        resolved = _resolve_file_id(candidate)
-        if resolved is not None:
-            return resolved, candidate
+def _pick_source(content: CommandInput) -> tuple[tuple[str, bool], Any] | None:
+    for part in content.sources:
+        if resolved := _resolve_file_id(part.message):
+            return resolved, part.message
+    # Transcription also accepts a recording explicitly quoted from another chat.
+    external = content.current.message.external_reply
+    if resolved := _resolve_file_id(external):
+        return resolved, external
     return None
 
 
@@ -153,7 +149,7 @@ class _AwaitMediaStep(Step):
 class TranscribeFeature(Feature):
     command = "transcribe"
     settings_label = "Ручная транскрибация (/transcribe)"
-    description = "Ручная расшифровка аудио/видео (ответом или сессией)"
+    description = "Расшифровать аудио или видео"
     help_examples = [
         "/transcribe ответом на голосовое — расшифровать его",
         "/transcribe — открыть сессию и потом прислать голос",
@@ -161,56 +157,31 @@ class TranscribeFeature(Feature):
         "/transcribe summary=off — только полный текст",
     ]
 
-    @subcommand("", description="Сессия ожидания медиа, либо reply / attach")
-    async def run(self, ctx: FeatureContext):
-        await self._run_with_options(ctx, full_text=True, summarize=True)
-
-    @subcommand(
-        "<options:rest>",
-        description="full=on|off summary=on|off",
-        catchall=True,
-    )
-    async def run_with_options(self, ctx: FeatureContext, options: str):
-        parsed = _parse_output_options(options)
+    @subcommand(comment=True, description="В подписи к записи или в ответе на неё. Параметры full=on|off summary=on|off")
+    async def run(self, ctx: FeatureContext, content: CommandInput):
+        parsed = _parse_output_options(content.current.text)
         if parsed is None:
             await ctx.reply(_OPTIONS_HELP, markdown=False)
             return
         full_text, summarize = parsed
-        await self._run_with_options(
-            ctx,
-            full_text=full_text,
-            summarize=summarize,
-        )
-
-    async def _run_with_options(
-        self,
-        ctx: FeatureContext,
-        *,
-        full_text: bool,
-        summarize: bool,
-    ):
-        message = ctx.message
-        if message is None:
-            return
-
-        picked = _pick_source(message)
+        message = content.current.message
+        picked = _pick_source(content)
         if picked is not None:
             (file_id, is_video_note), source = picked
-            source_message = source if isinstance(source, Message) else message
-            curse_source_message = source if isinstance(source, Message) else None
+            external = source is message.external_reply
             await self._transcribe(
                 ctx,
                 file_id=file_id,
                 is_video_note=is_video_note,
-                source_message=source_message,
-                curse_source_message=curse_source_message,
+                source_message=message if external else source,
+                curse_source_message=None if external else source,
                 speaker_source=source,
                 full_text=full_text,
                 summarize=summarize,
             )
             return
 
-        if getattr(message, "reply_to_message", None) is not None:
+        if content.reply or content.current.attachments:
             await ctx.reply(_REPLY_HINT, markdown=False)
             return
 

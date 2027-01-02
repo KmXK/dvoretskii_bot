@@ -18,7 +18,7 @@ from steward.framework.types import from_chat_context
 from steward.helpers import admin_agent, ai
 from steward.helpers.stats_agent import _measure, _window, _ZONE, answer_stats_question
 from steward.metrics.base import MetricQueryError, MetricSample
-from tests.conftest import CHAT_ID, DEFAULT_USER_ID, get_reply_text, make_text_context
+from tests.conftest import CHAT_ID, DEFAULT_USER_ID, get_reply_text, make_context
 from tests.telegram_markup import visible_text
 
 
@@ -28,7 +28,7 @@ def reset_agent_limit(monkeypatch):
 
 
 def stats_context(admin=True, chat_id=DEFAULT_USER_ID):
-    ctx = make_text_context("/agent сколько уникальных пользователей пользовались ботом?", chat_id=chat_id)
+    ctx = make_context("agent", "сколько уникальных пользователей пользовались ботом?", chat_id=chat_id)
     ctx.message.reply_text.return_value = AsyncMock()
     ctx.bot.do_api_request = AsyncMock()
     ctx.bot.username = "testbot"
@@ -412,7 +412,8 @@ async def test_python_loop_stops_at_time_limit():
 
 
 @pytest.mark.parametrize("reply_to_report", [True, False])
-async def test_agent_dispatch_stays_read_only_even_with_active_session(monkeypatch, reply_to_report):
+@pytest.mark.parametrize("caption", [False, True])
+async def test_agent_dispatch_stays_read_only_even_with_active_session(monkeypatch, reply_to_report, caption):
     ctx = stats_context(chat_id=DEFAULT_USER_ID)
     ctx.bot.id = 12
     if reply_to_report:
@@ -421,6 +422,9 @@ async def test_agent_dispatch_stays_read_only_even_with_active_session(monkeypat
         ctx.message.text = "/admin remove 27"
     else:
         ctx.message.text = "/agent удали администратора 27"
+    if caption:
+        ctx.message.caption, ctx.message.text = ctx.message.text, None
+        ctx.message.caption_entities, ctx.message.entities = ctx.message.entities, ()
     ctx.repository.db.admin_ids.add(27)
     ctx.repository.save = AsyncMock()
     writable = MagicMock()

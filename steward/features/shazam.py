@@ -2,7 +2,7 @@ import logging
 import tempfile
 from pathlib import Path
 
-from steward.framework import Feature, FeatureContext, subcommand, text as tg
+from steward.framework import CommandInput, Feature, FeatureContext, subcommand, text as tg
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.media import fetch_tg_file_to, run_ffmpeg
 
@@ -36,35 +36,28 @@ def _format_track(track: dict) -> str:
 
 
 def _file_id_from_message(message) -> str | None:
-    if message is None:
-        return None
-    if message.voice:
-        return message.voice.file_id
-    if message.audio:
-        return message.audio.file_id
-    if message.video_note:
-        return message.video_note.file_id
+    if audio := message.voice or message.audio or message.video_note:
+        return audio.file_id
+    if message.document and (message.document.mime_type or "").startswith("audio/"):
+        return message.document.file_id
     return None
 
 
 class ShazamFeature(Feature):
     command = "shazam"
-    description = "Распознать песню по аудио или найти по тексту"
+    description = "Распознать песню по аудио"
     help_examples = [
         "/shazam ответом на голосовое или аудио — распознать песню",
     ]
 
-    @subcommand("", description="Распознать песню (ответом на голосовое/аудио)")
-    async def recognize_cmd(self, ctx: FeatureContext):
-        message = ctx.message
-        if message is None:
-            return
-
-        file_id = _file_id_from_message(message.reply_to_message)
-        if not file_id:
+    @subcommand("", description="Напиши команду в подписи к записи или в ответе на неё")
+    async def recognize_cmd(self, ctx: FeatureContext, content: CommandInput):
+        for part in content.sources:
+            if file_id := _file_id_from_message(part.message):
+                break
+        else:
             await ctx.reply(
-                "Ответь этой командой на голосовое или аудиосообщение, "
-                "либо напиши /shazam название",
+                "Ответь этой командой на голосовое или аудиосообщение либо напиши /shazam в подписи к записи.",
                 markdown=False,
             )
             return

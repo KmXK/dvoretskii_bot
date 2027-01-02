@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-import re
 from dataclasses import dataclass, field
 from datetime import timedelta
 
@@ -13,11 +12,10 @@ from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
 from telethon import errors, functions, types, utils
 from telethon.extensions import html
 
-from steward.framework import Button, Feature, FeatureContext, Keyboard, on_message, subcommand, text
-from steward.helpers.media import album_messages
+from steward.framework import Button, CommandInput, Feature, FeatureContext, Keyboard, subcommand, text
 from steward.helpers.ai import Model, make_text_query
 from steward.helpers.memory import topic_of
-from steward.helpers.tg_update_helpers import local_reply, matches_command, message_text, split_long_message
+from steward.helpers.tg_update_helpers import split_long_message
 
 logger = logging.getLogger(__name__)
 
@@ -50,15 +48,6 @@ def _notices(users):
         length += len(tag) + 1
     if tags:
         yield text.join(text.join(*tags, sep=" "), _START_HINT)
-
-
-def _caption_body(caption, bot):
-    if not caption or not caption.startswith("/"):
-        return None
-    token = caption.split(maxsplit=1)[0]
-    if matches_command(token, "/dmall", bot):
-        return caption[len(token):].strip()
-    return None
 
 
 @dataclass
@@ -130,28 +119,14 @@ async def _prepare(ctx, entries, link):
     batches = []
     resolved = {}
     sections = []
-    for source, body in entries:
-        if source.text or not source.effective_attachment:
-            sections.append((source, body))
+    for part in entries:
+        source = part.message
+        sections.append((source, part.full_text))
+        if not part.attachments:
             continue
-        ids = [source.message_id]
-        if source.media_group_id:
-            album = await album_messages(ctx.client, ctx.chat_id, source.message_id)
-            ids = [item.id for item in album]
-            captions = []
-            for item in album:
-                resolved[item.id] = item
-                caption = body if item.id == source.message_id else item.raw_text
-                if source is ctx.message and item.id != source.message_id:
-                    comment = _caption_body(caption, ctx.bot)
-                    if comment is not None:
-                        if item.id < source.message_id:
-                            return None  # Only the first command in an album sends it.
-                        caption = comment
-                if caption:
-                    captions.append(caption)
-            body = "\n".join(captions)
-        sections.append((source, body))
+        ids = part.message_ids
+        if len(ids) > 1:
+            resolved.update((a.message_id, a.source) for a in part.attachments)
         kind = _media_kind(source)
         if batches and kind in ("visual", "audio", "document") and kind == batches[0].kind:
             combined = list(dict.fromkeys(batches[0].ids + ids))
@@ -318,38 +293,17 @@ class DmAllFeature(Feature):
         "Всем будет видно, кто как проголосовал."
     )
 
-    @on_message
-    async def caption_command(self, ctx: FeatureContext) -> bool:
-        comment = _caption_body(ctx.message.caption, ctx.bot)
-        if comment is None:
-            return False
-        if any(e.offset == 0 and e.type in ("code", "pre", "blockquote", "expandable_blockquote")
-               for e in ctx.message.caption_entities):
-            return False
-        await self._send(ctx, comment)
-        return True
+    album_error = "Не смог получить все вложения. Ничего не разослал."
 
-    @subcommand(re.compile(r".*", re.DOTALL))
-    async def send(self, ctx: FeatureContext):
-        # Keep spaces and line breaks, including after /dmall@botname.
-        await self._send(ctx, ctx.message.text[ctx.message.entities[0].length:].strip())
-
-    async def _send(self, ctx: FeatureContext, comment: str):
+    @subcommand(comment=True)
+    async def send(self, ctx: FeatureContext, content: CommandInput):
         message = ctx.message
         # An ordinary word can be a chat alias. Require an explicit command for mass DMs.
         if (message.forward_origin or message.sender_chat or not message.from_user or message.from_user.is_bot
                 or getattr(ctx.tg_context, "alias_expanded", False) is True):
             return
 
-        reply = local_reply(message)
-        entries = []
-        if reply:
-            original = message_text(reply)
-            if original.strip() or reply.effective_attachment:
-                entries.append((reply, original))
-        if comment or (not message.text and message.effective_attachment):
-            entries.append((message, comment))
-        if not entries:
+        if content.empty:
             return
         if message.chat.type not in ("group", "supergroup"):
             await ctx.reply("Эта команда работает только в групповых чатах.")
@@ -368,17 +322,14 @@ class DmAllFeature(Feature):
             await ctx.reply("Тут некому писать, кроме тебя.")
             return
 
-        link = (reply or message).link
+        link = (content.reply or content.current).message.link
         try:
-            prepared = await _prepare(ctx, entries, link)
+            sections, batches, markup = await _prepare(ctx, content.parts, link)
+            parts = _dm_parts(sections, batches)
         except Exception:
             logger.exception("Could not resolve /dmall attachments for chat %s", ctx.chat_id)
-            await ctx.reply("Не смог получить все вложения. Ничего не разослал.")
+            await ctx.reply(self.album_error)
             return
-        if prepared is None:
-            return
-        sections, batches, markup = prepared
-        parts = _dm_parts(sections, batches)
         poll_message = None
         if await _is_invitation(ctx, sections):
             try:
@@ -387,7 +338,7 @@ class DmAllFeature(Feature):
                 logger.exception("Could not create /dmall poll in chat %s", ctx.chat_id)
                 await ctx.reply("Не смог создать опрос. Ничего не разослал.", reply_to_message_id=message.message_id)
                 return
-        protected = any(source.has_protected_content is True for source, _ in entries)
+        protected = any(part.protected for part in content.parts)
         unreachable = []
         failed = 0
         incomplete = 0

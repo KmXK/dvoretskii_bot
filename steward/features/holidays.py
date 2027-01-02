@@ -10,7 +10,7 @@ from steward.delayed_action.holiday_fetch import (
     fetch_html,
     parse_all_holidays,
 )
-from steward.framework import Feature, FeatureContext, subcommand
+from steward.framework import CommandInput, Feature, FeatureContext, subcommand
 from steward.framework import text as tg
 from steward.helpers.formats import format_lined_list
 
@@ -29,7 +29,7 @@ class HolidaysFeature(Feature):
             logger.info("Scheduled holiday fetch action")
 
     @subcommand("", description="Праздники сегодня")
-    async def show(self, ctx: FeatureContext):
+    async def show(self, ctx: FeatureContext, _content: CommandInput):
         today = date.today().isoformat()
         cache_entry = next(
             (c for c in self.repository.db.holiday_caches if c.date == today),
@@ -71,7 +71,7 @@ class HolidaysFeature(Feature):
         await ctx.reply(tg.join("Праздники сегодня:\n", format_lined_list(holidays)))
 
     @subcommand("refresh", description="Принудительно обновить праздники")
-    async def refresh(self, ctx: FeatureContext):
+    async def refresh(self, ctx: FeatureContext, _content: CommandInput):
         action = next(
             (a for a in self.repository.db.delayed_actions if isinstance(a, HolidayFetchAction)),
             None,

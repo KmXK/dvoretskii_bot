@@ -50,6 +50,15 @@ def test_no_duplicate_commands():
             seen[name] = owner
 
 
+def test_private_analytics_stays_out_of_public_commands():
+    handlers = _assemble_handlers()
+    stats = next(h for h in handlers if h.command == "agent")
+    help_feature = next(h for h in handlers if isinstance(h, HelpFeature))
+    assert _command_entry(stats) is None
+    assert stats not in help_feature._listed_handlers
+    assert help_feature in help_feature._listed_handlers
+
+
 def test_inline_hints_within_telegram_limits():
     """Every command the bot asks Telegram to register must fit the Bot API.
 

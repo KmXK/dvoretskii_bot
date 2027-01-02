@@ -1,7 +1,7 @@
 import os
 import textwrap
 
-from steward.framework import Feature, FeatureContext, paginated, subcommand
+from steward.framework import CommandInput, Feature, FeatureContext, paginated, subcommand
 from steward.helpers.formats import union_lists
 
 
@@ -26,7 +26,7 @@ class LogsFeature(Feature):
         ])
 
     @subcommand("", description="Последние строки лога")
-    async def show(self, ctx: FeatureContext):
+    async def show(self, ctx: FeatureContext, _content: CommandInput):
         if not self.log_file_path:
             await ctx.reply("Логи не настроены")
             return

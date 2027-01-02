@@ -47,11 +47,18 @@ def context(text, chat=CHAT_ID):
     ctx = make_text_context(text, chat_id=chat)
     ctx.bot.id = 1
     ctx.bot.username = "testbot"
+    ctx.message.get_bot.return_value = ctx.bot
     ctx.message.id = 50
     ctx.message.reply_text.return_value.id = 51
     ctx.message.reply_photo.return_value.id = 52
     ctx.repository.chat_settings_for(chat).enabled_capabilities.add("ai")
     return ctx
+
+
+async def dispatch_ai(ctx, agent):
+    feature = ai.AIFeature()
+    feature.agent = agent
+    await Bot([feature, agent], ctx.repository, MagicMock())._dispatch_action(ctx, "chat", None)
 
 
 def attach(msg, caption=None):
@@ -83,7 +90,7 @@ async def test_real_router_sees_caption_or_forwarded_reply_without_history(agent
         return streamed(completion("Красный фон"))
 
     mock_responses(monkeypatch, respond)
-    await Bot([agent], ctx.repository, MagicMock())._dispatch_action(ctx, "chat", None)
+    await dispatch_ai(ctx, agent)
     assert get_reply_text(ctx.message.reply_text) == "Красный фон"
     (payload,) = requests
     parts = payload["input"][-1]["content"]
@@ -94,6 +101,16 @@ async def test_real_router_sees_caption_or_forwarded_reply_without_history(agent
     assert ai_images.fetch_tg_file_to.await_args.args[1] == "original"
     assert any(tool["name"] == "render_image" for tool in payload["tools"])
     ctx.message.reply_photo.assert_not_awaited()
+
+
+async def test_forwarded_ai_caption_does_not_start_a_request(agent):
+    ctx = context("")
+    attach(ctx.message, "/ai что здесь?")
+    ctx.message.forward_origin = SimpleNamespace(type="hidden_user", sender_user_name="Автор")
+    agent.respond = AsyncMock()
+    await dispatch_ai(ctx, agent)
+    agent.respond.assert_not_awaited()
+    ctx.message.reply_text.assert_not_awaited()
 
 
 async def test_recent_photos_bounded_same_topic_prioritize_reply_and_current(agent, photo):
@@ -610,7 +627,7 @@ async def test_video_reaches_agent_as_one_timestamped_sheet(agent, monkeypatch, 
         return streamed(completion("Три сцены"))
 
     mock_responses(monkeypatch, respond)
-    await Bot([agent], ctx.repository, MagicMock())._dispatch_action(ctx, "chat", None)
+    await dispatch_ai(ctx, agent)
     assert get_reply_text(ctx.message.reply_text) == "Три сцены"
     (dest,) = destinations
     assert not dest.parent.exists()
@@ -654,7 +671,7 @@ async def test_video_not_loaded_outside_explicit_request(agent, monkeypatch, kin
             ctx.message.animation = ctx.message.document
         if kind == "disabled":
             ctx.repository.chat_settings_for(CHAT_ID).enabled_capabilities.discard("ai")
-        await Bot([agent], ctx.repository, MagicMock())._dispatch_action(ctx, "chat", None)
+        await dispatch_ai(ctx, agent)
     load.assert_not_awaited()
 
 

@@ -4,7 +4,7 @@ import logging
 from telegram.error import TelegramError
 
 from steward.avatar_watcher import AvatarWatcher
-from steward.framework import Feature, FeatureContext, subcommand
+from steward.framework import CommandInput, Feature, FeatureContext, subcommand
 from steward.group_stories import StoryUnavailable
 
 logger = logging.getLogger(__name__)
@@ -27,11 +27,11 @@ class AvaWatchFeature(GroupStoryCommand):
     description = "История группы при смене аватарки участника"
 
     @subcommand("", description="Формат команды")
-    async def usage(self, ctx: FeatureContext):
+    async def usage(self, ctx: FeatureContext, _content: CommandInput):
         await ctx.reply("Используй /ava_watch имя или /ava_watch @username.", markdown=False)
 
     @subcommand("<name:rest>", chat_admin=True, description="Следить за аватаркой участника")
-    async def watch(self, ctx: FeatureContext, name: str):
+    async def watch(self, ctx: FeatureContext, _content: CommandInput, name: str):
         if not await self.in_supergroup(ctx):
             return
         user = self.repository.find_user_in_chat(name, ctx.chat_id)
@@ -77,7 +77,7 @@ class StoriesTestFeature(GroupStoryCommand):
     description = "Опубликовать тестовую историю группы со своей аватаркой"
 
     @subcommand("", chat_admin=True, description="Опубликовать тестовую историю")
-    async def publish_test(self, ctx: FeatureContext):
+    async def publish_test(self, ctx: FeatureContext, _content: CommandInput):
         if not await self.in_supergroup(ctx):
             return
         try:

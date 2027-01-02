@@ -7,11 +7,12 @@ from steward.bot.context import ChatBotContext
 from steward.features._direct_model import model_request
 from steward.features.admin_stats import AdminStatsFeature, agent_question
 from steward.features.ban import BanEnforcerFeature
+from steward.features.chat_collect import ChatCollectFeature
 from steward.features.silence import SilenceEnforcerFeature
 from steward.features.summarize import SummarizeFeature
 from steward.handlers.handler import Handler
 from steward.helpers.ai_address import mention_question
-from steward.helpers.command_validation import validate_command_msg
+from steward.helpers.command_validation import command_token, validate_command_msg
 from steward.session.session_registry import (
     deactivate_session,
     has_active_session_in_chat,
@@ -54,9 +55,26 @@ def select_route(context, action: str, handlers: list[Handler]) -> Route:
         from steward.features._special.ai_router import AiRouterHandler
 
         target = AiRouterHandler
-    elif agent_question(context.message, context.bot) is None:
-        return Route(handlers, True)
-    else:
+    elif agent_question(context.message, context.bot) is not None:
         target = SummarizeFeature if validate_command_msg(context.update, SummarizeFeature.command) else AdminStatsFeature
+    else:
+        return _ordinary_route(context, handlers)
     permitted = (SilenceEnforcerFeature, BanEnforcerFeature, target)
     return Route([handler for handler in handlers if isinstance(handler, permitted)], False)
+
+
+def _ordinary_route(context: ChatBotContext, handlers: list[Handler]) -> Route:
+    token = command_token(context.message)
+    if not token:
+        return Route(handlers, True)
+
+    # Keep catalog order and session priority. A disabled, forwarded or
+    # foreign-addressed command must never fall through to passive handlers.
+    name = token[1:].partition("@")[0].lower()
+    targets = [h for h in handlers if getattr(h, "command", None) == name or name in getattr(h, "aliases", ())]
+    if not targets:
+        return Route(handlers, True)
+    if not validate_command_msg(context.update, name):
+        targets = []
+    monitors = (ChatCollectFeature, SilenceEnforcerFeature, BanEnforcerFeature)
+    return Route([h for h in handlers if isinstance(h, monitors) or h in targets], True)

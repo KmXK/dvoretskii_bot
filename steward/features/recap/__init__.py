@@ -10,7 +10,7 @@ from steward.features.recap.gallery import load_prints
 from steward.features.recap.render import render_cards
 from steward.features.recap.activity import Activity, Ideas, load_activity, load_rank
 from steward.features.recap.stories import build_stories
-from steward.framework import Feature, FeatureContext, Keyboard, initiator_only, on_callback, on_init, on_message, subcommand
+from steward.framework import CommandInput, Feature, FeatureContext, Keyboard, initiator_only, on_callback, on_init, on_message, subcommand
 from steward.helpers.download_previews import recent_previews
 from steward.helpers.photo_slideshow import try_send_photo_slideshow
 from steward.metrics.base import MetricQueryError
@@ -33,12 +33,15 @@ class RecapFeature(Feature):
 
     @on_message
     async def on_recap_word(self, ctx: FeatureContext) -> bool:
-        if (ctx.message.text or "").strip().casefold() not in {"рекап", "/рекап"}:
+        if (ctx.message.text or ctx.message.caption or "").strip().casefold() not in {"рекап", "/рекап"}:
             return False
         await self.show(ctx)
         return True
 
     @subcommand("", description="Посмотреть личный рекап")
+    async def show_command(self, ctx: FeatureContext, _content: CommandInput):
+        await self.show(ctx)
+
     async def show(self, ctx: FeatureContext):
         message = ctx.message
         if message.from_user is None or message.sender_chat or message.from_user.is_bot:

@@ -19,6 +19,7 @@ from steward.framework.collection import (
     SetCollection,
     collection,
 )
+from steward.framework.command_input import Attachment, CommandInput, MessageContent, album_has_command
 from steward.framework.feature import Feature, on_init, on_message, on_reaction
 from steward.framework.keyboard import Button, Keyboard
 from steward.framework.pagination import paginated

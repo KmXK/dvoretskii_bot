@@ -1,4 +1,4 @@
-from steward.framework import Feature, FeatureContext, collection, subcommand
+from steward.framework import CommandInput, Feature, FeatureContext, collection, subcommand
 
 
 class AdminFeature(Feature):
@@ -30,7 +30,7 @@ class AdminFeature(Feature):
             return None, "Неверный формат: укажи @username или числовой ID"
 
     @subcommand("", description="Список админов")
-    async def view(self, ctx: FeatureContext):
+    async def view(self, ctx: FeatureContext, _content: CommandInput):
         ids = sorted(self.admin_ids.all())
         if not ids:
             await ctx.reply("Админов нет")
@@ -39,7 +39,7 @@ class AdminFeature(Feature):
         await ctx.reply("\n".join(["Админы:", "", *lines]), markdown=False)
 
     @subcommand("add <target:str>", description="Добавить админа (@username или id)")
-    async def add(self, ctx: FeatureContext, target: str):
+    async def add(self, ctx: FeatureContext, _content: CommandInput, target: str):
         user_id, error = self._resolve(target)
         if user_id is None:
             await ctx.reply(error, markdown=False)
@@ -51,7 +51,7 @@ class AdminFeature(Feature):
         await ctx.reply(f"Админ {self._display(user_id)} добавлен", markdown=False)
 
     @subcommand("remove <target:str>", description="Удалить админа (@username или id)")
-    async def remove(self, ctx: FeatureContext, target: str):
+    async def remove(self, ctx: FeatureContext, _content: CommandInput, target: str):
         user_id, error = self._resolve(target)
         if user_id is None:
             await ctx.reply(error, markdown=False)

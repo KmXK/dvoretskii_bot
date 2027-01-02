@@ -1,7 +1,7 @@
 import re
 
 from steward.features.exchange_rates.service import convert_amount
-from steward.framework import Feature, FeatureContext, subcommand, tool
+from steward.framework import CommandInput, Feature, FeatureContext, subcommand, tool
 from steward.helpers.limiter import Duration, check_limit
 
 
@@ -27,7 +27,7 @@ class ExchangeRateFeature(Feature):
         return await convert_amount(from_currency, to_currency, amount)
 
     @subcommand(_PATTERN, description="[<сумма>] [<из>] <в>")
-    async def convert(self, ctx: FeatureContext, to_currency: str, from_currency: str = "BYN", amount: str = "1"):
+    async def convert(self, ctx: FeatureContext, _content: CommandInput, to_currency: str, from_currency: str = "BYN", amount: str = "1"):
         try:
             data = await self.convert_currency(ctx, to_currency, from_currency, float(amount))
         except ValueError as exc:

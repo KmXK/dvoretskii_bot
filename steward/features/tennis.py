@@ -16,6 +16,7 @@ import telegram
 
 from steward.data.models.tennis import TennisMatch, TennisSession
 from steward.framework import (
+    CommandInput,
     Button,
     Feature,
     FeatureContext,
@@ -299,7 +300,7 @@ class TennisFeature(Feature):
     # ── subcommands ──────────────────────────────────────────────────────────
 
     @subcommand("", description="Список последних сессий")
-    async def list_(self, ctx: FeatureContext):
+    async def list_(self, ctx: FeatureContext, _content: CommandInput):
         recent = self._recent_user_sessions(ctx.user_id)
         if not recent:
             await ctx.reply(
@@ -389,11 +390,11 @@ class TennisFeature(Feature):
         await ctx.toast()
 
     @subcommand("start", description="Запустить live-сессию (визард)")
-    async def start_wizard_cmd(self, ctx: FeatureContext):
+    async def start_wizard_cmd(self, ctx: FeatureContext, _content: CommandInput):
         await self.start_wizard("tennis:start", ctx)
 
     @subcommand("start <opponent:rest>", description="Запустить сессию против указанного игрока")
-    async def start_with_opponent(self, ctx: FeatureContext, opponent: str):
+    async def start_with_opponent(self, ctx: FeatureContext, _content: CommandInput, opponent: str):
         user = self._resolve_user(opponent)
         if user is None:
             await ctx.reply(f"Не нашёл игрока «{opponent}». Используй @username или id.", markdown=False)
@@ -404,7 +405,7 @@ class TennisFeature(Feature):
         await self._open_session(ctx, user.id)
 
     @subcommand("serve", description="Переключить первую подачу в активной сессии")
-    async def serve_toggle(self, ctx: FeatureContext):
+    async def serve_toggle(self, ctx: FeatureContext, _content: CommandInput):
         session = self._active_session_for(ctx.user_id, ctx.chat_id)
         if session is None:
             await ctx.reply("Нет активной сессии в этом чате.")
@@ -422,7 +423,7 @@ class TennisFeature(Feature):
         )
 
     @subcommand("streak <n:int>", description="Сколько партий держится первая подача (по умолчанию 2)")
-    async def streak_cmd(self, ctx: FeatureContext, n: int):
+    async def streak_cmd(self, ctx: FeatureContext, _content: CommandInput, n: int):
         session = self._active_session_for(ctx.user_id, ctx.chat_id)
         if session is None:
             await ctx.reply("Нет активной сессии в этом чате.")
@@ -435,7 +436,7 @@ class TennisFeature(Feature):
         await ctx.reply(f"Первая подача переходит каждые {n} парт.")
 
     @subcommand("close", description="Закрыть твою активную сессию")
-    async def close_(self, ctx: FeatureContext):
+    async def close_(self, ctx: FeatureContext, _content: CommandInput):
         session = self._active_session_for(ctx.user_id, ctx.chat_id)
         if session is None:
             await ctx.reply("У тебя нет активных сессий в этом чате.")
@@ -453,19 +454,19 @@ class TennisFeature(Feature):
         )
 
     @subcommand("add", description="Записать прошедшую сессию (импорт истории)")
-    async def add_(self, ctx: FeatureContext):
+    async def add_(self, ctx: FeatureContext, _content: CommandInput):
         await self.start_wizard("tennis:add", ctx)
 
     @subcommand("bulk", description="Массовый импорт истории одним сообщением")
-    async def bulk(self, ctx: FeatureContext):
+    async def bulk(self, ctx: FeatureContext, _content: CommandInput):
         await self.start_wizard("tennis:bulk", ctx)
 
     @subcommand("stats", description="Твоя статистика")
-    async def stats_self(self, ctx: FeatureContext):
+    async def stats_self(self, ctx: FeatureContext, _content: CommandInput):
         await self._render_stats(ctx, ctx.user_id)
 
     @subcommand("stats <opponent:rest>", description="Статистика игрока")
-    async def stats_other(self, ctx: FeatureContext, opponent: str):
+    async def stats_other(self, ctx: FeatureContext, _content: CommandInput, opponent: str):
         user = self._resolve_user(opponent)
         if user is None:
             await ctx.reply(f"Не нашёл игрока «{opponent}».", markdown=False)
@@ -473,7 +474,7 @@ class TennisFeature(Feature):
         await self._render_stats(ctx, user.id)
 
     @subcommand("history", description="История сессий чата (пагинированно)")
-    async def history(self, ctx: FeatureContext):
+    async def history(self, ctx: FeatureContext, _content: CommandInput):
         chat_sessions = self.sessions.filter(chat_id=ctx.chat_id)
         chat_sessions.sort(key=lambda s: s.started_at, reverse=True)
         if not chat_sessions:

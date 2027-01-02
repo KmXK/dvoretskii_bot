@@ -9,6 +9,7 @@ import telegram
 
 from steward.data.models.army import Army
 from steward.framework import (
+    CommandInput,
     Button,
     Feature,
     FeatureContext,
@@ -38,7 +39,7 @@ class ArmyFeature(Feature):
     army = collection("army")
 
     @subcommand("", description="Список армейцев")
-    async def view(self, ctx: FeatureContext):
+    async def view(self, ctx: FeatureContext, _content: CommandInput):
         if not self.army.all():
             await ctx.reply("В армейку никого не добавили")
             return
@@ -54,7 +55,7 @@ class ArmyFeature(Feature):
             await ctx.reply(text, keyboard=fkb, html=True)
 
     @subcommand("add <name:str> <start:str> <end:str>", description="Добавить армейца")
-    async def add(self, ctx: FeatureContext, name: str, start: str, end: str):
+    async def add(self, ctx: FeatureContext, _content: CommandInput, name: str, start: str, end: str):
         try:
             start_ts = _date_to_timestamp(start)
             end_ts = _date_to_timestamp(end)
@@ -66,7 +67,7 @@ class ArmyFeature(Feature):
         await ctx.reply("Добавил человечка")
 
     @subcommand("remove <name:rest>", description="Удалить армейца")
-    async def remove(self, ctx: FeatureContext, name: str):
+    async def remove(self, ctx: FeatureContext, _content: CommandInput, name: str):
         item = self.army.find_by(name=name)
         if item is None:
             await ctx.reply("Человечка с таким именем не существует")

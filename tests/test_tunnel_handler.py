@@ -1,7 +1,9 @@
 """Tests for TunnelFeature: open/close, connect, accept/decline, send, replies, remove."""
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-from telegram import Update
+import pytest
+from telegram import Message, Update
 
 from steward.data.models.chat import Chat
 from steward.data.models.chat_tunnel import ChatTunnel, TunnelMessage
@@ -9,6 +11,7 @@ from steward.data.models.user import User
 from steward.features.tunnel import TunnelFeature
 from steward.framework import FeatureContext
 from tests.conftest import (
+    MockRequest,
     get_reply_text,
     make_bot,
     make_context,
@@ -24,6 +27,16 @@ CHAT_A = -100111
 CHAT_B = -100222
 USER = 777
 ADMIN = 999
+
+
+def _photo(message_id, chat_id=CHAT_A, **fields):
+    return {
+        "message_id": message_id, "date": 1,
+        "chat": {"id": chat_id, "type": "supergroup"},
+        "from": {"id": USER, "first_name": "Юзер", "is_bot": False},
+        "photo": [{"file_id": "photo", "file_unique_id": "img", "width": 42, "height": 42}],
+        **fields,
+    }
 
 
 def base_repo() -> "object":
@@ -217,12 +230,13 @@ class TestSend:
 
         ctx = make_context("tunnel", args="1 смотри какая новость", repo=repo, bot=bot, user_id=USER, chat_id=CHAT_A)
         ctx.client = client
-        ctx.message.reply_to_message = MagicMock(message_id=41, media_group_id="555")
+        ctx.message.reply_to_message = Message.de_json(_photo(41, media_group_id="555"), None)
 
         result = await feature.chat(ctx)
         assert result is True
         bot.copy_messages.assert_awaited_once()
         assert bot.copy_messages.call_args.kwargs["message_ids"] == [41, 42]
+        assert not bot.copy_messages.call_args.kwargs["remove_caption"]
         # Приписанный текст ушёл в шапку перед альбомом.
         header_text = bot.send_message.call_args.kwargs.get("text") or bot.send_message.call_args.args[1]
         assert "смотри какая новость" in header_text
@@ -264,7 +278,7 @@ class TestSendReply:
         bot, _ = await make_bot()
         feature = make_feature(repo, bot)
         ctx = make_context("tunnel", args="1", repo=repo, bot=bot, user_id=USER, chat_id=CHAT_A)
-        ctx.message.reply_to_message = MagicMock(message_id=42, text="исходный текст")
+        ctx.message.reply_to_message = MagicMock(chat=ctx.message.chat, message_id=42, text="исходный текст")
         result = await feature.chat(ctx)
         assert result is True
         recorded = [m for m in repo.db.tunnel_messages if m.tunnel_id == 1]
@@ -274,14 +288,22 @@ class TestSendReply:
         # Back-reply из другого чата должен целиться в исходное сообщение.
         assert recorded[0].src_msg_id == 42
 
-    async def test_reply_media_forwarded(self):
+    @pytest.mark.parametrize("comment", ["", "смотри"])
+    async def test_reply_media_forwarded(self, comment):
         repo = self._repo_with_tunnel()
-        bot, _ = await make_bot()
+        request = MockRequest()
+        bot, app = await make_bot(request)
         feature = make_feature(repo, bot)
-        ctx = make_context("tunnel", args="1", repo=repo, bot=bot, user_id=USER, chat_id=CHAT_A)
-        ctx.message.reply_to_message = MagicMock(message_id=42, text=None)  # медиа
-        result = await feature.chat(ctx)
-        assert result is True
+        ctx = make_context("tunnel", args=f"1 {comment}".strip(), repo=repo, bot=bot, user_id=USER, chat_id=CHAT_A)
+        ctx.message.reply_to_message = Message.de_json(_photo(42, caption="original"), bot)
+        try:
+            assert await feature.chat(ctx)
+        finally:
+            await app.shutdown()
+        headers = [p["text"] for method, p in request.calls if method == "sendMessage"]
+        assert len(headers) == 1 and headers[0].splitlines()[1:] == ([comment] if comment else [])
+        copies = [p for method, p in request.calls if method == "copyMessage"]
+        assert len(copies) == 1 and copies[0]["message_id"] == 42 and "caption" not in copies[0]
         recorded = [m for m in repo.db.tunnel_messages if m.tunnel_id == 1]
         # Медиа идёт двумя сообщениями (шапка + контент) — маппинг на оба, чтобы
         # реплай и на шапку, и на медиа уходил обратно в туннель.
@@ -300,12 +322,23 @@ class TestSendReply:
         assert repo.db.tunnel_messages == []
         assert "ответьте" in reply_of(ctx).lower() or "reply" in reply_of(ctx).lower()
 
+    async def test_foreign_reply_is_never_copied(self):
+        repo = self._repo_with_tunnel()
+        ctx = make_context("tunnel", args="1", repo=repo, user_id=USER, chat_id=CHAT_A)
+        ctx.message.reply_to_message = Message.de_json(_photo(42, CHAT_B), None)
+        ctx.bot.copy_message = AsyncMock()
+        ctx.bot.send_message = AsyncMock()
+        assert await make_feature(repo, ctx.bot).chat(ctx)
+        assert "ответьте" in reply_of(ctx).lower()
+        ctx.bot.copy_message.assert_not_awaited()
+        ctx.bot.send_message.assert_not_awaited()
+
     async def test_reply_unknown_tunnel(self):
         repo = self._repo_with_tunnel()
         bot, _ = await make_bot()
         feature = make_feature(repo, bot)
         ctx = make_context("tunnel", args="99", repo=repo, bot=bot, user_id=USER, chat_id=CHAT_A)
-        ctx.message.reply_to_message = MagicMock(message_id=42, text="x")
+        ctx.message.reply_to_message = MagicMock(chat=ctx.message.chat, message_id=42, text="x")
         await feature.chat(ctx)
         assert "не найден" in reply_of(ctx)
         assert repo.db.tunnel_messages == []
@@ -335,7 +368,7 @@ class TestSendReply:
 
         ctx = make_context("tunnel", args="1", repo=repo, bot=bot, user_id=USER, chat_id=CHAT_A)
         ctx.client = client
-        ctx.message.reply_to_message = MagicMock(message_id=42, media_group_id="555")
+        ctx.message.reply_to_message = Message.de_json(_photo(42, media_group_id="555"), None)
 
         result = await feature.chat(ctx)
         assert result is True
@@ -365,6 +398,9 @@ class TestCaptionSend:
         update = make_text_update("", user_id=USER, chat_id=chat_id)
         update.message.text = None  # медиа без текста
         update.message.caption = caption
+        update.message.caption_entities = ()
+        update.message.photo = update.message.effective_attachment = (MagicMock(file_id="photo"),)
+        update.message.get_bot.return_value = bot
         update.message.message_id = 70
         update.message.reply_to_message = None
         from steward.bot.context import ChatBotContext
@@ -399,6 +435,60 @@ class TestCaptionSend:
         # Шапка + медиа → два маппинга.
         assert len([m for m in repo.db.tunnel_messages if m.tunnel_id == 1]) == 2
 
+    async def test_captioned_reply_sends_current_media_and_preserves_comment(self):
+        repo = self._repo_with_tunnel()
+        request = MockRequest()
+        bot, app = await make_bot(request)
+        ctx = make_context("tunnel", repo=repo, bot=bot, chat_id=CHAT_A)
+        token = "/tunnel@testbot"
+        comment = "смотри  сюда\nвторая строка"
+        photo = _photo(
+            70, caption=f"{token} 1 {comment}", reply_to_message=_photo(42, caption="original"),
+            caption_entities=[{"type": "bot_command", "offset": 0, "length": len(token)}],
+        )
+        ctx.update = Update.de_json({"update_id": 1, "message": photo}, bot)
+        ctx.message = ctx.update.message
+        try:
+            assert await make_feature(repo, bot).chat(ctx)
+        finally:
+            await app.shutdown()
+        copies = [params for method, params in request.calls if method == "copyMessage"]
+        assert [(p["chat_id"], p["message_id"], p["caption"]) for p in copies] == [(CHAT_B, 70, comment)]
+
+    async def test_captioned_album_strips_command_and_sends_all_parts_once(self):
+        repo = self._repo_with_tunnel()
+        request = MockRequest()
+        bot, app = await make_bot(request)
+        ctx = self._media_caption_ctx(repo, bot, "/tunnel 1 смотри сюда")
+        ctx.message.media_group_id = "200"
+        ctx.client.get_messages = AsyncMock(return_value=[
+            SimpleNamespace(id=69, grouped_id=200, raw_text="первая часть"),
+            SimpleNamespace(id=70, grouped_id=200, raw_text=ctx.message.caption),
+        ])
+        try:
+            assert await make_feature(repo, bot).chat(ctx)
+        finally:
+            await app.shutdown()
+        ctx.client.get_messages.assert_awaited_once()
+        headers = [params["text"] for method, params in request.calls if method == "sendMessage"]
+        assert len(headers) == 1 and headers[0].splitlines()[1:] == ["первая часть", "смотри сюда"]
+        copies = [params for method, params in request.calls if method == "copyMessages"]
+        assert len(copies) == 1 and copies[0]["message_ids"] == [69, 70] and copies[0]["remove_caption"]
+
+    @pytest.mark.parametrize("caption", ["/transcribe", "/tunnel@otherbot 1", "/newcommand test"])
+    async def test_command_captions_never_relay_as_mapped_replies(self, caption):
+        repo = self._repo_with_tunnel()
+        repo.db.tunnel_messages.append(TunnelMessage(1, CHAT_B, 10, CHAT_A, 42, USER))
+        request = MockRequest()
+        bot, app = await make_bot(request)
+        ctx = self._media_caption_ctx(repo, bot, caption)
+        ctx.message.reply_to_message = Message.de_json(_photo(42), bot)
+        try:
+            assert not await make_feature(repo, bot).chat(ctx)
+        finally:
+            await app.shutdown()
+        assert [method for method, _ in request.calls if method != "getMe"] == []
+
     async def test_caption_unknown_tunnel(self):
         repo = self._repo_with_tunnel()
         bot, _ = await make_bot()
@@ -420,6 +510,17 @@ class TestCaptionSend:
 
 
 class TestReplyForwarding:
+    async def test_slash_reply_without_command_entity_is_private(self):
+        repo = base_repo()
+        repo.db.tunnel_messages.append(TunnelMessage(1, CHAT_B, 10, CHAT_A, 42, USER))
+        ctx = make_context("tunnel", repo=repo, chat_id=CHAT_A)
+        ctx.message.text = "/unknown"
+        ctx.message.entities = ()
+        ctx.message.reply_to_message = Message.de_json(_photo(42), None)
+        ctx.bot.send_message = AsyncMock()
+        assert not await make_feature(repo, ctx.bot).chat(ctx)
+        ctx.bot.send_message.assert_not_awaited()
+
     async def test_reply_forwarded_back(self):
         repo = base_repo()
         repo.db.chat_tunnels.append(
@@ -433,7 +534,7 @@ class TestReplyForwarding:
         feature = make_feature(repo, bot)
 
         update = make_text_update("ответ из Б", user_id=ADMIN, chat_id=CHAT_B)
-        update.message.reply_to_message = MagicMock(message_id=20)
+        update.message.reply_to_message = Message.de_json(_photo(20, CHAT_B), None)
         from steward.bot.context import ChatBotContext
 
         ctx = ChatBotContext(
@@ -466,7 +567,7 @@ class TestReplyForwarding:
         update = make_text_update("", user_id=ADMIN, chat_id=CHAT_B)
         update.message.text = None  # медиа без текста (стикер/фото)
         update.message.message_id = 55
-        update.message.reply_to_message = MagicMock(message_id=20)
+        update.message.reply_to_message = Message.de_json(_photo(20, CHAT_B), None)
         from steward.bot.context import ChatBotContext
 
         ctx = ChatBotContext(
@@ -501,7 +602,7 @@ class TestReplyForwarding:
 
         # Реплай именно на шапку (msg 20) в CHAT_B.
         update = make_text_update("ответ на шапку", user_id=ADMIN, chat_id=CHAT_B)
-        update.message.reply_to_message = MagicMock(message_id=20)
+        update.message.reply_to_message = Message.de_json(_photo(20, CHAT_B), None)
         from steward.bot.context import ChatBotContext
 
         ctx = ChatBotContext(
@@ -531,7 +632,7 @@ class TestReplyForwarding:
 
         update = make_text_update("дописка", user_id=USER, chat_id=CHAT_A)
         update.message.message_id = 30
-        update.message.reply_to_message = MagicMock(message_id=10, media_group_id=None)
+        update.message.reply_to_message = Message.de_json(_photo(10), None)
         from steward.bot.context import ChatBotContext
 
         ctx = ChatBotContext(

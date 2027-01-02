@@ -4,6 +4,7 @@ from steward.data.models.role import Role, UserRole
 from steward.helpers.webapp import get_webapp_deep_link
 from steward.framework import text as tg
 from steward.framework import (
+    CommandInput,
     Button,
     Feature,
     FeatureContext,
@@ -54,6 +55,9 @@ class SettingsFeature(Feature):
         await send(text, keyboard=Keyboard(rows), markdown=False)
 
     @subcommand("", description="Настройки этого чата")
+    async def open_command(self, ctx: FeatureContext, _content: CommandInput):
+        await self.open_(ctx)
+
     async def open_(self, ctx: FeatureContext):
         chat = ctx.update.effective_chat
         name = "Личный чат" if chat.id > 0 else chat.title or chat.username or str(chat.id)
@@ -87,6 +91,9 @@ class SettingsFeature(Feature):
         await self.search(ctx, query)
 
     @subcommand("<query:rest>", description="Поиск по названию, команде или описанию")
+    async def search_command(self, ctx: FeatureContext, _content: CommandInput, query: str):
+        await self.search(ctx, query)
+
     async def search(self, ctx, query: str):
         items = service.find_cards(self._items(ctx), query)
         if len(items) == 1:

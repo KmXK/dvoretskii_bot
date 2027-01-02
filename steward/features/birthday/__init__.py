@@ -9,6 +9,7 @@ from datetime import datetime
 from steward.data.models.birthday import Birthday
 from steward.framework import text as tg
 from steward.framework import (
+    CommandInput,
     INITIATOR_ONLY,
     Feature,
     FeatureContext,
@@ -115,7 +116,7 @@ class BirthdayFeature(Feature):
         return sorted(self.birthdays.filter(chat_id=chat_id), key=lambda b: (b.month, b.day))
 
     @subcommand("", description="Список именинников")
-    async def view(self, ctx: FeatureContext):
+    async def view(self, ctx: FeatureContext, _content: CommandInput):
         items = self._calendar(ctx.chat_id)
         if not items:
             await ctx.reply("Список именинников пуст")
@@ -126,7 +127,7 @@ class BirthdayFeature(Feature):
         await ctx.reply("\n".join(lines), markdown=False)
 
     @subcommand("remove <name:rest>", description="Удалить", chat_admin=True)
-    async def remove(self, ctx: FeatureContext, name: str):
+    async def remove(self, ctx: FeatureContext, _content: CommandInput, name: str):
         item = self.birthdays.find_by(name=name, chat_id=ctx.chat_id)
         if item is None:
             await ctx.reply("Такого именинника нет в списке")
@@ -140,7 +141,7 @@ class BirthdayFeature(Feature):
         description="Добавить (<имя> ДД.ММ[.ГГГГ]) или найти ДР знаменитости (<имя>)",
         catchall=True,
     )
-    async def add(self, ctx: FeatureContext, args: str):
+    async def add(self, ctx: FeatureContext, _content: CommandInput, args: str):
         args = args.strip()
         if not args:
             return False

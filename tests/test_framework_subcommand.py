@@ -2,6 +2,7 @@ import re
 
 import pytest
 
+from steward.framework import CommandInput
 from steward.framework.subcommand import (
     Subcommand,
     parse_pattern,
@@ -12,7 +13,7 @@ from steward.framework.subcommand import (
 
 def make(pattern, **kw):
     @subcommand(pattern, **kw)
-    async def fn(self, ctx):
+    async def fn(self, ctx, _content: CommandInput):
         return None
     return fn._feature_subcommands[-1]
 
@@ -125,6 +126,18 @@ def test_match_rest_captures_remainder():
     assert parsed == {"words": "плохо хорошо"}
 
 
+def test_rest_preserves_comment_formatting():
+    sub = make("add <text:rest>")
+    assert sub.matches("add   first  line\nsecond") == (True, {"text": "first  line\nsecond"})
+
+
+def test_optional_comment_does_not_change_parsed_arguments():
+    sub = make("<id:int>", comment=True)
+    assert sub.matches("42 comment") == (True, {"id": 42})
+    assert sub.match_command("42") == ({"id": 42}, "")
+    assert sub.match_command("42 a  b\nc") == ({"id": 42}, "a  b\nc")
+
+
 def test_match_rest_requires_some_text():
     sub = make("word_list add <words:rest>")
     ok, _ = sub.matches("word_list add")
@@ -179,7 +192,7 @@ def test_match_literal_with_options():
 
 def test_match_regex_escape_hatch():
     @subcommand(re.compile(r"^foo (?P<x>\d+)$"))
-    async def fn(self, ctx):
+    async def fn(self, ctx, _content: CommandInput):
         return None
     sub = fn._feature_subcommands[-1]
     ok, parsed = sub.matches("foo 42")

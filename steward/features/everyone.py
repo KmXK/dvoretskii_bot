@@ -1,6 +1,6 @@
 from telegram.constants import MessageLimit
 
-from steward.framework import Feature, FeatureContext, on_message, text as tg_text, tool
+from steward.framework import CommandInput, Feature, FeatureContext, on_message, subcommand, text as tg_text, tool
 
 
 _MAX_USERS_PER_REPLY = 25  # Up to 50 mentions, including the letters in "allooo".
@@ -36,6 +36,7 @@ def _mention_groups(users):
 
 
 class EveryoneFeature(Feature):
+    command = "everyone"
     description = "Призвать всех в чате"
     help_examples = [
         "«позови всех» → /everyone",
@@ -43,25 +44,16 @@ class EveryoneFeature(Feature):
     ]
     custom_help = "/everyone [текст] - призвать всех в чате"
 
+    @subcommand(comment=True)
+    async def everyone(self, ctx: FeatureContext, content: CommandInput):
+        await self.notify_everyone(ctx, content.current.text)
+
     @on_message
-    async def everyone(self, ctx: FeatureContext) -> bool:
-        if ctx.message is None or not ctx.message.text:
+    async def mention(self, ctx: FeatureContext) -> bool:
+        parts = (ctx.message.text or "").split(maxsplit=1)
+        if not parts or parts[0] != "@everyone":
             return False
-        text = ctx.message.text
-        extra = ""
-        for prefix in ("/everyone", "@everyone"):
-            if text.startswith(prefix):
-                rest = text[len(prefix):]
-                # Команда вида «/everyone@botname» — суффикс-меншн бота сразу за
-                # командой (без пробела) не часть текста, отрезаем его.
-                if rest.startswith("@"):
-                    parts = rest.split(None, 1)
-                    rest = parts[1] if len(parts) > 1 else ""
-                extra = rest.strip()
-                break
-        else:
-            return False
-        await self.notify_everyone(ctx, extra)
+        await self.notify_everyone(ctx, parts[1] if len(parts) > 1 else "")
         return True
 
     @tool(confirm="Позвать всех участников этого чата?\n{extra}")

@@ -22,6 +22,17 @@ from steward.framework import FeatureContext
 from tests.conftest import DEFAULT_USER_ID, invoke, make_context, make_repository, make_text_context
 
 
+async def test_link_uses_replied_document_caption(telegram_command):
+    ctx, _ = telegram_command("link", reply={
+        "document": {"file_id": "file", "file_unique_id": "id"},
+        "caption": "См. https://example.org/item",
+    })
+    feature = LinkFeature()
+    feature._shorten = AsyncMock()
+    assert await feature.chat(ctx)
+    assert feature._shorten.await_args.args[1:] == ("https://example.org/item", "")
+
+
 @pytest.mark.parametrize(("feature", "command", "expected"), [
     (LinkFeature, "/link", "Укажи ссылку"),
     (NewsVideoFeature, "/make_news", "Ответь этой командой на сообщение с новостью"),

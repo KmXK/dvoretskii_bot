@@ -17,6 +17,7 @@ from steward.framework.callback_route import (
     CallbackFactory,
     CallbackRoute,
 )
+from steward.framework.command_input import AlbumUnavailable, CommandInput, ConflictingAlbumCommands
 from steward.framework.keyboard import Button, Keyboard
 from steward.framework.pagination import (
     _PaginatorSpec,
@@ -41,8 +42,9 @@ from steward.framework.wizard import (
 from steward.handlers.handler import Handler
 from steward.helpers.command_validation import (
     ValidationArgumentsError,
-    validate_command_msg,
+    command_body,
 )
+from steward.helpers.tg_update_helpers import matches_command
 from steward.metrics.base import ContextMetrics
 from steward.session.session_handler_base import SessionHandlerBase
 from steward.session.session_registry import activate_session
@@ -59,6 +61,7 @@ class Feature(Handler):
     only_chat_admin: bool = False
     excluded_from_ai_router: bool = False
     help_examples: list[str] = []
+    album_error = "Не смог получить все вложения. Попробуй ещё раз."
     custom_help: str | None = None
     custom_prompt: str | None = None
 
@@ -168,9 +171,8 @@ class Feature(Handler):
     async def chat(self, ctx: ChatBotContext) -> bool:  # type: ignore[override]
         if self.command is not None:
             commands = self.get_command_with_aliases()
-            validation = validate_command_msg(ctx.update, commands)
-            if validation:
-                args = self._extract_args(ctx, commands)
+            args = command_body(ctx.message, commands)
+            if args is not None:
                 feature_ctx = from_chat_context(ctx)
                 handled = await self._dispatch_subcommand(feature_ctx, args)
                 if handled:
@@ -269,29 +271,16 @@ class Feature(Handler):
                 return True
         return False
 
-    def _extract_args(self, ctx: ChatBotContext, commands: list[str]) -> str:
-        text = (ctx.message.text or "").strip()
-        if not text:
-            return ""
-        for cmd in commands:
-            for prefix in (f"/{cmd}@", f"/{cmd}"):
-                if text.lower().startswith(prefix.lower()):
-                    rest = text[len(prefix) :]
-                    if prefix.endswith("@"):
-                        space_idx = rest.find(" ")
-                        if space_idx == -1:
-                            return ""
-                        return rest[space_idx + 1 :].strip()
-                    if not rest or rest[0] in (" ", "\n", "\t"):
-                        return rest.strip()
-        return ""
+    def _matching_subcommands(self, args: str):
+        for sub in self._subcommands:
+            match = sub.match_command(args)
+            if match is not None:
+                parsed, body = match
+                yield sub, parsed, body
 
     async def _dispatch_subcommand(self, ctx: FeatureContext, args: str) -> bool:
         last_error: ValidationArgumentsError | None = None
-        for sub in self._subcommands:
-            ok, parsed = sub.matches(args)
-            if not ok:
-                continue
+        for sub, parsed, body in self._matching_subcommands(args):
             if sub.admin and not ctx.repository.is_admin(ctx.user_id):
                 await ctx.reply("Недостаточно прав.")
                 return True
@@ -305,8 +294,28 @@ class Feature(Handler):
             ):
                 await ctx.reply("Недостаточно прав для этого действия.")
                 return True
+
+            def sibling_body(token: str, tail: str) -> str:
+                # An album may repeat a command, but must have just one operation and destination.
+                if not any(matches_command(token, f"/{name}", ctx.bot) for name in self.get_command_with_aliases()):
+                    raise ConflictingAlbumCommands
+                other = next(self._matching_subcommands(tail), None)
+                if other is None or other[0] is not sub or other[1] != parsed:
+                    raise ConflictingAlbumCommands
+                return other[2]
+
             try:
-                result = await sub.func(self, ctx, **parsed)
+                content = await CommandInput.resolve(ctx, body, sibling_body)
+                if content is None:
+                    return True
+                result = await sub.func(self, ctx, content, **parsed)
+            except ConflictingAlbumCommands:
+                await ctx.reply("В альбоме разные команды. Оставь одну.", markdown=False)
+                return True
+            except AlbumUnavailable:
+                logger.exception("Cannot resolve album for /%s", self.command)
+                await ctx.reply(self.album_error, markdown=False)
+                return True
             except ValidationArgumentsError as e:
                 last_error = e
                 continue
@@ -397,6 +406,8 @@ class Feature(Handler):
                     parts.append("|".join(tok.options))
                 else:
                     parts.append(f"<{tok.name}>")
+        if sub.comment:
+            parts.append("[текст]")
         return " ".join(parts)
 
     @property

@@ -1,8 +1,6 @@
 import re
 from datetime import datetime
 
-from telegram import Message
-
 from steward.delayed_action.reminder import CompletedReminder, ReminderDelayedAction, ReminderGenerator
 from steward.helpers.reminder_time import MINSK, parse_reminder_time
 
@@ -108,7 +106,7 @@ def format_completed(r: CompletedReminder) -> str:
     return f"№{r.id} · {time_str}{count_str} — {preview_text(r.text, 240)}"
 
 
-def parse_reminder_request(args: str, now: datetime, source: Message | None = None) -> tuple[ReminderGenerator, str]:
+def parse_reminder_request(args: str, now: datetime, source_text: str | None = None) -> tuple[ReminderGenerator, str]:
     next_fire, interval, text = parse_reminder_time(args, now)
     repeat_count = None
     days = None
@@ -128,8 +126,8 @@ def parse_reminder_request(args: str, now: datetime, source: Message | None = No
 
     if has_repeat and not interval:
         raise ValueError("Для повтора укажи интервал или время суток, например /remind 9:00 x3 зарядка.")
-    if not text and source:
-        text = source.text or source.caption or "Вернуться к сообщению"
+    if not text and source_text is not None:
+        text = source_text or "Вернуться к сообщению"
     if not text:
         raise ValueError("Укажи текст напоминания или ответь этой командой на сообщение.")
 

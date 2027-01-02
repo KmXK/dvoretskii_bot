@@ -26,17 +26,18 @@ def needs_telegram_admin(update, action, handlers):
         return data.startswith(("settings:", "help:", "tunnel:", "rule:", "rules:", "settings_", "rule_"))
     if action != "chat":
         return False
+    from steward.helpers.command_validation import command_token
     from steward.session.session_registry import try_get_session_handler
 
-    raw = (update.effective_message.text or "").strip()
-    if not raw.startswith("/"):
+    token = command_token(update.effective_message)
+    if not token:
         wizard = try_get_session_handler(update)
         return getattr(getattr(wizard, "_feature", wizard), "command", None) in ("settings", "help", "rules")
-    command = raw.split(maxsplit=1)[0].split("@")[0][1:].lower()
+    command = token.partition("@")[0][1:].lower()
     if command in ("settings", "help", "tunnel", "rules", "rule"):
         return True
     return any(
-        getattr(h, "command", None) == command and
+        (getattr(h, "command", None) == command or command in getattr(h, "aliases", ())) and
         (h.only_for_chat_admin or any(sub.chat_admin for sub in getattr(h, "_subcommands", ())))
         for h in handlers
     )

@@ -1,6 +1,6 @@
 from pyrate_limiter import BucketFullException
 
-from steward.framework import Feature, FeatureContext, collection, subcommand
+from steward.framework import CommandInput, Feature, FeatureContext, collection, subcommand
 from steward.helpers.duration import format_timedelta, parse_duration
 from steward.helpers.limiter import Duration, check_limit
 from steward.joke_checker import _track_sent, get_joke
@@ -22,7 +22,7 @@ class JokeFeature(Feature):
     joke_settings = collection("joke_settings")
 
     @subcommand("now", description="Отправить анекдот прямо сейчас")
-    async def now(self, ctx: FeatureContext):
+    async def now(self, ctx: FeatureContext, _content: CommandInput):
         try:
             check_limit(_RATE_GLOBAL, 5, Duration.MINUTE)
             check_limit(_RATE_USER, 2, Duration.MINUTE, name=str(ctx.user_id))
@@ -51,11 +51,11 @@ class JokeFeature(Feature):
             await ctx.reply(text, markdown=False)
 
     @subcommand("", description="Выключить автоматические анекдоты", chat_admin=True)
-    async def off_default(self, ctx: FeatureContext):
+    async def off_default(self, ctx: FeatureContext, _content: CommandInput):
         await self._off(ctx)
 
     @subcommand("<arg:rest>", description="Включить при молчании N времени или выключить", catchall=True, chat_admin=True)
-    async def toggle(self, ctx: FeatureContext, arg: str):
+    async def toggle(self, ctx: FeatureContext, _content: CommandInput, arg: str):
         if arg.strip().lower() in _OFF_TOKENS:
             await self._off(ctx)
             return

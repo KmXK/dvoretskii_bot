@@ -4,11 +4,15 @@ import pytest
 from telethon.tl.types import User
 
 from steward.features.everyone import EveryoneFeature
-from tests.conftest import make_text_context
+from tests.conftest import make_context, make_text_context
 
 
 async def _replies(text, participants):
-    ctx = make_text_context(text, user_id=1)
+    if text.startswith("/"):
+        command, _, args = text[1:].partition(" ")
+        ctx = make_context(command, args, user_id=1)
+    else:
+        ctx = make_text_context(text, user_id=1)
     ctx.client.get_participants = AsyncMock(return_value=participants)
     assert await EveryoneFeature().chat(ctx)
     return [call.kwargs["text"] for call in ctx.message.reply_text.await_args_list]

@@ -3,6 +3,7 @@ import logging
 from telegram.error import ChatMigrated
 
 from steward.framework import (
+    CommandInput,
     Button,
     Feature,
     FeatureContext,
@@ -156,7 +157,7 @@ class BroadcastFeature(Feature):
     users = collection("users")
 
     @subcommand("", description="Начать выбор чатов")
-    async def start(self, ctx: FeatureContext):
+    async def start(self, ctx: FeatureContext, _content: CommandInput):
         await self.start_wizard("broadcast:run", ctx)
 
     @wizard("broadcast:run", step("broadcast", _BroadcastStep()))

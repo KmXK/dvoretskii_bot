@@ -14,7 +14,7 @@ from steward.features.logs import LogsFeature
 from steward.features.pretty_time import PrettyTimeFeature
 from steward.features.timezone import TimezoneFeature, http as time_http
 from steward.features.translate import http as translate_http, service as translation
-from tests.conftest import invoke, make_repository
+from tests.conftest import get_reply_text, invoke, make_context, make_repository
 
 
 @pytest.mark.parametrize(("feature", "command", "reply"), [
@@ -68,6 +68,31 @@ async def test_translation_provider_payload_and_both_clients(monkeypatch):
     assert session.post.call_count == 2
     for call in session.post.call_args_list:
         assert call.kwargs["json"] == {"texts": ["привет"], "targetLanguageCode": "en", "sourceLanguageCode": None}
+
+
+@pytest.mark.parametrize("reply", [True, False])
+async def test_translate_photo_caption_preserves_line_breaks(monkeypatch, reply):
+    provider = AsyncMock(return_value={"translations": [{"text": "hello"}]})
+    monkeypatch.setattr(translate, "request_translation", provider)
+    ctx = make_context("translate", "en")
+    source = make_context("photo").message if reply else ctx.message
+    if reply:
+        ctx.message.reply_to_message = source
+    source.text = None
+    source.photo = source.effective_attachment = (SimpleNamespace(file_id="photo"),)
+    source.caption = ("" if reply else "/translate en\n") + "привет\nмир"
+    assert await translate.TranslateFeature().chat(ctx)
+    assert provider.await_args.args[:3] == ("привет\nмир", None, "en")
+
+
+async def test_layout_uses_current_comment_over_original_caption():
+    ctx = make_context("layout")
+    ctx.message.reply_to_message = make_context("photo").message
+    ctx.message.reply_to_message.text = None
+    ctx.message.reply_to_message.caption = "Исходное сообщение"
+    ctx.message.text, ctx.message.caption = None, "/layout ghbdtn  vbh"
+    assert await LayoutFeature().chat(ctx)
+    assert get_reply_text(ctx.message.reply_text) == "привет  мир"
 
 
 async def test_exchange_fallback_is_the_same_in_both_clients(monkeypatch):

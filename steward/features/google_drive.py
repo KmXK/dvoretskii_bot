@@ -1,4 +1,4 @@
-from steward.framework import Feature, FeatureContext, subcommand
+from steward.framework import CommandInput, Feature, FeatureContext, subcommand
 from steward.helpers.google_drive import is_available, list_drive_files
 
 
@@ -30,7 +30,7 @@ class GoogleDriveFeature(Feature):
     description = "Файлы в Google Drive"
 
     @subcommand("", description="Список файлов")
-    async def list_files(self, ctx: FeatureContext):
+    async def list_files(self, ctx: FeatureContext, _content: CommandInput):
         if not is_available():
             await ctx.reply("Google Drive не настроен")
             return

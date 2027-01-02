@@ -15,7 +15,7 @@ from telegram import Message, MessageEntity
 from steward.data.models.fuck_asset import FuckAsset
 from steward.data.models.user import User
 from steward.data.repository import Repository
-from steward.framework import Feature, FeatureContext, collection, subcommand
+from steward.framework import CommandInput, Feature, FeatureContext, collection, subcommand
 from steward.helpers.fuck_jobs import render_and_send
 from steward.helpers.limiter import Duration, check_limit
 
@@ -175,16 +175,13 @@ class FuckFeature(Feature):
     users = collection("users")
 
     @subcommand("", description="Ответом — на сообщение цели или с прикреплённым медиа")
-    async def do_reply(self, ctx: FeatureContext):
-        target_media = _media_from_message(ctx.message)
-        if target_media is None and ctx.message is not None:
-            target_media = _media_from_message(getattr(ctx.message, "reply_to_message", None))
+    async def do_reply(self, ctx: FeatureContext, content: CommandInput):
+        for part in content.sources:
+            if target_media := _media_from_message(part.message):
+                await self._run_with_target_avatar(ctx, target_media)
+                return
 
-        if target_media is not None:
-            await self._run_with_target_avatar(ctx, target_media)
-            return
-
-        target = await self._resolve_target(ctx, identifier=None)
+        target = await self._resolve_target(content, identifier=None)
         if target is None:
             await ctx.reply(
                 "Укажи жертву: /fuck @username, ответом на сообщение "
@@ -195,9 +192,9 @@ class FuckFeature(Feature):
         await self._run(ctx, target_id, target_name)
 
     @subcommand("<target:rest>", description="@user, id или username без @")
-    async def do(self, ctx: FeatureContext, target: str):
+    async def do(self, ctx: FeatureContext, content: CommandInput, target: str):
         identifier = target.strip().split()[0] if target.strip() else ""
-        resolved = await self._resolve_target(ctx, identifier=identifier)
+        resolved = await self._resolve_target(content, identifier=identifier)
         if resolved is None:
             await ctx.reply(f"Не нашёл {identifier}. Либо имя без @ скрыто, либо такого юзера нет.", markdown=False)
             return
@@ -333,23 +330,17 @@ class FuckFeature(Feature):
         return changed
 
     async def _resolve_target(
-        self, ctx: FeatureContext, identifier: str | None
+        self, content: CommandInput, identifier: str | None
     ) -> tuple[int, str | None] | None:
-        msg = ctx.message
-        if msg is not None:
-            reply = getattr(msg, "reply_to_message", None)
-            if reply is not None and reply.from_user is not None:
-                u = reply.from_user
-                if self._remember_user(u.id, u.username, u.first_name):
-                    await self.users.save()
-                return u.id, self._display_name(u.id)
-
-            for ent in (getattr(msg, "entities", None) or ()):
-                if ent.type == MessageEntity.TEXT_MENTION and ent.user is not None:
-                    u = ent.user
-                    if self._remember_user(u.id, u.username, u.first_name):
-                        await self.users.save()
-                    return u.id, self._display_name(u.id)
+        user = content.reply.message.from_user if content.reply else None
+        if not user:
+            message = content.current.message
+            entities = message.entities if message.text else message.caption_entities
+            user = next((e.user for e in entities if e.type == MessageEntity.TEXT_MENTION and e.user), None)
+        if user:
+            if self._remember_user(user.id, user.username, user.first_name):
+                await self.users.save()
+            return user.id, self._display_name(user.id)
 
         if not identifier:
             return None
@@ -394,7 +385,7 @@ class SexFeature(FuckFeature):
         "<a:str> <b:str>",
         description="@a, @b — два пользователя (id, username или @user)",
     )
-    async def do_pair(self, ctx: FeatureContext, a: str, b: str):
+    async def do_pair(self, ctx: FeatureContext, _content: CommandInput, a: str, b: str):
         ra = await self._resolve_target_arg(a)
         if ra is None:
             await ctx.reply(f"Не нашёл {a}. Либо приватность, либо нет такого юзера.", markdown=False)
@@ -411,8 +402,8 @@ class SexFeature(FuckFeature):
         "",
         description="Прикрепи фото + ответом на сообщение с фото — два фото = два «участника»",
     )
-    async def do_reply(self, ctx: FeatureContext):
-        if await self._try_photos(ctx):
+    async def do_reply(self, ctx: FeatureContext, content: CommandInput):
+        if await self._try_photos(ctx, content):
             return
         await ctx.reply(
             "Юзай так: /sex @author @target — либо прикрепи фото и ответь "
@@ -420,17 +411,14 @@ class SexFeature(FuckFeature):
         )
 
     @subcommand("<args:rest>", description="Нужны два аргумента")
-    async def do(self, ctx: FeatureContext, args: str):
-        if await self._try_photos(ctx):
+    async def do(self, ctx: FeatureContext, content: CommandInput, args: str):
+        if await self._try_photos(ctx, content):
             return
         await ctx.reply("Юзай так: /sex @author @target")
 
-    async def _try_photos(self, ctx: FeatureContext) -> bool:
-        msg = ctx.message
-        if msg is None:
-            return False
-
-        reply_msg = getattr(msg, "reply_to_message", None)
+    async def _try_photos(self, ctx: FeatureContext, content: CommandInput) -> bool:
+        msg = content.current.message
+        reply_msg = content.reply.message if content.reply else None
         if not msg.photo or reply_msg is None or not reply_msg.photo:
             return False
 

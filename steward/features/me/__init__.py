@@ -5,6 +5,7 @@ from steward.dynamic_rewards import (
     get_holder_display_name,
 )
 from steward.framework import (
+    CommandInput,
     Feature,
     FeatureContext,
     Keyboard,
@@ -42,7 +43,7 @@ class MeFeature(Feature):
         return {"monkeys": user.monkeys, "rewards": [r.name for r in self.rewards if r.id in user.reward_ids]}
 
     @subcommand("", description="Показать профиль")
-    async def show(self, ctx: FeatureContext):
+    async def show(self, ctx: FeatureContext, _content: CommandInput):
         text, kb = self._build_profile(ctx.user_id)
         await ctx.reply(text, html=True, markdown=False, keyboard=kb)
 

@@ -1,6 +1,9 @@
+import inspect
 import re
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Pattern, Union
+
+from steward.framework.command_input import CommandInput
 
 
 _TYPE_CONVERTERS: dict[str, Callable[[str], Any]] = {
@@ -66,15 +69,30 @@ class Subcommand:
     raw: str = ""
     permission: str | None = None
     self_enforced: bool = False
+    comment: bool = False
+
+    def match_command(self, args: str) -> tuple[dict[str, Any], str] | None:
+        """Separate typed arguments from an optional free-form comment."""
+        args = args.strip()
+        if self.regex is not None:
+            match = self.regex.fullmatch(args)
+            if match is None:
+                return None
+            return {k: v for k, v in match.groupdict().items() if v is not None}, args
+
+        assert self.spec is not None
+        body = args
+        if self.comment:
+            count = len(self.spec.tokens)
+            fields = args.split(maxsplit=count)
+            args = " ".join(fields[:count])
+            body = fields[count] if len(fields) > count else ""
+        ok, parsed = _match_spec(self.spec, args)
+        return (parsed, body) if ok else None
 
     def matches(self, args: str) -> tuple[bool, dict[str, Any]]:
-        if self.regex is not None:
-            m = self.regex.fullmatch(args.strip())
-            if m is None:
-                return False, {}
-            return True, {k: v for k, v in m.groupdict().items() if v is not None}
-        assert self.spec is not None
-        return _match_spec(self.spec, args)
+        match = self.match_command(args)
+        return (True, match[0]) if match is not None else (False, {})
 
     @property
     def specificity_key(self) -> tuple[int, int, int, int]:
@@ -82,7 +100,7 @@ class Subcommand:
             return (99, 0, 0, 0)
         s = self.spec.specificity
         catchall = -10 if self.catchall else 0
-        return (s[0], s[1], s[2], catchall)
+        return (s[0], s[1], -1 if self.comment else s[2], catchall)
 
 
 def _match_spec(spec: _PatternSpec, raw: str) -> tuple[bool, dict[str, Any]]:
@@ -91,39 +109,22 @@ def _match_spec(spec: _PatternSpec, raw: str) -> tuple[bool, dict[str, Any]]:
     if not tokens:
         return (raw == ""), {}
 
-    words = raw.split()
-    parsed: dict[str, Any] = {}
-    word_idx = 0
-
-    for i, tok in enumerate(tokens):
-        if isinstance(tok, _Literal):
-            if word_idx >= len(words) or words[word_idx] != tok.value:
-                return False, {}
-            word_idx += 1
-        else:
-            if tok.rest:
-                rest_words = words[word_idx:]
-                rest_str = " ".join(rest_words)
-                if rest_str == "":
-                    return False, {}
-                if tok.options is not None and rest_str not in tok.options:
-                    return False, {}
-                parsed[tok.name] = tok.converter(rest_str)
-                word_idx = len(words)
-            else:
-                if word_idx >= len(words):
-                    return False, {}
-                value = words[word_idx]
-                try:
-                    parsed[tok.name] = tok.converter(value)
-                except (ValueError, TypeError):
-                    return False, {}
-                if tok.options is not None and value not in tok.options:
-                    return False, {}
-                word_idx += 1
-
-    if word_idx != len(words):
+    words = raw.split(maxsplit=len(tokens) - 1 if spec.has_rest else -1)
+    if len(words) != len(tokens):
         return False, {}
+
+    parsed: dict[str, Any] = {}
+    for tok, value in zip(tokens, words):
+        if isinstance(tok, _Literal):
+            if value != tok.value:
+                return False, {}
+            continue
+        if tok.options is not None and value not in tok.options:
+            return False, {}
+        try:
+            parsed[tok.name] = tok.converter(value)
+        except (ValueError, TypeError):
+            return False, {}
     return True, parsed
 
 
@@ -190,44 +191,42 @@ def subcommand(
     then_wizard: str | None = None,
     permission: str | None = None,
     self_enforced: bool = False,
+    comment: bool = False,
 ):
     def decorator(func):
-        existing = getattr(func, "_feature_subcommands", None)
-        if existing is None:
-            existing = []
-            setattr(func, "_feature_subcommands", existing)
+        parameters = list(inspect.signature(func).parameters.values())
+        if (
+            len(parameters) < 3
+            or parameters[2].annotation not in (CommandInput, "CommandInput")
+            or parameters[2].kind not in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            or parameters[2].default is not inspect.Parameter.empty
+        ):
+            raise TypeError(f"{func.__qualname__} needs (self, ctx, content: CommandInput, ...)")
 
-        if isinstance(pattern, re.Pattern):
-            sub = Subcommand(
-                spec=None,
-                regex=pattern,
-                func=func,
-                description=description,
-                admin=admin,
-                chat_admin=chat_admin,
-                catchall=catchall,
-                then_wizard=then_wizard,
-                raw=pattern.pattern,
-                permission=permission,
-                self_enforced=self_enforced,
-            )
-        else:
-            spec = parse_pattern(pattern)
-            sub = Subcommand(
-                spec=spec,
-                regex=None,
-                func=func,
-                description=description,
-                admin=admin,
-                chat_admin=chat_admin,
-                catchall=catchall,
-                then_wizard=then_wizard,
-                raw=pattern,
-                permission=permission,
-                self_enforced=self_enforced,
-            )
-
+        regex = pattern if isinstance(pattern, re.Pattern) else None
+        spec = None if regex else parse_pattern(pattern)
+        if comment and (spec is None or spec.has_rest):
+            raise ValueError("comment=True requires a pattern without a regex or :rest")
+        names = regex.groupindex if regex else {t.name for t in spec.tokens if isinstance(t, _Param)}
+        if parameters[2].name in names:
+            raise ValueError("CommandInput cannot also be a parsed argument")
+        sub = Subcommand(
+            spec=spec,
+            regex=regex,
+            func=func,
+            description=description,
+            admin=admin,
+            chat_admin=chat_admin,
+            catchall=catchall,
+            then_wizard=then_wizard,
+            raw=regex.pattern if regex else pattern,
+            permission=permission,
+            self_enforced=self_enforced,
+            comment=comment,
+        )
+        existing = getattr(func, "_feature_subcommands", [])
         existing.append(sub)
+        setattr(func, "_feature_subcommands", existing)
         setattr(func, "_feature_marker", "subcommand")
         return func
 

@@ -6,28 +6,34 @@
 
 ```python
 # steward/features/foo.py
-from steward.framework import Feature, FeatureContext, collection, subcommand
+from steward.framework import CommandInput, Feature, FeatureContext, subcommand
 
 
 class FooFeature(Feature):
     command = "foo"
-    description = "Управление foo"
+    description = "Посчитать вложения и символы в сообщении"
 
-    items = collection("foo_items")
-
-    @subcommand("", description="Список")
-    async def list_(self, ctx: FeatureContext):
-        for item in self.items:
-            await ctx.reply(str(item))
-
-    @subcommand("add <text:rest>", description="Добавить", catchall=True)
-    async def add(self, ctx: FeatureContext, text: str):
-        self.items.add(FooItem(text=text))
-        await self.items.save()
-        await ctx.reply("Добавлено")
+    @subcommand(comment=True)
+    async def count(self, ctx: FeatureContext, content: CommandInput):
+        chars = sum(len(part.full_text) for part in content.parts)
+        await ctx.reply(f"Вложений — {len(content.attachments)}, символов — {chars}")
 ```
 
 Добавь `Entry("foo.FooFeature", "foo", "chat_meta")` в этап `COMMANDS` в [каталоге фич](steward/features/catalog.py).
+
+## Текст и вложения команды
+
+Пользователь может написать `/foo` в подписи к фото, ответить командой на файл или сделать и то и другое. Во всех трёх случаях вызывается один метод. У каждого `@subcommand` третий параметр — `content: CommandInput`. При регистрации фреймворк проверяет его тип. Если подкоманде содержимое не нужно, например она открывает настройки, назови параметр `_content: CommandInput`.
+
+- `content.current` — сообщение с командой. В `.text` остаётся текст после команды. С `comment=True` там только комментарий после аргументов. Например, для `@subcommand("<id:int>", comment=True)` и `/tunnel 4 привет` метод получит `id=4` и `content.current.text == "привет"`. Комментарий можно опустить.
+- `content.reply` — сообщение, на которое ответили в том же чате, или `None`. Его текст и подпись целиком считаются данными.
+- Если нужен один файл, перебирай `content.sources` от текущего сообщения к исходному и выбирай первый подходящий. `content.first_image()` проверяет картинку в этих двух сообщениях. Для перебора всего альбома используй `content.attachments`.
+- Если нужны оба сообщения, как в `/dmall`, бери `content.parts`. Сначала идёт исходное сообщение, затем команда с комментарием. Пустые части пропускаются. `part.full_text` учитывает подписи ко всему альбому, `part.message_ids` хранит порядок сообщений, `part.message` даёт доступ к сообщению Telegram.
+- `content.attachments` объединяет вложения из обеих частей. У каждого есть `message_id`, `caption` и `source` (сообщение Bot API для одиночного файла или Telethon для элемента альбома). Фреймворк получает состав альбома, сами файлы скачивает обработчик по мере необходимости.
+
+Аргументы берутся только из команды. Вложение без подписи в исходном сообщении тоже считается содержимым. Если команда принимает файл без текста, оставь текст необязательным. Для этого подходит `comment=True`, а `<text:rest>` требует хотя бы одно слово. Отдельный `@on_message` для подписи не нужен.
+
+Если Telegram не вернул состав альбома, фреймворк сообщает об ошибке до вызова обработчика. Повтор одной команды в подписях к нескольким файлам запускает её один раз. При разных командах или разных значениях аргументов фреймворк просит оставить одну команду.
 
 ## Атрибуты класса
 
@@ -37,6 +43,7 @@ class FooFeature(Feature):
 | `aliases` | `()` | алиасы: `aliases = ("featurerequest",)` для `/fr` |
 | `description` | `""` | одна строка для `/help` и карты разработки |
 | `only_admin` | `False` | вся фича только для админов |
+| `listed_in_menu` | `True` | показывать команду в справке и меню Telegram. На доступ к команде это не влияет |
 | `excluded_from_ai_router` | `False` | исключить все инструменты фичи из агента |
 | `help_examples` | `[]` | примеры для `prompt()` |
 | `custom_help` / `custom_prompt` | `None` | если не нравится автогенерация |
@@ -174,7 +181,7 @@ def resolve_owner(self, field: str, value):
 ```python
 class TodoFeature(Feature):
     @subcommand("")
-    async def list_(self, ctx):
+    async def list_(self, ctx, _content: CommandInput):
         await self.paginate(ctx, "todos", metadata=str(ctx.chat_id))
 
     @paginated("todos", per_page=10, header="События")
@@ -208,11 +215,11 @@ def frs_page(self, ctx, metadata: str):
 Всё, что состоит из «спросить значения → сделать что-то» — декларативно через `@wizard`. Активация всегда через `await self.start_wizard("name", ctx, **initial_state)` — фреймворк сам разворачивает первый шаг.
 
 ```python
-from steward.framework import wizard, ask, ask_message, choice, confirm, step
+from steward.framework import CommandInput, Feature, ask, ask_message, choice, confirm, step, subcommand, wizard
 
 class FooFeature(Feature):
     @subcommand("done <id:int>")
-    async def done(self, ctx, id):
+    async def done(self, ctx, _content: CommandInput, id):
         ...
         await self.start_wizard("ask_reward", ctx, todo_id=id)
 
@@ -251,7 +258,7 @@ Wizard не имеет встроенной петли, но `start_wizard` мо
 
 ```python
 @subcommand("")
-async def infinite(self, ctx):
+async def infinite(self, ctx, _content: CommandInput):
     await self.start_wizard("loop", ctx, repeat=-1, current=0)
 
 @wizard("loop", ask_message("msg", "Пришли сообщение", filter=...))
@@ -282,7 +289,7 @@ class _GptStep(Step):
 
 class PashaFeature(Feature):
     @subcommand("")
-    async def start(self, ctx):
+    async def start(self, ctx, _content: CommandInput):
         await self.start_wizard("chat", ctx)
 
     @wizard("chat", step("gpt", _GptStep()))
@@ -305,7 +312,7 @@ class CurseMetricFeature(Feature):
         return False  # не блокирует цепочку
 ```
 
-`@on_message` — на любое входящее сообщение (после command-роутинга, если фича не имеет команды).
+`@on_message` обрабатывает обычные сообщения. Зарегистрированные команды в тексте и подписи попадают к обработчику команды и служебным обработчикам.
 `@on_reaction` — на любую реакцию.
 
 Reactor сидит в bucket `EARLY` (мониторы) или `LATE` (fallback'и).
@@ -350,7 +357,7 @@ Permission — gate на конкретную подкоманду:
 @subcommand("done <ids:rest>",
             description="Закрыть FR",
             permission="feature_request.status")
-async def cmd_done(self, ctx, ids): ...
+async def cmd_done(self, ctx, _content: CommandInput, ids): ...
 ```
 
 Логика gating'а (см. `Repository.has_permission`):
@@ -363,17 +370,25 @@ UI редактирования ролей — `/settings → 🎭 Роли` (gl
 
 ## Тесты
 
-```python
-from steward.features.foo import FooFeature
-from tests.conftest import invoke, make_repository
+Проверь обычный текст, команду в подписи, ответ на вложение и оба источника вместе. Фикстура `telegram_command` собирает настоящее обновление Telegram и записывает вызовы Bot API без сети.
 
-async def test_add():
-    repo = make_repository()
-    reply, ok = await invoke(FooFeature, "/foo add hello", repo)
-    assert ok
-    assert "Добавлено" in reply
-    assert len(repo.db.foo_items) == 1
+```python
+import pytest
+from steward.features.foo import FooFeature
+
+file = {"document": {"file_id": "doc", "file_unique_id": "doc"}}
+
+
+@pytest.mark.parametrize("current,reply,count", [
+    (None, None, 0), (file, None, 1), (None, file, 1), (file, file, 2),
+])
+async def test_count(telegram_command, current, reply, count):
+    ctx, request = telegram_command("foo", current=current, reply=reply, args="текст")
+    assert await FooFeature().chat(ctx)
+    assert f"Вложений — {count}, символов — 5" in request.calls[-1][1]["text"]
 ```
+
+Общие проверки есть в [test_command_input.py](tests/test_command_input.py). В тестах своей фичи проверь, какие файлы и подписи она использовала.
 
 Для admin-only подкоманд: `repo.db.admin_ids = {12345}`.
 

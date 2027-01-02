@@ -1,7 +1,7 @@
 import logging
 import re
 
-from steward.framework import Feature, FeatureContext, subcommand
+from steward.framework import CommandInput, Feature, FeatureContext, subcommand
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.shortener import ShortenerNotConfigured, shorten_url
 
@@ -20,30 +20,20 @@ class LinkFeature(Feature):
     ]
 
     @subcommand("", description="Сократить URL из реплая")
-    async def from_reply(self, ctx: FeatureContext):
-        url = self._extract_from_reply(ctx)
-        if not url:
+    async def from_reply(self, ctx: FeatureContext, content: CommandInput):
+        match = _URL_RE.search(content.reply.full_text) if content.reply else None
+        if not match:
             await ctx.reply("Укажи ссылку или ответь на сообщение со ссылкой")
             return
-        await self._shorten(ctx, url, "")
+        await self._shorten(ctx, match[0], "")
 
     @subcommand("<url:str>", description="Сократить URL")
-    async def shorten_one(self, ctx: FeatureContext, url: str):
+    async def shorten_one(self, ctx: FeatureContext, _content: CommandInput, url: str):
         await self._shorten(ctx, url, "")
 
     @subcommand("<url:str> <short:str>", description="Сократить с алиасом")
-    async def shorten_alias(self, ctx: FeatureContext, url: str, short: str):
+    async def shorten_alias(self, ctx: FeatureContext, _content: CommandInput, url: str, short: str):
         await self._shorten(ctx, url, short)
-
-    def _extract_from_reply(self, ctx: FeatureContext) -> str:
-        if ctx.message is None:
-            return ""
-        reply = ctx.message.reply_to_message
-        if reply and reply.text:
-            m = _URL_RE.search(reply.text)
-            if m:
-                return m.group(0)
-        return ""
 
     async def _shorten(self, ctx: FeatureContext, url: str, short: str):
         check_limit("link_per_user", 2, 20 * Duration.SECOND, name=str(ctx.user_id))

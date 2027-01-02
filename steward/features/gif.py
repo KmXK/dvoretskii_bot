@@ -14,12 +14,13 @@ from PIL import Image, ImageOps
 from telegram import InputFile, Message, ReplyParameters
 from telegram.error import TelegramError
 
-from steward.framework import INITIATOR_ONLY, Feature, FeatureContext, Keyboard, on_callback, subcommand, tool
+from steward.framework import INITIATOR_ONLY, CommandInput, Feature, FeatureContext, Keyboard, on_callback, subcommand, tool
 from steward.helpers.gif_art import message_pages, overlay
 from steward.helpers.gif_bubble import write_bubble
 from steward.helpers.media import fetch_tg_file_bytes, fetch_tg_file_to, run_ffmpeg, video_attachment
-from steward.helpers.video_trim import fetch_video_to
 from steward.helpers.screenshot import ScreenshotContent, render_screenshot
+from steward.helpers.tg_update_helpers import local_reply
+from steward.helpers.video_trim import fetch_video_to
 
 logger = logging.getLogger(__name__)
 _slots = asyncio.Semaphore(2)
@@ -238,7 +239,7 @@ async def prepare(ctx, text, source):
         html = source.text_html + ("<br>" + escape(text) if text else "")
         return Draft([], html, len(source.text) + len(text), author, quoted_text=True)
     content = ScreenshotContent()
-    body = content.message(source)
+    body = content.message(source, caption="" if source is ctx.message else None)
     if not body:
         if source.dice:
             label = f"{source.dice.emoji} {source.dice.value}"
@@ -263,10 +264,10 @@ class GifFeature(Feature):
     description = "Сделать GIF из видео, картинки или текста"
 
     custom_help = (
+        "Напиши /gif в подписи к файлу или в ответе на сообщение.\n"
         "/gif в ответ на текст — появление в стиле iMessage. Так же работает /gif Привет!\n"
-        "/gif в ответ на фото — без эффекта. /gif Доброе утро наложит текст поверх фото.\n"
-        "/gif в ответ на GIF — эффекты без подписи.\n"
-        "/gif в ответ на видео — только ролик без звука, подписи и эффектов.\n"
+        "Фото — без эффекта. /gif Доброе утро наложит текст поверх фото.\n"
+        "GIF — эффекты без подписи. Видео — только ролик без звука, подписи и эффектов.\n"
         "В меню «Эффекты» можно изменить GIF до 15 минут после отправки.\n"
         "/gif none — без эффекта · /gif imessage — появление · /gif zoom — приближение\n"
         "/gif shake — тряска · /gif pulse — пульс · /gif rainbow — радуга\n"
@@ -354,6 +355,13 @@ class GifFeature(Feature):
         text — только запрошенная надпись, оставь пустой для конвертации без дополнений.
         effect — null по умолчанию (iMessage для текста, без эффекта для фото и видео).
         Для явного запроса без эффекта выбери «нет», для iMessage — «появление»."""
+        msg = ctx.message
+        source = None
+        if msg is not None:
+            source = msg if msg.photo or msg.document or clip_attachment(msg) else local_reply(msg)
+        return await self._make_gif(ctx, source, text, effect)
+
+    async def _make_gif(self, ctx, source, text: str, effect: Effect | None):
         try:
             msg = ctx.message
             if msg is None:
@@ -362,7 +370,6 @@ class GifFeature(Feature):
                 async with _slots:
                     draft = Draft([], escape(text), len(text))
                     return GifResult(await asyncio.to_thread(draft.render, effect or "появление"), 0, False)
-            source = msg if msg.photo or msg.document or clip_attachment(msg) else msg.reply_to_message
             if source and source.has_media_spoiler:
                 raise ValueError("Не могу сделать GIF из скрытого вложения.")
             if source and (clip := clip_attachment(source)):
@@ -385,21 +392,18 @@ class GifFeature(Feature):
             raise ValueError("Не удалось сделать GIF из этого сообщения.") from exc
 
     @subcommand("help", description="Справка по GIF и эффектам")
-    async def help_cmd(self, ctx: FeatureContext):
+    async def help_cmd(self, ctx: FeatureContext, _content: CommandInput):
         await ctx.reply(self.custom_help, markdown=False)
 
-    @subcommand("", description="Ответом на сообщение")
-    async def from_reply(self, ctx: FeatureContext):
-        if ctx.message.reply_to_message or ctx.message.photo or ctx.message.document or clip_attachment(ctx.message):
-            await self.from_text(ctx, "")
-        else:
-            await self.help_cmd(ctx)
-
-    @subcommand("<text:rest>", description="Текст GIF или подпись к фото", catchall=True)
-    async def from_text(self, ctx: FeatureContext, text: str):
+    @subcommand(comment=True, description="Текст GIF или подпись к фото", catchall=True)
+    async def from_message(self, ctx: FeatureContext, content: CommandInput):
+        source = content.current if content.current.attachments else content.reply
+        if not source and not content.current.text:
+            await self.help_cmd(ctx, content)
+            return
         try:
-            text, effect = parse_options(text, ctx.message.reply_to_message is not None)
-            result = await self.make_gif(ctx, text, effect)
+            text, effect = parse_options(content.current.text, source is not None)
+            result = await self._make_gif(ctx, source.message if source else None, text, effect)
         except ValueError as exc:
             await ctx.reply(str(exc), markdown=False)
             return

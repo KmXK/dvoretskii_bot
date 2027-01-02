@@ -1,7 +1,7 @@
 import logging
 from typing import Literal
 
-from steward.framework import Feature, FeatureContext, on_init, subcommand, tool
+from steward.framework import CommandInput, Feature, FeatureContext, on_init, subcommand, tool
 from steward.helpers import assistant_schedule, history_index, memory
 from steward.helpers.ai import (
     BUTLER_PROMPT,
@@ -253,16 +253,11 @@ class AIFeature(Feature):
             lambda prompt: make_text_query(0, Model.SMART, [("user", prompt)], "")
         )
 
-    @subcommand("<text:rest>", description="Запрос к ИИ", catchall=True)
-    async def ask(self, ctx: FeatureContext, text: str):
-        if self.agent and await self.agent.respond(ctx, text):
-            return
-        full_text = ctx.message.text if ctx.message else text
-        await ask_streaming(ctx, full_text)
-
-    @subcommand("", description="Без аргументов")
-    async def empty(self, ctx: FeatureContext):
-        media = direct_photo(ctx.message) or direct_video(ctx.message) or direct_sticker(ctx.message)
-        if self.agent and media and await self.agent.respond(ctx, ""):
-            return
-        await ask_streaming(ctx, ctx.message.text or "")
+    @subcommand(comment=True, description="Запрос к ИИ")
+    async def ask(self, ctx: FeatureContext, content: CommandInput):
+        message = content.current.message
+        question = content.current.text
+        if self.agent and (question or direct_photo(message) or direct_video(message) or direct_sticker(message)):
+            if await self.agent.respond(ctx, question):
+                return
+        await ask_streaming(ctx, question)

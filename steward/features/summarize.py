@@ -1,10 +1,10 @@
 import logging
 from collections.abc import AsyncIterator
 
-from steward.framework import Feature, FeatureContext, subcommand
+from steward.framework import CommandInput, Feature, FeatureContext, subcommand
 from steward.helpers.ai import Model, make_text_query
 from steward.helpers.tg_streaming import send_thinking_placeholder, typing_status
-from steward.helpers.tg_update_helpers import local_reply, split_long_message
+from steward.helpers.tg_update_helpers import split_long_message
 
 logger = logging.getLogger(__name__)
 
@@ -31,10 +31,10 @@ def _author_name(sender) -> str:
     return getattr(sender, "title", None) or " ".join(name for name in names if name)
 
 
-async def _texts(ctx: FeatureContext) -> AsyncIterator[str]:
+async def _texts(ctx: FeatureContext, content: CommandInput) -> AsyncIterator[str]:
     message = ctx.message
-    anchor = message.reply_to_message
-    sender = anchor.sender_chat or anchor.from_user
+    anchor = content.reply
+    sender = anchor.author
     authors: dict[int, str] = {}
     used_names: set[str] = set()
 
@@ -52,7 +52,7 @@ async def _texts(ctx: FeatureContext) -> AsyncIterator[str]:
             used_names.add(name)
         return f"{name}: {text}"
 
-    anchor_text = anchor.text or anchor.caption
+    anchor_text = anchor.full_text
     if anchor_text and anchor_text.strip():
         yield line(sender, sender.id if sender else None, anchor_text)
 
@@ -61,8 +61,11 @@ async def _texts(ctx: FeatureContext) -> AsyncIterator[str]:
     if not ids:
         return
     topic = message.message_thread_id if message.is_topic_message else 1
+    # Album captions are already in the original post or belong to the command.
+    album_ids = {a.message_id for source in content.sources if len(source.attachments) > 1
+                 for a in source.attachments}
     async for item in ctx.client.iter_messages(ctx.chat_id, ids=ids):
-        if item is None or item.chat_id != ctx.chat_id:
+        if item is None or item.chat_id != ctx.chat_id or (album_ids and item.id in album_ids):
             continue
         reply = item.reply_to
         item_topic = 1
@@ -101,9 +104,9 @@ class SummarizeFeature(Feature):
     description = "Подвести итоги переписки: кто что обсуждал и о чём договорились"
 
     @subcommand("", description="Ответь командой на начало обсуждения")
-    async def summarize(self, ctx: FeatureContext):
+    async def summarize(self, ctx: FeatureContext, content: CommandInput):
         message = ctx.message
-        anchor = local_reply(message)
+        anchor = content.reply
         if anchor is None:
             await ctx.reply("Ответь командой /summarize на сообщение, с которого начать сводку.")
             return
@@ -113,7 +116,7 @@ class SummarizeFeature(Feature):
         summary = ""
         try:
             async with typing_status(status):
-                async for count, transcript in _batches(_texts(ctx)):
+                async for count, transcript in _batches(_texts(ctx, content)):
                     prompt = _PROMPT
                     if delivered:
                         prompt += " Используй предыдущую сводку как контекст. Опиши только то, что добавилось."

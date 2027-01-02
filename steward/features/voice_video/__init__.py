@@ -17,6 +17,7 @@ from steward.features.voice_video.transcription import (
 )
 from steward.framework import (
     Button,
+    CommandInput,
     Feature,
     FeatureContext,
     Keyboard,
@@ -167,24 +168,21 @@ class VoiceVideoFeature(Feature):
             rows.append([cb.button("Ничего", action="nothing", request_id=request_id)])
         return Keyboard(rows)
 
-    @subcommand("", description="Сделать видео-ответ (в ответ на голосовое)")
-    async def voice_to_video_cmd(self, ctx: FeatureContext):
-        message = ctx.message
-        if message is None:
-            return
-        reply = message.reply_to_message
-        if reply is None or not reply.voice:
+    @subcommand("", description="Сделать видео из голосового сообщения")
+    async def voice_to_video_cmd(self, ctx: FeatureContext, content: CommandInput):
+        source = next((part.message for part in content.sources if part.message.voice), None)
+        if source is None:
             await ctx.reply(
-                "Команда работает только как ответ на голосовое сообщение.",
+                "Ответь на голосовое сообщение этой командой или напиши её в подписи к нему.",
                 markdown=False,
             )
             return
         audio_path: Path | None = None
         try:
-            audio_path = await self._resolve_audio_path(ctx, reply.voice.file_id)
+            audio_path = await self._resolve_audio_path(ctx, source.voice.file_id)
             await create_video_reply(
                 self,
-                reply,
+                source,
                 audio_path,
                 ctx.user_id,
                 self.VIDEO_OFFSET_KEY,

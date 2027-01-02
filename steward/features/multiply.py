@@ -6,7 +6,7 @@ from pathlib import Path
 from moviepy.audio.io.AudioFileClip import AudioFileClip
 from telegram import InputFile
 
-from steward.framework import Feature, FeatureContext, ask, ask_message, subcommand, wizard
+from steward.framework import CommandInput, Feature, FeatureContext, ask, ask_message, subcommand, wizard
 from steward.helpers.media import fetch_tg_file_to
 from steward.helpers.tg_update_helpers import get_message
 from steward.helpers.validation import (
@@ -50,18 +50,20 @@ class MultiplyFeature(Feature):
     command = "multiply"
     description = "Повторить голосовое сообщение N раз"
 
-    @subcommand("", description="Запустить")
-    async def start(self, ctx: FeatureContext):
-        await self.start_wizard("multiply:start", ctx)
+    @subcommand("", description="Приложи голосовое или ответь на него этой командой")
+    async def start(self, ctx: FeatureContext, content: CommandInput):
+        voice = next((part.message.voice for part in content.sources if part.message.voice), None)
+        await self.start_wizard("multiply:start", ctx, voice=voice)
 
     @wizard(
         "multiply:start",
         ask_message(
-            "voice_info",
+            "voice",
             "Отправьте мне голосовое сообщение, которое нужно повторить",
             filter=lambda m: m.voice is not None,
             error="Это не голосовое сообщение. Пожалуйста, отправьте голосовое сообщение.",
-            transform=lambda m: {"voice": m.voice},
+            transform=lambda m: m.voice,
+            when=lambda state: state["voice"] is None,
         ),
         ask(
             "count",
@@ -77,14 +79,13 @@ class MultiplyFeature(Feature):
     async def on_done(
         self,
         ctx: FeatureContext,
-        voice_info: dict,
+        voice,
         count: int,
     ):
         message = get_message(ctx.update)
         if count < 1:
             await message.chat.send_message("Количество повторений должно быть больше 0")
             return
-        voice = voice_info["voice"]
         try:
             with tempfile.TemporaryDirectory(prefix="multiply_voice_") as tmp_dir:
                 audio_path = Path(tmp_dir) / "voice.ogg"

@@ -7,13 +7,13 @@ from telegram import Message
 
 from steward.features.screenshot import ScreenshotFeature
 from steward.helpers.screenshot import ScreenshotContent
-from tests.conftest import make_context
+from tests.conftest import CHAT_ID, make_context
 
 
 def message(**fields):
     return Message.de_json({
         "message_id": 42, "date": 1,
-        "chat": {"id": -123, "type": "supergroup", "title": "Чат"},
+        "chat": {"id": CHAT_ID, "type": "supergroup", "title": "Чат"},
         "from": {"id": 17, "first_name": "Аня", "is_bot": False},
         **fields,
     }, None)
@@ -84,6 +84,29 @@ async def test_screenshot_without_reply():
     assert await ScreenshotFeature().chat(ctx)
     assert "в ответ" in ctx.message.reply_text.await_args.kwargs["text"]
     ctx.message.reply_photo.assert_not_awaited()
+
+
+async def test_screenshot_of_current_photo_strips_command_and_escapes_caption(monkeypatch):
+    ctx = make_context("screenshot")
+    photo = message(
+        caption="/screenshot Карта <зала>", has_protected_content=True,
+        photo=[dict(file_id="photo", file_unique_id="id", width=300, height=200)],
+    )
+    photo.set_bot(ctx.bot)
+    ctx.update.message = ctx.update.effective_message = ctx.message = photo
+    fetch = AsyncMock(return_value=b"preview")
+    monkeypatch.setattr("steward.features.screenshot.fetch_tg_file_bytes", fetch)
+
+    def render(body, previews):
+        assert "/screenshot" not in body and "Карта &lt;зала&gt;" in body
+        assert previews == {"preview:0": b"preview"}
+        return [b"rendered"]
+
+    monkeypatch.setattr("steward.features.screenshot.render_screenshot", render)
+    ctx.bot.send_photo = AsyncMock()
+    assert await ScreenshotFeature().chat(ctx)
+    assert ctx.bot.send_photo.await_args.kwargs["photo"] == b"rendered"
+    assert ctx.bot.send_photo.await_args.kwargs["protect_content"] is True
 
 
 @pytest.mark.parametrize(("count", "group_sizes"), [(1, []), (2, [2]), (11, [9, 2])])

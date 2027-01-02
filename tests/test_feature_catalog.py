@@ -8,6 +8,7 @@ from steward.api.server import create_app
 from steward.features import catalog, registry
 from steward.features.admin_stats import AdminStatsFeature
 from steward.features.ban import BanEnforcerFeature
+from steward.features.chat_collect import ChatCollectFeature
 from steward.features.routing import select_route
 from steward.features.silence import SilenceEnforcerFeature
 from steward.features.summarize import SummarizeFeature
@@ -71,8 +72,12 @@ def test_settings_order_and_historical_slug():
     ("summarize", False, "chat", None),
     ("admin", True, "callback", None),
 ])
-def test_routing_precedence(command, reply, action, target):
+@pytest.mark.parametrize("caption", [False, True])
+def test_routing_precedence(command, reply, action, target, caption):
     ctx = make_context(command)
+    if caption:
+        ctx.message.caption, ctx.message.text = ctx.message.text, None
+        ctx.message.caption_entities, ctx.message.entities = ctx.message.entities, ()
     ctx.bot.id = 42
     ctx.message.reply_to_message = None
     if reply:
@@ -81,7 +86,11 @@ def test_routing_precedence(command, reply, action, target):
     handlers = get_handlers(None)
     route = select_route(ctx, action, handlers)
     assert route.allow_session is (target is None)
-    if target is None:
+    if action == "chat" and target is None:
+        assert [type(h) for h in route.handlers] == [
+            ChatCollectFeature, SilenceEnforcerFeature, BanEnforcerFeature, SummarizeFeature,
+        ]
+    elif target is None:
         assert route.handlers is handlers
     else:
         assert [type(h) for h in route.handlers] == [SilenceEnforcerFeature, BanEnforcerFeature, target]
@@ -147,6 +156,10 @@ def test_every_leaf_feature_in_source_has_an_entry(view):
 
 
 def test_developer_context_outputs_rules_and_checks(view, capsys):
+    view.describe("dmall")
+    output = capsys.readouterr().out
+    assert "content: CommandInput" in output
+    assert "tests/test_command_input.py" in output
     view.describe("belarus")
     output = capsys.readouterr().out
     for expected in ("steward/belarus/http.py", "панорам", "web/src/belarus", "test_belarus.py", "make check FEATURE=belarus"):

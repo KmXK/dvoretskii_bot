@@ -18,6 +18,7 @@ from steward.features.subscribe.add_session import (
     VerifyChannelStep,
 )
 from steward.framework import (
+    CommandInput,
     Feature,
     FeatureContext,
     collection,
@@ -67,7 +68,7 @@ class SubscribeFeature(Feature):
         ]
 
     @subcommand("", description="Показать подписки и прислать ссылку на TikTok")
-    async def list_subscriptions(self, ctx: FeatureContext):
+    async def list_subscriptions(self, ctx: FeatureContext, _content: CommandInput):
         now = monotonic()
         self._awaiting_link = {
             key: expiry for key, expiry in self._awaiting_link.items() if expiry > now
@@ -99,6 +100,9 @@ class SubscribeFeature(Feature):
         return True
 
     @subcommand("<url:str>", description="Подписаться по ссылке на ролик или профиль TikTok")
+    async def subscribe_tiktok_command(self, ctx: FeatureContext, _content: CommandInput, url: str):
+        await self.subscribe_tiktok(ctx, url)
+
     async def subscribe_tiktok(self, ctx: FeatureContext, url: str):
         self._awaiting_link.pop((ctx.chat_id, ctx.user_id), None)
         link = find_tiktok_link(url)
@@ -150,12 +154,12 @@ class SubscribeFeature(Feature):
         )
 
     @subcommand("add", description="Добавить подписку (запускает сессию)")
-    async def add(self, ctx: FeatureContext):
+    async def add(self, ctx: FeatureContext, _content: CommandInput):
         self._awaiting_link.pop((ctx.chat_id, ctx.user_id), None)
         await self.start_wizard("subscribe:add", ctx)
 
     @subcommand("remove <id:int>", description="Удалить подписку по ID")
-    async def remove(self, ctx: FeatureContext, id: int):
+    async def remove(self, ctx: FeatureContext, _content: CommandInput, id: int):
         self._awaiting_link.pop((ctx.chat_id, ctx.user_id), None)
         chat_id = ctx.chat_id
         subscription = self.channel_subscriptions.find_by(id=id, chat_id=chat_id)

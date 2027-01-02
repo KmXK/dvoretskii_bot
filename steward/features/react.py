@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pyrate_limiter import BucketFullException
 from telegram import ReactionTypeCustomEmoji, ReactionTypeEmoji
 
-from steward.framework import Feature, FeatureContext, on_reaction, subcommand
+from steward.framework import CommandInput, Feature, FeatureContext, on_reaction, subcommand
 from steward.helpers.limiter import Duration, check_limit
 
 logger = logging.getLogger(__name__)
@@ -32,7 +32,7 @@ class ReactFeature(Feature):
         self._pending: dict[tuple[int, int], _PendingReact] = {}
 
     @subcommand("<n:int>", description="Поставить реакцию")
-    async def request(self, ctx: FeatureContext, n: int):
+    async def request(self, ctx: FeatureContext, _content: CommandInput, n: int):
         if n < 1 or n > MAX_REACT_COUNT:
             await ctx.reply(f"Укажите число от 1 до {MAX_REACT_COUNT}")
             return

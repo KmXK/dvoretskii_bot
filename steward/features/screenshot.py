@@ -4,7 +4,7 @@ import logging
 from telegram import InputMediaPhoto, ReplyParameters
 from telegram.error import TelegramError
 
-from steward.framework import Feature, FeatureContext, subcommand
+from steward.framework import CommandInput, Feature, FeatureContext, subcommand
 from steward.helpers.media import fetch_tg_file_bytes, media_group_chunks
 from steward.helpers.photo_slideshow import slideshow_photos
 from steward.helpers.screenshot import ScreenshotContent, render_screenshot
@@ -12,9 +12,9 @@ from steward.helpers.screenshot import ScreenshotContent, render_screenshot
 logger = logging.getLogger(__name__)
 
 
-async def screenshot_pages(bot, source):
+async def screenshot_pages(bot, source, *, caption: str | None = None):
     content = ScreenshotContent()
-    body = content.message(source)
+    body = content.message(source, caption=caption)
     if not body:
         return []
 
@@ -31,13 +31,14 @@ class ScreenshotFeature(Feature):
     command = "screenshot"
     description = "Показать сообщение или опрос картинкой, а фото из карусели — альбомом"
 
-    @subcommand("", description="Отправить в ответ на нужное сообщение")
-    async def screenshot(self, ctx: FeatureContext):
-        source = ctx.message.reply_to_message
-        if source is None:
+    @subcommand(comment=True, description="Ответить на сообщение или добавить команду в подпись")
+    async def screenshot(self, ctx: FeatureContext, content: CommandInput):
+        target = content.current if content.current.attachments else content.reply
+        if target is None:
             await ctx.reply("Отправь /screenshot в ответ на сообщение, которое хочешь увидеть картинкой.")
             return
 
+        source = target.message
         reply_options = {
             "reply_parameters": ReplyParameters(message_id=source.message_id),
             "protect_content": source.has_protected_content,
@@ -52,7 +53,8 @@ class ScreenshotFeature(Feature):
                     await ctx.message.reply_media_group(album, **reply_options)
             return
 
-        pictures = await screenshot_pages(ctx.bot, source)
+        caption = target.text if target is content.current else None
+        pictures = await screenshot_pages(ctx.bot, source, caption=caption)
         if not pictures:
             await ctx.reply("Этот тип сообщения пока не поддерживается.")
             return

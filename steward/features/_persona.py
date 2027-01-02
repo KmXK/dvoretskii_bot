@@ -16,6 +16,7 @@ from pyrate_limiter import BucketFullException
 from telegram import Message
 
 from steward.framework import (
+    CommandInput,
     Feature,
     FeatureContext,
     on_init,
@@ -178,24 +179,21 @@ class AiPersonaFeature(Feature):
         sent = await ctx.reply(self.greeting)
         await remember_ai_reply(ctx, sent, self.persona_name)
 
-    @subcommand("", description="Начать разговор")
-    async def _persona_start(self, ctx: FeatureContext):
+    @subcommand(comment=True, description="Начать разговор или отправить реплику", catchall=True)
+    async def _persona_ask(self, ctx: FeatureContext, content: CommandInput):
         if not await self._gate(ctx):
             return
-        await self._send_greeting(ctx)
-
-    @subcommand("<text:rest>", description="Одна реплика", catchall=True)
-    async def _persona_ask(self, ctx: FeatureContext, text: str):
-        if not await self._gate(ctx):
-            return
-        await self._execute(ctx, text)
+        if content.current.text:
+            await self._execute(ctx, content.current.text)
+        else:
+            await self._send_greeting(ctx)
 
     @subcommand(
         "allow",
         description="Открыть/закрыть для всех в этом чате",
         chat_admin=True,
     )
-    async def _persona_allow(self, ctx: FeatureContext):
+    async def _persona_allow(self, ctx: FeatureContext, _content: CommandInput):
         from steward.features.settings import SettingsFeature
         if ctx.chat_id > 0:
             return await ctx.reply(self.private_allow_message)

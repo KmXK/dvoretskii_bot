@@ -12,6 +12,7 @@ from steward.data.models.feature_request import (
 )
 from steward.features.feature_request.service import STATUS_LABELS, can_edit, set_status, set_vote
 from steward.framework import (
+    CommandInput,
     Feature,
     FeatureContext,
     Keyboard,
@@ -22,6 +23,8 @@ from steward.framework import (
     tool,
 )
 from steward.framework import text as tg
+from steward.framework.types import from_chat_context
+from steward.helpers.command_validation import command_body
 from steward.helpers.formats import format_lined_list
 from steward.helpers.tg_update_helpers import get_from_user, get_message
 
@@ -177,15 +180,15 @@ class FeatureRequestFeature(Feature):
         return f"Предложение №{id} · голосов {len(fr.votes)}"
 
     @subcommand("", description="Список открытых")
-    async def list_default(self, ctx: FeatureContext):
+    async def list_default(self, ctx: FeatureContext, _content: CommandInput):
         await self.paginate(ctx, "frs", metadata=_ListState().encode())
 
     @subcommand("list", description="Список открытых")
-    async def list_alias(self, ctx: FeatureContext):
+    async def list_alias(self, ctx: FeatureContext, _content: CommandInput):
         await self.paginate(ctx, "frs", metadata=_ListState().encode())
 
     @subcommand("help", description="Справка по командам")
-    async def help_cmd(self, ctx: FeatureContext):
+    async def help_cmd(self, ctx: FeatureContext, _content: CommandInput):
         await ctx.reply(self.help() or "Нет описания", markdown=False)
 
     @subcommand(
@@ -194,7 +197,7 @@ class FeatureRequestFeature(Feature):
         permission="feature_request.priority",
         self_enforced=True,
     )
-    async def set_priority(self, ctx: FeatureContext, fr_id: int, p: int):
+    async def set_priority(self, ctx: FeatureContext, _content: CommandInput, fr_id: int, p: int):
         if p < 1 or p > 5:
             await ctx.reply("Приоритет должен быть от 1 до 5")
             return
@@ -219,7 +222,7 @@ class FeatureRequestFeature(Feature):
         permission="feature_request.note",
         self_enforced=True,
     )
-    async def add_note(self, ctx: FeatureContext, fr_id: int, text: str):
+    async def add_note(self, ctx: FeatureContext, _content: CommandInput, fr_id: int, text: str):
         text = text.strip()
         if not text:
             await ctx.reply("Укажите текст примечания")
@@ -239,7 +242,7 @@ class FeatureRequestFeature(Feature):
         await ctx.reply(f"Примечание добавлено к фича-реквесту #{fr_id}")
 
     @subcommand("<fr_id:int>", description="Просмотр")
-    async def view(self, ctx: FeatureContext, fr_id: int):
+    async def view(self, ctx: FeatureContext, _content: CommandInput, fr_id: int):
         items = list(self.feature_requests)
         if fr_id <= 0 or fr_id > len(items):
             await ctx.reply("Фича-реквеста с таким номером не существует")
@@ -252,7 +255,7 @@ class FeatureRequestFeature(Feature):
         permission="feature_request.status",
         self_enforced=True,
     )
-    async def cmd_done(self, ctx, ids):
+    async def cmd_done(self, ctx, _content: CommandInput, ids):
         await self._batch_status(ctx, "done", ids.split())
 
     @subcommand(
@@ -261,7 +264,7 @@ class FeatureRequestFeature(Feature):
         permission="feature_request.status",
         self_enforced=True,
     )
-    async def cmd_deny(self, ctx, ids):
+    async def cmd_deny(self, ctx, _content: CommandInput, ids):
         await self._batch_status(ctx, "deny", ids.split())
 
     @subcommand(
@@ -270,7 +273,7 @@ class FeatureRequestFeature(Feature):
         permission="feature_request.status",
         self_enforced=True,
     )
-    async def cmd_reopen(self, ctx, ids):
+    async def cmd_reopen(self, ctx, _content: CommandInput, ids):
         await self._batch_status(ctx, "reopen", ids.split())
 
     @subcommand(
@@ -279,7 +282,7 @@ class FeatureRequestFeature(Feature):
         permission="feature_request.status",
         self_enforced=True,
     )
-    async def cmd_inprogress(self, ctx, ids):
+    async def cmd_inprogress(self, ctx, _content: CommandInput, ids):
         await self._batch_status(ctx, "inprogress", ids.split())
 
     @subcommand(
@@ -288,11 +291,11 @@ class FeatureRequestFeature(Feature):
         permission="feature_request.status",
         self_enforced=True,
     )
-    async def cmd_testing(self, ctx, ids):
+    async def cmd_testing(self, ctx, _content: CommandInput, ids):
         await self._batch_status(ctx, "testing", ids.split())
 
     @subcommand("like <ids:rest>", description="Лайкнуть/снять лайк")
-    async def cmd_like(self, ctx: FeatureContext, ids: str):
+    async def cmd_like(self, ctx: FeatureContext, _content: CommandInput, ids: str):
         await self._batch_like(ctx, ids.split())
 
     def _new_idea(self, ctx, text, message_id, source_id):
@@ -306,7 +309,7 @@ class FeatureRequestFeature(Feature):
         return fr
 
     @subcommand("<text:rest>", description="Добавить фичу", catchall=True)
-    async def add(self, ctx: FeatureContext, text: str):
+    async def add(self, ctx: FeatureContext, _content: CommandInput, text: str):
         if ctx.message is None:
             return
         fr = self._new_idea(ctx, text, ctx.message.message_id, ctx.message.message_id)
@@ -323,7 +326,7 @@ class FeatureRequestFeature(Feature):
 
     async def message_edited(self, context):
         message = context.message
-        if message is None or not message.text:
+        if message is None:
             return False
         chat_id = message.chat_id
         msg_id = message.message_id
@@ -332,11 +335,10 @@ class FeatureRequestFeature(Feature):
         )
         if fr is None:
             return False
-        new_text = self._extract_fr_text(message.text)
+        new_text = command_body(message, self.get_command_with_aliases())
         if new_text is None or new_text == fr.text:
             return False
 
-        from steward.framework import from_chat_context
         feature_ctx = from_chat_context(context)
 
         created = fr.creation_timestamp or 0
@@ -351,20 +353,6 @@ class FeatureRequestFeature(Feature):
         await self.feature_requests.save()
         await feature_ctx.reply(f"Текст фича-реквеста #{fr.id} обновлён")
         return True
-
-    @staticmethod
-    def _extract_fr_text(text: str) -> str | None:
-        stripped = text.lstrip()
-        for prefix in ("/fr@", "/fr", "/featurerequest@", "/featurerequest"):
-            if stripped.lower().startswith(prefix.lower()):
-                rest = stripped[len(prefix):]
-                if prefix.endswith("@"):
-                    space = rest.find(" ")
-                    if space == -1:
-                        return ""
-                    rest = rest[space + 1:]
-                return rest.strip()
-        return None
 
     @paginated("frs", per_page=15, header="Фича реквесты", parse_mode="HTML")
     def frs_page(self, ctx: FeatureContext, metadata: str):

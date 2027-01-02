@@ -2,6 +2,7 @@ import logging
 from datetime import datetime, timezone
 
 from steward.framework import (
+    CommandInput,
     Feature,
     FeatureContext,
     collection,
@@ -28,11 +29,11 @@ class SilenceFeature(Feature):
     silenced = collection("silenced_chats")
 
     @subcommand("", description="Выключить режим тишины")
-    async def off_default(self, ctx: FeatureContext):
+    async def off_default(self, ctx: FeatureContext, _content: CommandInput):
         await self._off(ctx)
 
     @subcommand("<arg:rest>", description="Включить (на время) или выключить", catchall=True)
-    async def toggle(self, ctx: FeatureContext, arg: str):
+    async def toggle(self, ctx: FeatureContext, _content: CommandInput, arg: str):
         if arg.strip().lower() in _OFF_TOKENS:
             await self._off(ctx)
             return

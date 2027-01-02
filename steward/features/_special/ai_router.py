@@ -36,7 +36,7 @@ from steward.helpers.media import picture, video_attachment
 from steward.helpers.openai_provider import FunctionSession, function_schema
 from steward.helpers.tg_streaming import reply_progress
 from steward.helpers.telegram_visuals import direct_sticker, sticker_of
-from steward.helpers.tg_update_helpers import get_from_user, local_reply, matches_command
+from steward.helpers.tg_update_helpers import get_from_user, local_reply
 
 logger = logging.getLogger(__name__)
 ROUTER_PROMPT = get_prompt("router") + "\n" + BUTLER_PROMPT
@@ -192,14 +192,8 @@ class AiRouterHandler(Feature):
             return await deliver_stats(ctx, question)
         text = ctx.message.text or ctx.message.caption or ""
         media = picture(ctx.message) or video_attachment(ctx.message)
-        if media and not ctx.message.text:
-            if ctx.message.forward_origin:
-                return False
-            if text.startswith("/"):
-                command, *args = text.split(maxsplit=1)
-                if not matches_command(command, "/ai", ctx.bot):
-                    return False
-                return await self.respond(ctx, args[0] if args else "")
+        if media and not ctx.message.text and ctx.message.forward_origin:
+            return False
         address = BUTLER_ADDRESS.match(text)
         if address:
             return await self.respond(ctx, text[address.end():].strip())

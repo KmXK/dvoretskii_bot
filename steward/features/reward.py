@@ -9,6 +9,7 @@ from steward.dynamic_rewards import (
     get_holder_display_name,
 )
 from steward.framework import (
+    CommandInput,
     Feature,
     FeatureContext,
     ask,
@@ -27,10 +28,11 @@ from steward.helpers.validation import validate_message_text
 
 
 def _parse_inline_emoji(msg, text: str):
-    if msg.entities:
-        for entity in msg.entities:
+    entities = msg.entities if msg.text else msg.caption_entities
+    if entities:
+        for entity in entities:
             if entity.type == MessageEntity.CUSTOM_EMOJI:
-                emoji_text = msg.parse_entity(entity)
+                emoji_text = msg.parse_entity(entity) if msg.text else msg.parse_caption_entity(entity)
                 name = text.replace(emoji_text, "", 1).strip()
                 if name:
                     return {
@@ -63,19 +65,19 @@ class RewardFeature(Feature):
     users = collection("users")
 
     @subcommand("", description="Список достижений")
-    async def list_(self, ctx: FeatureContext):
+    async def list_(self, ctx: FeatureContext, _content: CommandInput):
         await self.paginate(ctx, "rewards")
 
     @subcommand("list", description="Список")
-    async def list_alias(self, ctx: FeatureContext):
+    async def list_alias(self, ctx: FeatureContext, _content: CommandInput):
         await self.paginate(ctx, "rewards")
 
     @subcommand("add", description="Добавить (сессия)")
-    async def add(self, ctx: FeatureContext):
+    async def add(self, ctx: FeatureContext, _content: CommandInput):
         await self.start_wizard("rewards:add", ctx)
 
     @subcommand("add <args:rest>", description="Добавить inline: имя эмодзи")
-    async def add_inline(self, ctx: FeatureContext, args: str):
+    async def add_inline(self, ctx: FeatureContext, _content: CommandInput, args: str):
         if ctx.message is None:
             return
         data = _parse_inline_emoji(ctx.message, args)
@@ -95,7 +97,7 @@ class RewardFeature(Feature):
         )
 
     @subcommand("remove <id:int>", description="Удалить", admin=True)
-    async def remove(self, ctx: FeatureContext, id: int):
+    async def remove(self, ctx: FeatureContext, _content: CommandInput, id: int):
         reward = self.rewards.find_by(id=id)
         if reward is None:
             await ctx.reply("Достижение не найдено")
@@ -114,7 +116,7 @@ class RewardFeature(Feature):
         )
 
     @subcommand("<reward_id:int> present <users:rest>", description="Вручить")
-    async def present(self, ctx: FeatureContext, reward_id: int, users: str):
+    async def present(self, ctx: FeatureContext, _content: CommandInput, reward_id: int, users: str):
         reward = self.rewards.find_by(id=reward_id)
         if reward is None:
             await ctx.reply("Достижение не найдено")
@@ -141,7 +143,7 @@ class RewardFeature(Feature):
         )
 
     @subcommand("<reward_id:int> take <users:rest>", description="Забрать", admin=True)
-    async def take(self, ctx: FeatureContext, reward_id: int, users: str):
+    async def take(self, ctx: FeatureContext, _content: CommandInput, reward_id: int, users: str):
         reward = self.rewards.find_by(id=reward_id)
         if reward is None:
             await ctx.reply("Достижение не найдено")

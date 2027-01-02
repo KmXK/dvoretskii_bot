@@ -167,7 +167,7 @@ async def test_repeat_uses_local_weekday_and_shows_actual_first_date(monkeypatch
 ])
 async def test_reply_reminder_creation_and_delivery(command, source_text, caption, expected):
     ctx = make_context("remind", args=command)
-    ctx.message.reply_to_message = MagicMock(message_id=22, text=source_text, caption=caption)
+    ctx.message.reply_to_message = MagicMock(chat=ctx.message.chat, message_id=22, text=source_text, caption=caption)
     feature = RemindFeature()
     feature.repository = ctx.repository
     assert await feature.chat(ctx)
@@ -181,6 +181,21 @@ async def test_reply_reminder_creation_and_delivery(command, source_text, captio
     )
     assert not ctx.repository.db.delayed_actions
     assert ctx.repository.db.completed_reminders[0].text == expected
+
+
+@pytest.mark.parametrize(("comment", "expected"), [
+    ("", "Вернуться к сообщению"), (" проверить билет", "проверить билет"),
+])
+async def test_reminder_on_direct_upload_does_not_repeat_its_schedule(comment, expected):
+    ctx = make_context("remind")
+    ctx.message.message_id = 23
+    ctx.message.text, ctx.message.caption = None, f"/remind 10m{comment}"
+    ctx.message.effective_attachment = ctx.message.document = MagicMock()
+    feature = RemindFeature()
+    feature.repository = ctx.repository
+    assert await feature.chat(ctx)
+    reminder, = ctx.repository.db.delayed_actions
+    assert (reminder.source_message_id, reminder.text) == (23, expected)
 
 
 async def test_mini_app_uses_same_date_and_rejects_leftover_text(monkeypatch):

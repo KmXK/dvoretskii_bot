@@ -18,6 +18,8 @@ _DESCRIPTION_LIMIT = 256
 def _command_entry(handler: Handler) -> tuple[str, str] | None:
     """Return (command_name, description) for set_my_commands, or None if the
     handler should not appear in the Telegram command menu."""
+    if not handler.listed_in_menu:
+        return None
     command = getattr(handler, "command", None)
     description = getattr(handler, "description", "") or ""
 

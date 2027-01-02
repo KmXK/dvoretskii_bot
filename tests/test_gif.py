@@ -57,6 +57,26 @@ async def test_reply():
     ctx.message.reply_animation.assert_awaited_once()
 
 
+async def test_gif_caption_uses_attached_photo_and_preserves_comment(monkeypatch):
+    ctx = make_context("gif")
+    ctx.message.text = None
+    ctx.message.entities = ()
+    ctx.message.caption = "/gif@testbot rainbow Первая строка\nВторая  строка"
+    ctx.message.photo = message(
+        photo=[dict(file_id="attached", file_unique_id="id", width=480, height=320)],
+    ).photo
+    ctx.message.effective_attachment = ctx.message.photo
+    ctx.message.reply_to_message = message(text="Это сообщение не должно попасть в GIF")
+    fetch = AsyncMock(return_value=b"image")
+    monkeypatch.setattr("steward.features.gif.fetch_tg_file_bytes", fetch)
+    monkeypatch.setattr("steward.features.gif.Draft.render", lambda self, effect: effect.encode())
+    with patch("steward.features.gif.overlay", return_value=[b"frame"]) as overlay:
+        assert await GifFeature().chat(ctx)
+    fetch.assert_awaited_once_with(ctx.bot, "attached")
+    overlay.assert_called_once_with(b"image", "Первая строка\nВторая  строка")
+    assert ctx.message.reply_animation.await_args.args[0].input_file_content.decode() == "радуга"
+
+
 def test_effect_and_caption():
     assert parse_options("Тряска", True) == ("", "тряска")
     assert parse_options("Радуга", False) == ("Радуга", None)

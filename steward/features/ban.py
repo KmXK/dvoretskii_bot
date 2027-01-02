@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from steward.data.models.banned_user import BannedUser
 from steward.data.models.user import User
 from steward.framework import (
+    CommandInput,
     Feature,
     FeatureContext,
     collection,
@@ -25,11 +26,11 @@ class BanFeature(Feature):
     users = collection("users")
 
     @subcommand("", description="Подсказка по использованию")
-    async def usage(self, ctx: FeatureContext):
+    async def usage(self, ctx: FeatureContext, _content: CommandInput):
         await ctx.reply("Формат: /ban <user> <время> или /ban stop [user]")
 
     @subcommand("stop", description="Снять все баны в чате")
-    async def stop_all(self, ctx: FeatureContext):
+    async def stop_all(self, ctx: FeatureContext, _content: CommandInput):
         chat_id = ctx.chat_id
         sender_id = ctx.user_id
         before = len(self.banned.all())
@@ -42,7 +43,7 @@ class BanFeature(Feature):
         await ctx.reply("Все баны в этом чате сняты")
 
     @subcommand("stop <identifier:str>", description="Снять бан с пользователя")
-    async def stop_one(self, ctx: FeatureContext, identifier: str):
+    async def stop_one(self, ctx: FeatureContext, _content: CommandInput, identifier: str):
         chat_id = ctx.chat_id
         sender_id = ctx.user_id
         user = self._resolve_user(identifier, chat_id)
@@ -62,7 +63,7 @@ class BanFeature(Feature):
         await ctx.reply(f"Бан для {display} снят", markdown=False)
 
     @subcommand("<identifier:str> <duration:rest>", description="Забанить пользователя")
-    async def ban(self, ctx: FeatureContext, identifier: str, duration: str):
+    async def ban(self, ctx: FeatureContext, _content: CommandInput, identifier: str, duration: str):
         chat_id = ctx.chat_id
         if self._is_sender_banned(chat_id, ctx.user_id):
             return False

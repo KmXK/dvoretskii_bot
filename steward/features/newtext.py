@@ -3,8 +3,9 @@ import logging
 
 import httpx
 
-from steward.framework import Feature, FeatureContext, ask_message, subcommand, wizard
-from steward.helpers.media import fetch_tg_file_bytes
+from steward.framework import CommandInput, Feature, FeatureContext, ask_message, subcommand, wizard
+from steward.helpers.ai_images import load_telegram_jpeg
+from steward.helpers.media import fetch_tg_file_bytes, picture
 from steward.helpers.tg_update_helpers import get_message, split_long_message
 
 logger = logging.getLogger(__name__)
@@ -57,8 +58,11 @@ class NewTextFeature(Feature):
     command = "newtext"
     description = "Распознать текст с картинки (Yandex OCR)"
 
-    @subcommand("", description="Запустить распознавание")
-    async def start(self, ctx: FeatureContext):
+    @subcommand("", description="Приложи картинку или ответь на неё этой командой")
+    async def start(self, ctx: FeatureContext, content: CommandInput):
+        if source := content.first_image():
+            await self.on_done(ctx, picture(source)[0])
+            return
         await self.start_wizard("newtext:run", ctx)
 
     @wizard(
@@ -66,9 +70,9 @@ class NewTextFeature(Feature):
         ask_message(
             "photo",
             "Отправьте картинку",
-            filter=lambda m: bool(m.photo),
+            filter=lambda m: picture(m) is not None,
             error="Отправьте картинку (фото)",
-            transform=lambda m: m.photo[-1],
+            transform=lambda m: picture(m)[0],
         ),
     )
     async def on_done(self, ctx: FeatureContext, photo):
@@ -76,7 +80,10 @@ class NewTextFeature(Feature):
 
         message = get_message(ctx.update)
         try:
-            data = await fetch_tg_file_bytes(self.bot, photo.file_id)
+            if getattr(photo, "mime_type", None) == "image/webp":
+                data = await load_telegram_jpeg(ctx.bot, photo.file_id)
+            else:
+                data = await fetch_tg_file_bytes(ctx.bot, photo.file_id)
             content_b64 = base64.standard_b64encode(data).decode("ascii")
             mime = "JPEG"
             if data[:8] == b"\x89PNG\r\n\x1a\n":

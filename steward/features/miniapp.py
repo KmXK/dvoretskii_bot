@@ -1,4 +1,4 @@
-from steward.framework import Feature, FeatureContext, subcommand
+from steward.framework import CommandInput, Feature, FeatureContext, subcommand
 from steward.helpers.webapp import get_webapp_keyboard
 
 
@@ -7,7 +7,7 @@ class MiniAppFeature(Feature):
     description = "Открыть мини-приложение"
 
     @subcommand("", description="Открыть webapp")
-    async def open_app(self, ctx: FeatureContext):
+    async def open_app(self, ctx: FeatureContext, _content: CommandInput):
         if ctx.message is None:
             return
         keyboard = get_webapp_keyboard(

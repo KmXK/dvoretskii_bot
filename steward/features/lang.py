@@ -1,4 +1,4 @@
-from steward.framework import Feature, FeatureContext, subcommand
+from steward.framework import CommandInput, Feature, FeatureContext, subcommand
 from steward.helpers.user_language import (
     clear_user_language,
     get_user_language,
@@ -38,7 +38,7 @@ class LangFeature(Feature):
     ]
 
     @subcommand("", description="Показать все оверрайды")
-    async def list_all(self, ctx: FeatureContext):
+    async def list_all(self, ctx: FeatureContext, _content: CommandInput):
         overrides = self.repository.db.user_languages
         if not overrides:
             await ctx.reply("Оверрайдов нет")
@@ -62,7 +62,7 @@ class LangFeature(Feature):
         await ctx.reply("\n".join(lines), markdown=False)
 
     @subcommand("set <user:str> <language:rest>", description="Установить язык юзеру")
-    async def set_for(self, ctx: FeatureContext, user: str, language: str):
+    async def set_for(self, ctx: FeatureContext, _content: CommandInput, user: str, language: str):
         uid = _resolve_user_id(self, user)
         if uid is None:
             await ctx.reply(f"Не нашёл юзера {user}", markdown=False)
@@ -76,7 +76,7 @@ class LangFeature(Feature):
         await ctx.reply(f"Готово: id {uid} → {language}", markdown=False)
 
     @subcommand("remove <user:str>", description="Сбросить оверрайд")
-    async def remove(self, ctx: FeatureContext, user: str):
+    async def remove(self, ctx: FeatureContext, _content: CommandInput, user: str):
         uid = _resolve_user_id(self, user)
         if uid is None:
             await ctx.reply(f"Не нашёл юзера {user}", markdown=False)

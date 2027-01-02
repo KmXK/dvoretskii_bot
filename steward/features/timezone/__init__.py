@@ -5,7 +5,7 @@ from steward.features.timezone.service import (
     UnknownCity,
     lookup_time,
 )
-from steward.framework import Feature, FeatureContext, subcommand, text, tool
+from steward.framework import CommandInput, Feature, FeatureContext, subcommand, text, tool
 
 
 class TimezoneFeature(Feature):
@@ -23,7 +23,7 @@ class TimezoneFeature(Feature):
 
     @subcommand("", description="Текущее UTC")
     @subcommand("<query:rest>", description="По смещению (+5) или городу", catchall=True)
-    async def query(self, ctx: FeatureContext, query: str = ""):
+    async def query(self, ctx: FeatureContext, _content: CommandInput, query: str = ""):
         try:
             value = lookup_time(query)
         except UnknownCity as exc:

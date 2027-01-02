@@ -132,7 +132,7 @@ async def test_db_command_exports_restorable_pair(tmp_path):
     from unittest.mock import AsyncMock, MagicMock
 
     from steward.features.db import DbFeature
-    from steward.framework import FeatureContext
+    from steward.framework import CommandInput, FeatureContext, MessageContent
 
     directory = tmp_path / "restored"
     directory.mkdir()
@@ -144,12 +144,13 @@ async def test_db_command_exports_restorable_pair(tmp_path):
     update.message.chat.id = 123
     ctx = FeatureContext(update, MagicMock(), Repository(storage), AsyncMock(), MagicMock(), MagicMock())
     ctx.reply = AsyncMock()
+    content = CommandInput(MessageContent(update.message, ""))
     feature = DbFeature()
-    assert await feature.send_db(ctx) is False
+    assert await feature.send_db(ctx, content) is False
     ctx.bot.send_media_group.assert_not_awaited()
 
     update.message.chat.id = feature.TARGET_CHAT_ID
-    await feature.send_db(ctx)
+    await feature.send_db(ctx, content)
     ctx.bot.send_media_group.assert_awaited_once()
     request = ctx.bot.send_media_group.await_args.kwargs
     assert request["chat_id"] == feature.TARGET_CHAT_ID
@@ -161,7 +162,7 @@ async def test_db_command_exports_restorable_pair(tmp_path):
 
     ctx.bot.reset_mock()
     storage.system.unlink()
-    await feature.send_db(ctx)
+    await feature.send_db(ctx, content)
     ctx.bot.send_media_group.assert_not_awaited()
     assert "db2.json" in ctx.reply.await_args.args[0]
 

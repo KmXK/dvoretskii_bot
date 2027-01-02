@@ -15,6 +15,7 @@ from steward.data.repository import JsonFileStorage, Repository
 from steward.features import crypto
 from steward.features.crypto.card import caption, render_photo, widget_html, widget_state
 from steward.features.crypto.market import MarketUnavailable, parse_klines
+from steward.framework import CommandInput, MessageContent
 from tests.conftest import make_context, make_repository
 
 
@@ -143,10 +144,10 @@ async def test_outage_and_unknown_symbol(monkeypatch):
     ctx.reply, ctx.toast = AsyncMock(), AsyncMock()
     feature = crypto.CryptoFeature()
     monkeypatch.setattr(crypto, "catalog", AsyncMock(return_value={"pairs": {}, "names": {}}))
-    await feature.show(ctx, "OTHER")
+    await feature.show(ctx, CommandInput(MessageContent(ctx.message, "OTHER")), symbol="OTHER")
     fetch.assert_not_awaited()
     assert "/crypto ETH 7d" in ctx.reply.call_args.args[0]
-    await feature.show(ctx)
+    await feature.show(ctx, CommandInput(MessageContent(ctx.message, "")))
     await feature.refresh(ctx, "BTC", "1d")
     assert "Binance" in ctx.reply.call_args.args[0]
     assert ctx.toast.call_args.kwargs["alert"]
@@ -161,7 +162,7 @@ async def test_old_ton_symbol_requests_current_pair(monkeypatch):
     ctx.chat_id = 17
     ctx.callback_query.message.chat.id = 17
     ctx.reply = AsyncMock()
-    await crypto.CryptoFeature().show(ctx, "ton")
+    await crypto.CryptoFeature().show(ctx, CommandInput(MessageContent(ctx.message, "ton")), symbol="ton")
     fetch.assert_awaited_once_with("GRAM")
 
 

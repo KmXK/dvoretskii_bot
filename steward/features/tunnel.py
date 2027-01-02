@@ -1,22 +1,25 @@
 import logging
-import re
 
 from pyrate_limiter import BucketFullException
 from telegram import ReactionTypeEmoji
 
 from steward.data.models.chat_tunnel import ChatTunnel, TunnelMessage
-from steward.helpers.limiter import Duration, check_limit
-from steward.helpers.media import album_messages
 from steward.framework import (
     INITIATOR_ONLY,
+    CommandInput,
     Feature,
     FeatureContext,
     Keyboard,
+    album_has_command,
     collection,
     on_callback,
     on_message,
     subcommand,
 )
+from steward.helpers.command_validation import command_token
+from steward.helpers.limiter import Duration, check_limit
+from steward.helpers.media import album_messages
+from steward.helpers.tg_update_helpers import local_reply
 
 logger = logging.getLogger(__name__)
 
@@ -25,12 +28,6 @@ OK_EMOJI = "👌"
 MAX_MESSAGES_PER_TUNNEL = 500
 # Ограничение на размер inline-списка чатов в /tunnel to.
 MAX_PICK_BUTTONS = 30
-
-# Команда в подписи к медиа: «/tunnel 4 текст» (телеграм не считает её командой,
-# поэтому ловим вручную в on_message по caption).
-_CAPTION_CMD_RE = re.compile(r"^/tunnel(?:@\w+)?\s+(\d+)(?:\s+(.*))?$", re.IGNORECASE | re.DOTALL)
-_DMALL_CAPTION = re.compile(r"^/dmall(?:@\w+)?(?:\s|$)", re.IGNORECASE)
-
 
 HELP_TEXT = """\
 /tunnel — туннели между чатами: связать два чата и пересылать сообщения.
@@ -109,7 +106,7 @@ class TunnelFeature(Feature):
     # ------------------------------------------------------------------ #
 
     @subcommand("open", description="Открыть чат для подключений (чатадмин)")
-    async def open_chat(self, ctx: FeatureContext):
+    async def open_chat(self, ctx: FeatureContext, _content: CommandInput):
         if not ctx.repository.is_chat_admin(ctx.user_id, ctx.chat_id):
             await ctx.reply("Открыть чат для туннелей может только чатадмин.")
             return
@@ -124,7 +121,7 @@ class TunnelFeature(Feature):
         )
 
     @subcommand("close", description="Закрыть чат для новых подключений (чатадмин)")
-    async def close_chat(self, ctx: FeatureContext):
+    async def close_chat(self, ctx: FeatureContext, _content: CommandInput):
         if not ctx.repository.is_chat_admin(ctx.user_id, ctx.chat_id):
             await ctx.reply("Закрыть чат может только чатадмин.")
             return
@@ -142,7 +139,7 @@ class TunnelFeature(Feature):
     # ------------------------------------------------------------------ #
 
     @subcommand("to", description="Подключиться к другому чату")
-    async def connect_to(self, ctx: FeatureContext):
+    async def connect_to(self, ctx: FeatureContext, _content: CommandInput):
         candidates = self._candidate_open_chats(ctx.chat_id)
         if not candidates:
             await ctx.reply(
@@ -278,23 +275,23 @@ class TunnelFeature(Feature):
     # ------------------------------------------------------------------ #
 
     @subcommand("", description="Туннели этого чата")
-    async def list_default(self, ctx: FeatureContext):
+    async def list_default(self, ctx: FeatureContext, _content: CommandInput):
         await self._list(ctx)
 
     @subcommand("list", description="Туннели этого чата")
-    async def list_alias(self, ctx: FeatureContext):
+    async def list_alias(self, ctx: FeatureContext, _content: CommandInput):
         await self._list(ctx)
 
     @subcommand("help", description="Подробная справка")
-    async def help_cmd(self, ctx: FeatureContext):
+    async def help_cmd(self, ctx: FeatureContext, _content: CommandInput):
         await ctx.reply(HELP_TEXT, markdown=False)
 
     @subcommand("rm <id:int>", description="Удалить туннель (чатадмин)")
-    async def remove(self, ctx: FeatureContext, id: int):
+    async def remove(self, ctx: FeatureContext, _content: CommandInput, id: int):
         await self._remove(ctx, id)
 
     @subcommand("delete <id:int>", description="Удалить туннель (чатадмин)")
-    async def remove_alt(self, ctx: FeatureContext, id: int):
+    async def remove_alt(self, ctx: FeatureContext, _content: CommandInput, id: int):
         await self._remove(ctx, id)
 
     async def _list(self, ctx: FeatureContext):
@@ -343,52 +340,9 @@ class TunnelFeature(Feature):
     # Send through tunnel
     # ------------------------------------------------------------------ #
 
-    @subcommand("<id:int> <message:rest>", description="Переслать сообщение по туннелю")
-    async def send(self, ctx: FeatureContext, id: int, message: str):
-        tunnel = self.tunnels.find_by(id=id)
-        if tunnel is None or not tunnel.involves(ctx.chat_id):
-            await ctx.reply("Туннель не найден в этом чате. Список: /tunnel list")
-            return
-        target = tunnel.other_side(ctx.chat_id)
-        if target is None:
-            await ctx.reply("Туннель не найден в этом чате.")
-            return
-
-        # /tunnel <id> <текст> в реплае: пересылаем сообщение-реплай целиком
-        # (альбом — всеми частями), а текст команды добавляем припиской.
-        reply = ctx.message.reply_to_message if ctx.message else None
-        if reply is not None:
-            await self._relay_replied(ctx, tunnel_id=id, target=target, reply=reply, extra=message)
-            return
-
-        try:
-            sent = await ctx.send_to(
-                target,
-                f"{self._header(ctx, '💬')}\n{message}",
-                markdown=False,
-            )
-        except Exception:
-            logger.exception("tunnel %s: failed to forward to %s", id, target)
-            await ctx.reply("Не удалось доставить сообщение — возможно, бот выгнан из того чата.")
-            return
-
-        self._record_message(
-            tunnel_id=id,
-            src_chat=ctx.chat_id,
-            src_msg_id=ctx.message.message_id if ctx.message else 0,
-            dst_chat=target,
-            dst_msg_id=sent.message_id,
-            sender_id=ctx.user_id,
-        )
-        await self.tmsgs.save()
-        await self._react_ok(ctx.chat_id, ctx.message.message_id if ctx.message else None)
-        await self._hydrate_links(sent)
-
-    @subcommand("<id:int>", description="Reply на сообщение → переслать его по туннелю")
-    async def send_reply(self, ctx: FeatureContext, id: int):
-        msg = ctx.message
-        reply = msg.reply_to_message if msg else None
-        if reply is None:
+    @subcommand("<id:int>", comment=True, description="Переслать сообщение по туннелю")
+    async def send(self, ctx: FeatureContext, content: CommandInput, id: int):
+        if content.empty:
             await ctx.reply(
                 f"Чтобы что-то отправить по туннелю #{id}: либо напишите текст "
                 f"(/tunnel {id} привет), либо ответьте (reply) на сообщение "
@@ -396,131 +350,47 @@ class TunnelFeature(Feature):
             )
             return
         tunnel = self.tunnels.find_by(id=id)
-        if tunnel is None or not tunnel.involves(ctx.chat_id):
+        target = tunnel.other_side(ctx.chat_id) if tunnel else None
+        if target is None:
             await ctx.reply("Туннель не найден в этом чате. Список: /tunnel list")
             return
-        target = tunnel.other_side(ctx.chat_id)
-        if target is None:
-            await ctx.reply("Туннель не найден в этом чате.")
-            return
 
-        await self._relay_replied(ctx, tunnel_id=id, target=target, reply=reply, extra=None)
-
-    async def _relay_replied(
-        self,
-        ctx: FeatureContext,
-        *,
-        tunnel_id: int,
-        target: int,
-        reply,
-        extra: str | None,
-    ) -> None:
-        """Переслать в туннель сообщение, на которое сделан reply (альбом —
-        всеми частями), с опциональной припиской `extra` из текста команды.
-        Пишет маппинг(и), ставит 👌. Используется и из `send` (есть текст), и
-        из `send_reply` (текста нет)."""
-        base_header = self._header(ctx, "💬")
-        try:
-            if self._album_id(reply) is not None:
-                # Реплай на альбом (несколько фото/видео одной новостью): тянем
-                # все части и пересылаем группой, сохраняя их подписи. Приписку
-                # уносим в шапку перед альбомом.
-                ids = await self._album_message_ids(ctx, reply)
-                dst_ids, anchor, head_id = await self._relay_album(
-                    ctx, target, base_header, src_chat=ctx.chat_id,
-                    message_ids=ids, body=extra or None,
-                )
-                self._record_album(tunnel_id, ctx.chat_id, ids, target, dst_ids, ctx.user_id)
-                self._record_header(
-                    tunnel_id=tunnel_id, src_chat=ctx.chat_id, dst_chat=target,
-                    head_msg_id=head_id, sender_id=ctx.user_id,
-                )
-            else:
-                header = f"{base_header}\n{extra}" if extra else base_header
-                dst_msg_id, anchor, head_id = await self._relay(ctx, target, header, copy_from=reply)
-                self._record_message(
-                    tunnel_id=tunnel_id,
-                    src_chat=ctx.chat_id,
-                    src_msg_id=reply.message_id,
-                    dst_chat=target,
-                    dst_msg_id=dst_msg_id,
-                    sender_id=ctx.user_id,
-                )
-                self._record_header(
-                    tunnel_id=tunnel_id, src_chat=ctx.chat_id, dst_chat=target,
-                    head_msg_id=head_id, sender_id=ctx.user_id,
-                )
-        except Exception:
-            logger.exception("tunnel %s: failed to forward replied message to %s", tunnel_id, target)
-            await ctx.reply("Не удалось доставить сообщение — возможно, бот выгнан из того чата.")
-            return
-
-        await self.tmsgs.save()
-        await self._react_ok(ctx.chat_id, ctx.message.message_id if ctx.message else None)
-        await self._hydrate_links(anchor)
-
-    # ------------------------------------------------------------------ #
-    # Media with a command in the caption: «/tunnel 4 текст» on a photo/video
-    # ------------------------------------------------------------------ #
-
-    @on_message
-    async def forward_caption(self, ctx: FeatureContext) -> bool:
-        msg = ctx.message
-        if msg is None:
-            return False
-        parsed = self._caption_command(msg)
-        if parsed is None:
-            return False
-        tunnel_id, body = parsed
-
-        tunnel = self.tunnels.find_by(id=tunnel_id)
-        if tunnel is None or not tunnel.involves(ctx.chat_id):
-            await ctx.reply("Туннель не найден в этом чате. Список: /tunnel list")
-            return True
-        target = tunnel.other_side(ctx.chat_id)
-        if target is None:
-            await ctx.reply("Туннель не найден в этом чате.")
-            return True
-
+        # A caption sends the attached media, even in a reply. A text command
+        # can instead copy the replied message, keeping its own caption intact.
+        current = content.current
+        source = current if current.attachments else content.reply or current
         header = self._header(ctx, "💬")
+        ids = source.message_ids
         try:
-            if self._album_id(msg) is not None:
-                # Альбом с командой в подписи: подпись «/tunnel N text» — это
-                # команда, поэтому подписи частей убираем (remove_caption), а
-                # текст пользователя уносим в шапку.
-                ids = await self._album_message_ids(ctx, msg)
+            if len(ids) > 1:
                 dst_ids, anchor, head_id = await self._relay_album(
                     ctx, target, header, src_chat=ctx.chat_id, message_ids=ids,
-                    body=body or None, strip_captions=True,
+                    body=current.full_text, strip_captions=source is current,
                 )
-                self._record_album(tunnel_id, ctx.chat_id, ids, target, dst_ids, ctx.user_id)
-                self._record_header(
-                    tunnel_id=tunnel_id, src_chat=ctx.chat_id, dst_chat=target,
-                    head_msg_id=head_id, sender_id=ctx.user_id,
-                )
+                self._record_album(id, ctx.chat_id, ids, target, dst_ids, ctx.user_id)
             else:
-                dst_msg_id, anchor, head_id = await self._relay(ctx, target, header, copy_from=msg, text=body)
+                if source is content.reply and current.text:
+                    header = f"{header}\n{current.text}"
+                dst_id, anchor, head_id = await self._relay(
+                    ctx, target, header, copy_from=source.message,
+                    text=current.text if source is current else None,
+                )
                 self._record_message(
-                    tunnel_id=tunnel_id,
-                    src_chat=ctx.chat_id,
-                    src_msg_id=msg.message_id,
-                    dst_chat=target,
-                    dst_msg_id=dst_msg_id,
-                    sender_id=ctx.user_id,
+                    tunnel_id=id, src_chat=ctx.chat_id, src_msg_id=source.message_id,
+                    dst_chat=target, dst_msg_id=dst_id, sender_id=ctx.user_id,
                 )
-                self._record_header(
-                    tunnel_id=tunnel_id, src_chat=ctx.chat_id, dst_chat=target,
-                    head_msg_id=head_id, sender_id=ctx.user_id,
-                )
+            self._record_header(
+                tunnel_id=id, src_chat=ctx.chat_id, dst_chat=target,
+                head_msg_id=head_id, sender_id=ctx.user_id,
+            )
         except Exception:
-            logger.exception("tunnel %s: failed to forward media to %s", tunnel_id, target)
+            logger.exception("tunnel %s: failed to forward to %s", id, target)
             await ctx.reply("Не удалось доставить сообщение — возможно, бот выгнан из того чата.")
-            return True
+            return
 
         await self.tmsgs.save()
-        await self._react_ok(ctx.chat_id, msg.message_id)
+        await self._react_ok(ctx.chat_id, current.message_id)
         await self._hydrate_links(anchor)
-        return True
 
     # ------------------------------------------------------------------ #
     # Reply forwarding (back through the tunnel)
@@ -529,14 +399,9 @@ class TunnelFeature(Feature):
     @on_message
     async def forward_reply(self, ctx: FeatureContext) -> bool:
         msg = ctx.message
-        if msg is None:
+        if msg is None or (msg.text or "").startswith("/") or command_token(msg):
             return False
-        # Команды идут своим путём; не пересылаем их как ответы.
-        if msg.text and msg.text.startswith("/"):
-            return False
-        if self._caption_command(msg) is not None or _DMALL_CAPTION.match(msg.caption or ""):
-            return False
-        reply = msg.reply_to_message
+        reply = local_reply(msg)
         if reply is None:
             return False
 
@@ -560,10 +425,10 @@ class TunnelFeature(Feature):
 
         header = self._header(ctx)
         try:
-            if self._album_id(msg) is not None:
+            if msg.media_group_id:
                 # Telegram can deliver an uncaptioned item before the command-bearing one.
                 album = await album_messages(ctx.client, ctx.chat_id, msg.message_id)
-                if any(_DMALL_CAPTION.match(item.raw_text or "") for item in album):
+                if album_has_command(album):
                     return False
                 ids = [item.id for item in album]
                 dst_ids, anchor, head_id = await self._relay_album(
@@ -750,18 +615,6 @@ class TunnelFeature(Feature):
             return f"{lead}{sender}:"
         return f"{lead}[{self._chat_name(ctx.chat_id)}] {sender}:"
 
-    def _caption_command(self, msg) -> tuple[int, str] | None:
-        """Если сообщение — медиа с подписью вида «/tunnel <id> [текст]»,
-        вернуть (id, очищенный_текст). Иначе None.
-        """
-        caption = getattr(msg, "caption", None)
-        if not isinstance(caption, str):
-            return None
-        m = _CAPTION_CMD_RE.match(caption.strip())
-        if m is None:
-            return None
-        return int(m.group(1)), (m.group(2) or "").strip()
-
     async def _send_text(
         self, ctx: FeatureContext, dst_chat: int, text: str, reply_to: int | None
     ):
@@ -769,38 +622,9 @@ class TunnelFeature(Feature):
         try:
             return await ctx.send_to(dst_chat, text, markdown=False, reply_to_message_id=reply_to)
         except Exception:
+            if reply_to is None:
+                raise
             return await ctx.send_to(dst_chat, text, markdown=False)
-
-    def _album_id(self, msg) -> str | None:
-        """media_group_id, только если это настоящий альбом (непустая строка).
-        Для одиночных сообщений (и для MagicMock в тестах) вернёт None — так
-        альбомная ветка не срабатывает на обычных медиа."""
-        gid = getattr(msg, "media_group_id", None)
-        return gid if isinstance(gid, str) and gid else None
-
-    async def _album_message_ids(self, ctx: FeatureContext, part) -> list[int]:
-        """Все message_id альбома, которому принадлежит `part`.
-
-        Bot API отдаёт альбом как отдельные апдейты и не группирует их, а reply
-        указывает лишь на одну часть. Через Telethon (`ctx.client`) тянем
-        соседние id — внутри альбома они идут подряд, максимум 10 штук — и
-        оставляем те, у кого совпадает grouped_id. На ошибке или если это не
-        альбом — возвращаем [part.message_id] (поведение как раньше).
-        """
-        gid = self._album_id(part)
-        base = part.message_id
-        client = getattr(ctx, "client", None)
-        if gid is None or client is None:
-            return [base]
-        try:
-            album = await album_messages(client, ctx.chat_id, base)
-        except Exception:
-            logger.warning(
-                "tunnel: could not resolve album %s in chat %s", gid, ctx.chat_id,
-                exc_info=True,
-            )
-            return [base]
-        return [item.id for item in album]
 
     async def _relay_album(
         self,

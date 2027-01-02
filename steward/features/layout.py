@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from steward.framework import Feature, FeatureContext, subcommand
+from steward.framework import CommandInput, Feature, FeatureContext, subcommand
 
 
 # QWERTY (en) ↔ ЙЦУКЕН (ru). Сравнение посимвольно: каждая буква en соответствует
@@ -50,13 +50,9 @@ class LayoutFeature(Feature):
         "/layout ghbdtn rfr ltkf — конвертировать аргумент",
     ]
 
-    @subcommand("", description="Ответом на сообщение с «кракозябрами»")
-    async def from_reply(self, ctx: FeatureContext):
-        message = ctx.message
-        if message is None:
-            return
-        reply = message.reply_to_message
-        source = (reply.text or reply.caption) if reply else None
+    @subcommand(comment=True, description="Текст для конвертации или ответ на сообщение")
+    async def convert(self, ctx: FeatureContext, content: CommandInput):
+        source = content.current.text or (content.reply.full_text if content.reply else None)
         if not source:
             await ctx.reply(
                 "Ответь этой командой на сообщение, у которого надо поменять "
@@ -65,11 +61,3 @@ class LayoutFeature(Feature):
             )
             return
         await ctx.reply(swap_layout(source), markdown=False)
-
-    @subcommand("<text:rest>", description="Аргумент — текст для конвертации", catchall=True)
-    async def from_arg(self, ctx: FeatureContext, text: str):
-        text = text.strip()
-        if not text:
-            await self.from_reply(ctx)
-            return
-        await ctx.reply(swap_layout(text), markdown=False)

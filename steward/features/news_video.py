@@ -1,11 +1,11 @@
-"""/make_news — generate AI news video from a replied-to message."""
+"""/make_news — generate AI news video from a post or caption."""
 from __future__ import annotations
 
 import logging
 import tempfile
 from pathlib import Path
 
-from steward.framework import Feature, FeatureContext, subcommand
+from steward.framework import CommandInput, Feature, FeatureContext, subcommand
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.news_video.pipeline import generate_news_video
 from steward.helpers.news_video.sender import send_news_video
@@ -30,19 +30,16 @@ class NewsVideoFeature(Feature):
         "ответом на длинное сообщение → /make_news",
     ]
 
-    @subcommand("", description="реплай на текст ≥100 символов")
-    async def make_news(self, ctx: FeatureContext):
-        if ctx.message is None:
-            return
-        reply = ctx.message.reply_to_message
-        if reply is None:
+    @subcommand(comment=True, description="Текст новости от 100 символов или ответ на пост")
+    async def make_news(self, ctx: FeatureContext, content: CommandInput):
+        source = content.current if content.current.text else content.reply
+        if source is None:
             await ctx.reply(
-                "Ответь этой командой на сообщение с новостью (≥100 символов текста или caption)",
+                "Ответь этой командой на сообщение с новостью или напиши её после /make_news. Нужно хотя бы 100 символов.",
                 markdown=False,
             )
             return
-        # Photos/videos forwarded as news posts carry the text in `.caption`, not `.text`.
-        text = (reply.text or reply.caption or "").strip()
+        text = source.full_text.strip()
         if not text:
             await ctx.reply(
                 "В этом сообщении нет текста — реплайни на пост с текстом или подписью",

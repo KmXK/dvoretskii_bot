@@ -32,6 +32,7 @@ def _command(monkeypatch, items=(), anchor_text="Начало", topic=None):
     ctx.message.message_thread_id = topic
     ctx.message.reply_to_message = SimpleNamespace(
         message_id=40, chat=ctx.message.chat, caption=anchor_text, text=None, sender_chat=None, from_user=_ANNA,
+        to_dict=dict,
     )
     ctx.client.iter_messages.return_value = _items(items)
     status = ctx.message.reply_text.return_value
@@ -75,6 +76,21 @@ async def test_keeps_matching_replies_from_different_authors(monkeypatch):
         "Организаторы: Когда встречаемся?", "Анна Котова: В пятницу",
         "@boris: В пятницу", "Анна Котова (участник 4): В пятницу", "Организаторы: Забронировали",
     ]
+
+
+async def test_reply_to_album_uses_all_captions_once(monkeypatch):
+    sibling = _item("Место", sender=_ANNA)
+    sibling.id = 41
+    next_message = _item("Приеду")
+    next_message.id = 42
+    ctx, _, query = _command(monkeypatch, [sibling, next_message], anchor_text="Время")
+    ctx.message.reply_to_message.media_group_id = "10"
+    ctx.client.get_messages.return_value = [
+        SimpleNamespace(id=i, raw_text=text, grouped_id=10)
+        for i, text in [(39, "План"), (40, "Время"), (41, "Место")]
+    ]
+    assert await summarize.SummarizeFeature().chat(ctx)
+    assert query.await_args.args[2][0][1] == "Анна Котова: План Время Место\n@boris: Приеду"
 
 
 async def test_long_summary_is_delivered_in_full(monkeypatch):

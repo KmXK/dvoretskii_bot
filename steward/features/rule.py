@@ -7,6 +7,7 @@ from telegram import ReactionTypeEmoji
 from steward.data.models.rule import Response, Rule, RulePattern
 from steward.framework import (
     Button,
+    CommandInput,
     Feature,
     FeatureContext,
     Keyboard,
@@ -809,7 +810,7 @@ class RuleFeature(Feature):
     LIST_PER_PAGE = 5
 
     @subcommand("", description="Список правил", permission="rules.manage")
-    async def list_(self, ctx: FeatureContext):
+    async def list_(self, ctx: FeatureContext, _content: CommandInput):
         link = get_webapp_deep_link(ctx.bot, f"rules_{ctx.chat_id}")
         if link:
             count = sum(ctx.chat_id in r.chats and ctx.chat_id not in r.paused_chats for r in self.rules)
@@ -864,11 +865,11 @@ class RuleFeature(Feature):
         await self._render_list(ctx, page, edit=True, owner_id=owner_id)
 
     @subcommand("add", description="Добавить правило (сессия)", permission="rules.manage")
-    async def add(self, ctx: FeatureContext):
+    async def add(self, ctx: FeatureContext, _content: CommandInput):
         await self.start_wizard("rule:add", ctx)
 
     @subcommand("remove <ids:rest>", description="Удалить правила", permission="rules.manage")
-    async def remove(self, ctx: FeatureContext, ids: str):
+    async def remove(self, ctx: FeatureContext, _content: CommandInput, ids: str):
         for rule_id_str in ids.split():
             try:
                 rule_id = int(rule_id_str)
@@ -886,7 +887,7 @@ class RuleFeature(Feature):
                 await ctx.reply(f"Правило {rule_id} удалено")
 
     @subcommand("edit <rule_id:int>", description="Редактировать правило", permission="rules.manage")
-    async def edit(self, ctx: FeatureContext, rule_id: int):
+    async def edit(self, ctx: FeatureContext, _content: CommandInput, rule_id: int):
         rule = self.rules.find_by(id=rule_id)
         if rule is None:
             await ctx.reply("Правила с таким id не существует")
@@ -897,7 +898,7 @@ class RuleFeature(Feature):
         await self._render_edit_root(ctx, rule, owner_id=ctx.user_id)
 
     @subcommand("<rule_id:int>", description="Просмотр правила", permission="rules.manage")
-    async def view(self, ctx: FeatureContext, rule_id: int):
+    async def view(self, ctx: FeatureContext, _content: CommandInput, rule_id: int):
         rule = self.rules.find_by(id=rule_id)
         if rule is None:
             await ctx.reply("Правила с таким id не существует")

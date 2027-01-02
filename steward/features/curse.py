@@ -11,6 +11,7 @@ from steward.delayed_action.curse_punishment_digest import (
 )
 from steward.delayed_action.generators.constant_generator import ConstantGenerator
 from steward.framework import (
+    CommandInput,
     Feature,
     FeatureContext,
     Keyboard,
@@ -149,7 +150,7 @@ class CurseFeature(Feature):
             await self.delayed_actions.save()
 
     @subcommand("<n:int>", description="Добавить N матов")
-    async def increment(self, ctx: FeatureContext, n: int):
+    async def increment(self, ctx: FeatureContext, _content: CommandInput, n: int):
         if n <= 0:
             raise ValidationArgumentsError()
         ctx.metrics.inc("bot_curse_words_total", value=n)
@@ -161,7 +162,7 @@ class CurseFeature(Feature):
         await ctx.reply(f"Добавил {n} плохих слов.")
 
     @subcommand("word_list", description="Список матерных слов")
-    async def show_word_list(self, ctx: FeatureContext):
+    async def show_word_list(self, ctx: FeatureContext, _content: CommandInput):
         words = sorted(self.curse_words.all())
         if not words:
             await ctx.reply("Список матерных слов пуст.")
@@ -169,7 +170,7 @@ class CurseFeature(Feature):
         await ctx.reply(spoiler_block("\n".join(words), header="Матерные слова"), html=True)
 
     @subcommand("word_list add <words:rest>", description="Добавить слова")
-    async def add_words(self, ctx: FeatureContext, words: str):
+    async def add_words(self, ctx: FeatureContext, _content: CommandInput, words: str):
         if not await self._require_curse_admin(ctx):
             return
         items = _parse_words(words)
@@ -183,7 +184,7 @@ class CurseFeature(Feature):
         await ctx.reply("Добавлены слова: " + ", ".join(added))
 
     @subcommand("word_list remove <words:rest>", description="Удалить слова")
-    async def remove_words(self, ctx: FeatureContext, words: str):
+    async def remove_words(self, ctx: FeatureContext, _content: CommandInput, words: str):
         if not await self._require_curse_admin(ctx):
             return
         items = _parse_words(words)
@@ -197,7 +198,7 @@ class CurseFeature(Feature):
         await ctx.reply("Удалены слова: " + ", ".join(removed))
 
     @subcommand("ignore_list", description="Список исключений для матерных слов")
-    async def show_ignore_list(self, ctx: FeatureContext):
+    async def show_ignore_list(self, ctx: FeatureContext, _content: CommandInput):
         words = sorted(self.curse_ignore_words.all())
         if not words:
             await ctx.reply("Список исключений пуст.")
@@ -205,7 +206,7 @@ class CurseFeature(Feature):
         await ctx.reply(spoiler_block("\n".join(words), header="Исключения"), html=True)
 
     @subcommand("ignore_list add <words:rest>", description="Добавить исключения")
-    async def add_ignore_words(self, ctx: FeatureContext, words: str):
+    async def add_ignore_words(self, ctx: FeatureContext, _content: CommandInput, words: str):
         if not await self._require_curse_admin(ctx):
             return
         items = _parse_words(words)
@@ -219,7 +220,7 @@ class CurseFeature(Feature):
         await ctx.reply("Добавлены исключения: " + ", ".join(added))
 
     @subcommand("ignore_list remove <words:rest>", description="Удалить исключения")
-    async def remove_ignore_words(self, ctx: FeatureContext, words: str):
+    async def remove_ignore_words(self, ctx: FeatureContext, _content: CommandInput, words: str):
         if not await self._require_curse_admin(ctx):
             return
         items = _parse_words(words)
@@ -233,7 +234,7 @@ class CurseFeature(Feature):
         await ctx.reply("Удалены исключения: " + ", ".join(removed))
 
     @subcommand("punishment", description="Список наказаний")
-    async def show_punishments(self, ctx: FeatureContext):
+    async def show_punishments(self, ctx: FeatureContext, _content: CommandInput):
         items = sorted(self.curse_punishments.all(), key=lambda p: p.id)
         if not items:
             await ctx.reply("Наказаний нет.")
@@ -243,7 +244,7 @@ class CurseFeature(Feature):
 
     @subcommand("", description="Наказания сегодня")
     @subcommand("punishment today")
-    async def punishment_today(self, ctx: FeatureContext):
+    async def punishment_today(self, ctx: FeatureContext, _content: CommandInput):
         if not self.curse_punishments.all():
             await ctx.reply("Наказания ещё не настроены. Добавь их через /curse punishment add.")
             return
@@ -272,7 +273,7 @@ class CurseFeature(Feature):
 
     @subcommand("subscribe", description="Подписаться")
     @subcommand("punishment subscribe")
-    async def subscribe(self, ctx: FeatureContext):
+    async def subscribe(self, ctx: FeatureContext, _content: CommandInput):
         user_id = ctx.user_id
         chat_id = ctx.chat_id
         participant = self.curse_participants.find_by(user_id=user_id)
@@ -296,7 +297,7 @@ class CurseFeature(Feature):
 
     @subcommand("unsubscribe", description="Отписаться")
     @subcommand("punishment unsubscribe")
-    async def unsubscribe(self, ctx: FeatureContext):
+    async def unsubscribe(self, ctx: FeatureContext, _content: CommandInput):
         participant = self.curse_participants.find_by(user_id=ctx.user_id)
         if participant is None:
             await ctx.reply("Подписка на наказания не найдена.")
@@ -306,15 +307,15 @@ class CurseFeature(Feature):
         await ctx.reply("Подписка на наказания отключена.")
 
     @subcommand("percent", description="Ставки процентов по долгам")
-    async def show_interest(self, ctx: FeatureContext):
+    async def show_interest(self, ctx: FeatureContext, _content: CommandInput):
         await ctx.reply(build_curse_interest_status(self.repository, ctx.chat_id))
 
     @subcommand("percent on <user:str>", description="Включить проценты юзеру")
-    async def enable_interest(self, ctx: FeatureContext, user: str):
+    async def enable_interest(self, ctx: FeatureContext, _content: CommandInput, user: str):
         await self._set_interest(ctx, user, True)
 
     @subcommand("percent off <user:str>", description="Отключить проценты юзеру")
-    async def disable_interest(self, ctx: FeatureContext, user: str):
+    async def disable_interest(self, ctx: FeatureContext, _content: CommandInput, user: str):
         await self._set_interest(ctx, user, False)
 
     async def _set_interest(self, ctx: FeatureContext, user: str, enabled: bool):
@@ -347,7 +348,7 @@ class CurseFeature(Feature):
         )
 
     @subcommand("punishment add", description="Добавить наказание")
-    async def start_add_punishment(self, ctx: FeatureContext):
+    async def start_add_punishment(self, ctx: FeatureContext, _content: CommandInput):
         if not await self._require_curse_admin(ctx):
             return
         await self.start_wizard("curse:punishment:add", ctx)
@@ -399,7 +400,7 @@ class CurseFeature(Feature):
         await ctx.reply("Наказание добавлено:\n\n" + self._punishment_text(punishment))
 
     @subcommand("punishment add <coeff:int> <title:rest>")
-    async def add_punishment(self, ctx: FeatureContext, coeff: int, title: str):
+    async def add_punishment(self, ctx: FeatureContext, _content: CommandInput, coeff: int, title: str):
         if not await self._require_curse_admin(ctx):
             return
         title = _normalize_punishment_title(title)
@@ -412,7 +413,7 @@ class CurseFeature(Feature):
         await ctx.reply("Наказание добавлено:\n\n" + self._punishment_text(punishment))
 
     @subcommand("punishment edit <id:int>", description="Редактировать наказание")
-    async def edit_punishment(self, ctx: FeatureContext, id: int):
+    async def edit_punishment(self, ctx: FeatureContext, _content: CommandInput, id: int):
         if not await self._require_curse_admin(ctx):
             return
         punishment = self.curse_punishments.find_by(id=id)
@@ -497,15 +498,15 @@ class CurseFeature(Feature):
         )
 
     @subcommand("done", description="Сбросить отсчёт")
-    async def done_default(self, ctx: FeatureContext):
+    async def done_default(self, ctx: FeatureContext, _content: CommandInput):
         await self._done(ctx, None)
 
     @subcommand("done <id:int> <count:int>", description="Засчитать часть наказания")
-    async def done_with_id_and_count(self, ctx: FeatureContext, id: int, count: int):
+    async def done_with_id_and_count(self, ctx: FeatureContext, _content: CommandInput, id: int, count: int):
         await self._done(ctx, id, count)
 
     @subcommand("done <id:int>", description="Засчитать наказание")
-    async def done_with_id(self, ctx: FeatureContext, id: int):
+    async def done_with_id(self, ctx: FeatureContext, _content: CommandInput, id: int):
         await self._done(ctx, id)
 
     async def _done(

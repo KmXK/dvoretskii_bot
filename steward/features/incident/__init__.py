@@ -11,6 +11,7 @@ from steward.data.models.incident import (
 )
 from steward.features.incident.service import can_manage, set_status
 from steward.framework import (
+    CommandInput,
     Feature,
     FeatureContext,
     collection,
@@ -56,19 +57,19 @@ class IncidentFeature(Feature):
         ]
 
     @subcommand("", description="Список открытых инцидентов чата")
-    async def list_open(self, ctx: FeatureContext):
+    async def list_open(self, ctx: FeatureContext, _content: CommandInput):
         await self.paginate(ctx, "incidents", metadata=f"{ctx.chat_id}:open")
 
     @subcommand("list", description="Список открытых")
-    async def list_alias(self, ctx: FeatureContext):
+    async def list_alias(self, ctx: FeatureContext, _content: CommandInput):
         await self.paginate(ctx, "incidents", metadata=f"{ctx.chat_id}:open")
 
     @subcommand("all", description="Все инциденты (включая закрытые)")
-    async def list_all(self, ctx: FeatureContext):
+    async def list_all(self, ctx: FeatureContext, _content: CommandInput):
         await self.paginate(ctx, "incidents", metadata=f"{ctx.chat_id}:all")
 
     @subcommand("close <id:int>", description="Закрыть инцидент")
-    async def close(self, ctx: FeatureContext, id: int):
+    async def close(self, ctx: FeatureContext, _content: CommandInput, id: int):
         incident = self.incidents.find_by(id=id, chat_id=ctx.chat_id)
         if incident is None:
             await ctx.reply("Инцидент не найден")
@@ -84,7 +85,7 @@ class IncidentFeature(Feature):
         await ctx.reply(f"✅ Инцидент №{id} закрыт")
 
     @subcommand("reopen <id:int>", description="Переоткрыть закрытый")
-    async def reopen(self, ctx: FeatureContext, id: int):
+    async def reopen(self, ctx: FeatureContext, _content: CommandInput, id: int):
         incident = self.incidents.find_by(id=id, chat_id=ctx.chat_id)
         if incident is None:
             await ctx.reply("Инцидент не найден")
@@ -100,7 +101,7 @@ class IncidentFeature(Feature):
         await ctx.reply(f"🔁 Инцидент №{id} переоткрыт")
 
     @subcommand("remove <id:int>", description="Удалить инцидент")
-    async def remove(self, ctx: FeatureContext, id: int):
+    async def remove(self, ctx: FeatureContext, _content: CommandInput, id: int):
         incident = self.incidents.find_by(id=id, chat_id=ctx.chat_id)
         if incident is None:
             await ctx.reply("Инцидент не найден")
@@ -113,7 +114,7 @@ class IncidentFeature(Feature):
         await ctx.reply(f"Инцидент №{id} удалён")
 
     @subcommand("<text:rest>", description="Зафиксировать инцидент", catchall=True)
-    async def add(self, ctx: FeatureContext, text: str):
+    async def add(self, ctx: FeatureContext, _content: CommandInput, text: str):
         text = text.strip()
         if not text:
             await ctx.reply("Что за инцидент-то? Напиши после /incident описание")

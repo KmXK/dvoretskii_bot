@@ -4,7 +4,7 @@ from os import environ
 
 from telegram.error import BadRequest
 
-from steward.framework import Feature, FeatureContext, Keyboard, on_callback, on_init, subcommand
+from steward.framework import CommandInput, Feature, FeatureContext, Keyboard, on_callback, on_init, subcommand
 from steward.helpers.ai import OPENROUTER_PRESETS, bind_ai_settings
 from steward.helpers.openai_provider import REASONING_EFFORT, configured_keys, configured_model
 from steward.helpers.openrouter_catalog import CatalogUnavailable, text_models
@@ -70,19 +70,19 @@ class AiModelFeature(Feature):
         return keyboard
 
     @subcommand("", description="Выбрать модель кнопкой")
-    async def view(self, ctx: FeatureContext):
+    async def view(self, ctx: FeatureContext, _content: CommandInput):
         await ctx.reply(self._status(), keyboard=self._keyboard(), markdown=False)
 
     @subcommand("<provider:str>", description="Выбрать сохранённую модель")
-    async def select(self, ctx: FeatureContext, provider: str):
+    async def select(self, ctx: FeatureContext, content: CommandInput, provider: str):
         if provider.lower() in _MODEL_LABELS:
             provider = provider.lower()
         if provider in _MODEL_LABELS or provider in self.repository.db.ai_openrouter_models:
             await self._set_provider(provider)
-        await self.view(ctx)
+        await self.view(ctx, content)
 
     @subcommand("search <query:rest>", description="Найти модели в OpenRouter")
-    async def search(self, ctx: FeatureContext, query: str):
+    async def search(self, ctx: FeatureContext, _content: CommandInput, query: str):
         try:
             models = await text_models()
         except CatalogUnavailable as error:

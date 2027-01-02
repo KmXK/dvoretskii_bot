@@ -5,6 +5,7 @@ import pytest
 
 import steward.features.fuck as fuck
 from steward.data.models.fuck_asset import FuckAsset
+from steward.framework import CommandInput, MessageContent
 from tests.conftest import make_repository
 
 
@@ -21,6 +22,8 @@ def make_context(user_id=123, chat_id=-100123, message_id=77, **message_fields):
         "document": None,
         "reply_to_message": None,
         "entities": (),
+        "text": None,
+        "caption_entities": (),
     }
     values.update(message_fields)
     message = SimpleNamespace(**values)
@@ -28,6 +31,8 @@ def make_context(user_id=123, chat_id=-100123, message_id=77, **message_fields):
         chat_id=chat_id,
         user_id=user_id,
         message=message,
+        content=CommandInput(MessageContent(message, ""),
+                             MessageContent(message.reply_to_message, "") if message.reply_to_message else None),
         reply=AsyncMock(),
     )
 
@@ -83,7 +88,7 @@ async def test_reply_animation_is_used_before_sender_avatar(compose):
     feature = fuck.FuckFeature()
     feature.repository = make_repository()
 
-    await feature.do_reply(ctx)
+    await feature.do_reply(ctx, ctx.content)
 
     assert render.await_args.kwargs["b_media"] is reply_animation
     assert render.await_args.args[3:7] == (123, "Alice", 0, None)
@@ -103,7 +108,7 @@ async def test_reply_photo_is_used_as_target_media(compose):
     feature = fuck.FuckFeature()
     feature.repository = make_repository()
 
-    await feature.do_reply(ctx)
+    await feature.do_reply(ctx, ctx.content)
 
     assert render.await_args.kwargs["b_media"] is reply_photo
 
@@ -124,7 +129,7 @@ async def test_command_media_has_priority_over_reply_media(compose):
     feature = fuck.FuckFeature()
     feature.repository = make_repository()
 
-    await feature.do_reply(ctx)
+    await feature.do_reply(ctx, ctx.content)
 
     assert render.await_args.kwargs["b_media"] is command_animation
 
@@ -141,7 +146,7 @@ async def test_document_gif_is_used_as_target_media(compose):
     feature = fuck.FuckFeature()
     feature.repository = make_repository()
 
-    await feature.do_reply(ctx)
+    await feature.do_reply(ctx, ctx.content)
 
     assert render.await_args.kwargs["b_media"] is document
 
@@ -164,7 +169,7 @@ async def test_malformed_document_falls_back_to_reply_sender(compose):
     feature = fuck.FuckFeature()
     feature.repository = make_repository()
 
-    await feature.do_reply(ctx)
+    await feature.do_reply(ctx, ctx.content)
 
     assert render.await_args.kwargs["b_media"] is None
     assert render.await_args.args[5:7] == (456, "Target")
@@ -178,7 +183,7 @@ async def test_supported_media_limit_error_is_replied(compose):
     feature = fuck.FuckFeature()
     feature.repository = make_repository()
 
-    await feature.do_reply(ctx)
+    await feature.do_reply(ctx, ctx.content)
 
     ctx.reply.assert_awaited_once_with("Файл слишком большой")
     assert render.await_args.kwargs["b_media"] is animation
@@ -191,7 +196,7 @@ async def test_explicit_user_keeps_avatar_target_even_with_media(compose):
     feature = fuck.FuckFeature()
     feature.repository = make_repository()
 
-    await feature.do(ctx, "456")
+    await feature.do(ctx, ctx.content, "456")
 
     assert render.await_args.args[5:7] == (456, None)
     assert render.await_args.kwargs["b_media"] is None
@@ -212,7 +217,7 @@ async def test_sex_photo_reply_keeps_two_media_compatibility(compose):
     feature = fuck.SexFeature()
     feature.repository = make_repository()
 
-    assert await feature._try_photos(ctx)
+    assert await feature._try_photos(ctx, ctx.content)
 
     assert render.await_args.kwargs["a_media"] is author_photo
     assert render.await_args.kwargs["b_media"] is target_photo
@@ -232,7 +237,7 @@ async def test_rate_limit_happens_before_asset_selection(compose, monkeypatch):
     feature = fuck.FuckFeature()
     feature.repository = make_repository()
 
-    await feature.do_reply(ctx)
+    await feature.do_reply(ctx, ctx.content)
 
     selected.assert_not_called()
     render.assert_not_awaited()

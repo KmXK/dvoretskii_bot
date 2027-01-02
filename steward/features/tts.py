@@ -5,7 +5,7 @@ import logging
 import tempfile
 from pathlib import Path
 
-from steward.framework import Feature, FeatureContext, subcommand
+from steward.framework import CommandInput, Feature, FeatureContext, subcommand
 from steward.helpers.limiter import Duration, check_limit
 from steward.helpers.news_video.sender import send_voice_reply
 from steward.helpers.news_video.tts import list_eleven_voices, synthesize_eleven_test
@@ -23,7 +23,7 @@ class TtsTestFeature(Feature):
     ]
 
     @subcommand("list", description="Список доступных голосов", admin=True)
-    async def list_voices(self, ctx: FeatureContext):
+    async def list_voices(self, ctx: FeatureContext, _content: CommandInput):
         voices = await list_eleven_voices()
         if voices is None:
             await ctx.reply("❌ Не получилось — проверь ELEVENLABS_API_KEY / EVELEN_LABS_STT")
@@ -44,7 +44,7 @@ class TtsTestFeature(Feature):
         description="<voice_id> <текст>",
         admin=True,
     )
-    async def synth(self, ctx: FeatureContext, voice_id: str, text: str):
+    async def synth(self, ctx: FeatureContext, _content: CommandInput, voice_id: str, text: str):
         text = (text or "").strip()
         voice_id = (voice_id or "").strip()
         if not text or not voice_id:
