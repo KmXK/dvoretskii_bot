@@ -43,6 +43,23 @@ def media_group_chunks(medias: list) -> list[list]:
     return chunks
 
 
+async def album_messages(client, chat_id: int, message_id: int):
+    """Resolve a Bot API album item to its ordered Telethon messages in this chat."""
+    # Albums have up to ten items. A reply can point at any of them.
+    ids = list(range(max(1, message_id - 9), message_id + 10))
+    nearby = await client.get_messages(chat_id, ids=ids)
+    anchor = next((item for item in nearby if item and item.id == message_id), None)
+    if not anchor or not anchor.grouped_id:
+        raise ValueError("Album not found")
+    album = sorted(
+        (item for item in nearby if item and item.grouped_id == anchor.grouped_id),
+        key=lambda item: item.id,
+    )
+    if len(album) < 2:
+        raise ValueError("No other album items found")
+    return album
+
+
 def is_video_file(path: str | Path) -> bool:
     return Path(path).suffix.lower() in _VIDEO_SUFFIXES
 

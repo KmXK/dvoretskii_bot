@@ -6,6 +6,7 @@ from telegram import ReactionTypeEmoji
 
 from steward.data.models.chat_tunnel import ChatTunnel, TunnelMessage
 from steward.helpers.limiter import Duration, check_limit
+from steward.helpers.media import album_messages
 from steward.framework import (
     INITIATOR_ONLY,
     Feature,
@@ -28,6 +29,7 @@ MAX_PICK_BUTTONS = 30
 # Команда в подписи к медиа: «/tunnel 4 текст» (телеграм не считает её командой,
 # поэтому ловим вручную в on_message по caption).
 _CAPTION_CMD_RE = re.compile(r"^/tunnel(?:@\w+)?\s+(\d+)(?:\s+(.*))?$", re.IGNORECASE | re.DOTALL)
+_DMALL_CAPTION = re.compile(r"^/dmall(?:@\w+)?(?:\s|$)", re.IGNORECASE)
 
 
 HELP_TEXT = """\
@@ -532,8 +534,7 @@ class TunnelFeature(Feature):
         # Команды идут своим путём; не пересылаем их как ответы.
         if msg.text and msg.text.startswith("/"):
             return False
-        # Медиа с командой в подписи обрабатывает forward_caption.
-        if self._caption_command(msg) is not None:
+        if self._caption_command(msg) is not None or _DMALL_CAPTION.match(msg.caption or ""):
             return False
         reply = msg.reply_to_message
         if reply is None:
@@ -560,7 +561,11 @@ class TunnelFeature(Feature):
         header = self._header(ctx)
         try:
             if self._album_id(msg) is not None:
-                ids = await self._album_message_ids(ctx, msg)
+                # Telegram can deliver an uncaptioned item before the command-bearing one.
+                album = await album_messages(ctx.client, ctx.chat_id, msg.message_id)
+                if any(_DMALL_CAPTION.match(item.raw_text or "") for item in album):
+                    return False
+                ids = [item.id for item in album]
                 dst_ids, anchor, head_id = await self._relay_album(
                     ctx, target_chat, header,
                     src_chat=ctx.chat_id, message_ids=ids, reply_to=reply_to,
@@ -788,20 +793,14 @@ class TunnelFeature(Feature):
         if gid is None or client is None:
             return [base]
         try:
-            candidates = list(range(base - 9, base + 10))
-            fetched = await client.get_messages(ctx.chat_id, ids=candidates)
+            album = await album_messages(client, ctx.chat_id, base)
         except Exception:
             logger.warning(
                 "tunnel: could not resolve album %s in chat %s", gid, ctx.chat_id,
                 exc_info=True,
             )
             return [base]
-        ids = sorted(
-            m.id
-            for m in (fetched or [])
-            if m is not None and str(getattr(m, "grouped_id", None)) == gid
-        )
-        return ids or [base]
+        return [item.id for item in album]
 
     async def _relay_album(
         self,

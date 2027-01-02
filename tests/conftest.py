@@ -79,6 +79,7 @@ class MockRequest(BaseRequest):
             "editMessageText": msg,
             "editMessageReplyMarkup": msg,
             "copyMessage": {"message_id": 1},
+            "copyMessages": [{"message_id": i} for i, _ in enumerate(params.get("message_ids", ()), 1)],
             "deleteMessage": True,
             "answerCallbackQuery": True,
             "forwardMessage": msg,
