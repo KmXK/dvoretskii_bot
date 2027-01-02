@@ -133,6 +133,8 @@ COMMANDS = (
           section="fun", title="Анекдоты", default=True, automatic=True, options=("interval",)),
     Entry("everyone.EveryoneFeature", "everyone", "fun", 7,
           section="people", title="Упоминание всех"),
+    Entry("dmall.DmAllFeature", "dmall", "chat_meta", 15,
+          section="people", title="Рассылка в личку", default=True),
     Entry("alice.AliceFeature", "alice", "ai", 6,
           section="ai", title="Алиса"),
     Entry("pasha.PashaFeature", "pasha", "ai", 4,
